@@ -1,8 +1,6 @@
 // Vite build config; change development and production build settings here.
-import { pipeline } from "node:stream/promises";
-import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vitest/config";
 import { loadEnv } from "vite";
@@ -15,6 +13,11 @@ import { handleSession, handleConfig } from "./functions/api/_lib/sessionHandler
 import { handleModels } from "./functions/api/_lib/modelsHandler";
 import { handleServerChat, type ChatEnv } from "./functions/api/_lib/serverChat";
 import { handleAdmin, type AdminEnv } from "./functions/api/_lib/adminHandlers";
+import { handleTokens } from "./functions/api/_lib/tokenHandlers";
+import { handleUserProviders, type UserProviderEnv } from "./functions/api/_lib/userProviders";
+import { handleRouters, type RoutersEnv } from "./functions/api/_lib/routersHandler";
+import { handlePreviewIntent, type PreviewIntentEnv } from "./functions/api/preview-intent";
+import { handleProviderInspect, type ProviderInspectEnv } from "./functions/api/provider-inspect";
 
 /** Reads a Node request body into a Buffer (chat requests are small JSON). */
 async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
@@ -25,9 +28,35 @@ async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
 }
 
-async function toWebRequest(req: IncomingMessage): Promise<Request> {
-  const host = req.headers.host ?? "127.0.0.1:5173";
-  const url = new URL(req.url ?? "/", `http://${host}`);
+function detectProto(req: IncomingMessage, host: string): "http" | "https" {
+  const forwardedProto = (req.headers["x-forwarded-proto"] ?? "").toString().split(",")[0]?.trim().toLowerCase();
+  if (forwardedProto === "https" || forwardedProto === "http") return forwardedProto;
+  const forwarded = (req.headers.forwarded ?? "").toString();
+  const protoMatch = /\bproto=(https?)\b/i.exec(forwarded);
+  if (protoMatch?.[1]) return protoMatch[1].toLowerCase() === "https" ? "https" : "http";
+  const cfVisitor = (req.headers["cf-visitor"] ?? "").toString();
+  if (cfVisitor.includes('"https"')) return "https";
+  // Behind TLS-terminating reverse proxies (e.g. e2b.app) that omit
+  // X-Forwarded-Proto, infer https when the browser's Origin matches our exact Host.
+  const origin = (req.headers.origin ?? "").toString().trim();
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol === "https:" && parsed.host.toLowerCase() === host.toLowerCase()) {
+        return "https";
+      }
+    } catch {
+      // Ignore malformed origin header.
+    }
+  }
+  return "http";
+}
+
+async function toWebRequest(req: IncomingMessage, signal?: AbortSignal): Promise<Request> {
+  const forwardedHost = (req.headers["x-forwarded-host"] ?? "").toString().split(",")[0]?.trim();
+  const host = forwardedHost || req.headers.host || "127.0.0.1:5173";
+  const proto = detectProto(req, host);
+  const url = new URL(req.url ?? "/", `${proto}://${host}`);
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -36,7 +65,7 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
   const method = (req.method ?? "GET").toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
   const body = hasBody ? await readBody(req) : undefined;
-  return new Request(url, { method, headers, body });
+  return new Request(url, { method, headers, body, ...(signal ? { signal } : {}) });
 }
 
 async function sendWebResponse(response: Response, res: ServerResponse): Promise<void> {
@@ -49,13 +78,42 @@ async function sendWebResponse(response: Response, res: ServerResponse): Promise
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Accel-Buffering", "no");
 
+  // Disable Nagle's algorithm and flush headers immediately so the browser
+  // receives SSE tokens with minimal latency instead of waiting on Node buffers.
+  res.socket?.setNoDelay(true);
+  res.flushHeaders();
+
   if (!response.body || res.destroyed) {
     res.end();
     return;
   }
+
+  const reader = response.body.getReader();
+  const onClose = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  res.once("close", onClose);
+
   try {
-    await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res);
+    for (;;) {
+      if (res.destroyed || res.writableEnded) {
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      if (!res.write(value)) {
+        await new Promise<void>((resolve) => {
+          res.once("drain", resolve);
+          res.once("close", resolve);
+        });
+      }
+    }
   } catch {
+    // Client aborted or upstream stream closed early.
+  } finally {
+    res.off("close", onClose);
     if (!res.writableEnded) res.end();
   }
 }
@@ -74,7 +132,6 @@ const DEV_CSP = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "frame-ancestors 'none'",
 ].join("; ");
 
 function securityHeaders(): Plugin {
@@ -83,8 +140,7 @@ function securityHeaders(): Plugin {
       res.setHeader("Content-Security-Policy", DEV_CSP);
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Referrer-Policy", "no-referrer");
-      res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
-      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()");
       res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
       next();
     });
@@ -100,7 +156,7 @@ function securityHeaders(): Plugin {
   };
 }
 
-interface ServerEnv extends ProxyEnv, CoarenaProxyEnv, AuthRouteEnv, ChatEnv, AdminEnv {}
+interface ServerEnv extends ProxyEnv, CoarenaProxyEnv, AuthRouteEnv, ChatEnv, AdminEnv, UserProviderEnv, RoutersEnv, PreviewIntentEnv {}
 
 /**
  * Serves `/api/proxy` and `/api/coarena/*` during `vite dev` and `vite preview`
@@ -120,14 +176,24 @@ function apiMiddleware(env: ServerEnv): Plugin {
       const isConfig = requestPath === "/api/config";
       const isModels = requestPath === "/api/models";
       const isChat = requestPath === "/api/chat";
+      const isPreviewIntent = requestPath === "/api/preview-intent";
+      const isProviderInspect = requestPath === "/api/provider-inspect";
+      const isTokens = requestPath === "/api/tokens" || requestPath.startsWith("/api/tokens/");
+      const isUserProviders = requestPath === "/api/user-providers" || requestPath.startsWith("/api/user-providers/");
+      const isRouters = requestPath === "/api/routers" || requestPath.startsWith("/api/routers/");
       const isAdmin = requestPath === "/api/admin" || requestPath.startsWith("/api/admin/");
-      if (!isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isAdmin) {
+      if (!isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTokens && !isUserProviders && !isRouters && !isAdmin) {
         next();
         return;
       }
       void (async () => {
+        const abort = new AbortController();
+        const onDisconnect = () => {
+          if (!res.writableEnded) abort.abort();
+        };
+        res.once("close", onDisconnect);
         try {
-          const request = await toWebRequest(req);
+          const request = await toWebRequest(req, abort.signal);
           let response: Response;
           if (isCoarena) response = await handleCoarena(request, env);
           else if (isProxy) response = await handleProxy(request, env);
@@ -136,6 +202,11 @@ function apiMiddleware(env: ServerEnv): Plugin {
           else if (isConfig) response = await handleConfig(request, env);
           else if (isModels) response = await handleModels(request, env);
           else if (isChat) response = await handleServerChat(request, env);
+          else if (isPreviewIntent) response = await handlePreviewIntent(request, env);
+          else if (isProviderInspect) response = await handleProviderInspect(request, env);
+          else if (isTokens) response = await handleTokens(request, env);
+          else if (isUserProviders) response = await handleUserProviders(request, env);
+          else if (isRouters) response = await handleRouters(request, env);
           else response = await handleAdmin(request, env);
           await sendWebResponse(response, res);
         } catch (error) {
@@ -143,13 +214,17 @@ function apiMiddleware(env: ServerEnv): Plugin {
             res.statusCode = 500;
             res.setHeader("Content-Type", "application/json; charset=utf-8");
           }
-          res.end(
-            JSON.stringify({
-              error: {
-                message: error instanceof Error ? error.message : "The local API handler failed.",
-              },
-            }),
-          );
+          if (!res.writableEnded) {
+            res.end(
+              JSON.stringify({
+                error: {
+                  message: error instanceof Error ? error.message : "The local API handler failed.",
+                },
+              }),
+            );
+          }
+        } finally {
+          res.off("close", onDisconnect);
         }
       })();
     });
@@ -280,7 +355,80 @@ export default defineConfig(({ mode }) => {
     ADMIN_PASSWORD: env.ADMIN_PASSWORD,
     ADMIN_SESSION_SECRET: env.ADMIN_SESSION_SECRET,
     MASTER_ENCRYPTION_KEY: env.MASTER_ENCRYPTION_KEY,
+    SKILL_CLASSIFIER_MODEL: env.SKILL_CLASSIFIER_MODEL,
+    SKILL_CLASSIFIER_BASE_URL: env.SKILL_CLASSIFIER_BASE_URL,
+    SKILL_CLASSIFIER_API_KEY: env.SKILL_CLASSIFIER_API_KEY,
+    SKILL_CLASSIFIER_API_FORMAT: env.SKILL_CLASSIFIER_API_FORMAT,
+    SKILL_CLASSIFIER_TIMEOUT_MS: env.SKILL_CLASSIFIER_TIMEOUT_MS,
+    SKILL_MAX_TOKENS: env.SKILL_MAX_TOKENS,
+    SKILL_DEFAULT_MODE: env.SKILL_DEFAULT_MODE,
+    SKILL_PROVIDER_MODES: env.SKILL_PROVIDER_MODES,
+    SKILL_MODEL_MODES: env.SKILL_MODEL_MODES,
   };
+
+  /** Copies /skills into dist/_skills during production build so Cloudflare Pages ASSETS can serve SKILL.md & references lazily. */
+  const copySkillsAssets = (): Plugin => ({
+    name: "openharness-copy-skills-assets",
+    apply: "build",
+    async closeBundle() {
+      const src = path.resolve(__dirname, "skills");
+      const dst = path.resolve(__dirname, "dist", "_skills");
+      try {
+        await cp(src, dst, { recursive: true, force: true });
+      } catch {
+        // Ignore if skills directory is absent in minimal test builds.
+      }
+    },
+  });
+
+  /** Injects hashed font preloads (critical first-paint subsets only) and the
+   *  configured Supabase project origin preconnect into the built index.html. */
+  const firstLoadHeadHints = (): Plugin => ({
+    name: "openharness-first-load-hints",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        const tags: Array<{ tag: string; attrs: Record<string, string | boolean>; injectTo: "head" }> = [];
+        const rawSupabaseUrl = (env.VITE_SUPABASE_URL || env.SUPABASE_URL || "").trim();
+        if (rawSupabaseUrl) {
+          try {
+            const origin = new URL(rawSupabaseUrl).origin;
+            if (origin.startsWith("https://") && origin !== "https://supabase.co") {
+              tags.push({
+                tag: "link",
+                attrs: { rel: "preconnect", href: origin, crossorigin: "" },
+                injectTo: "head",
+              });
+            }
+          } catch {
+            // Ignore malformed URL.
+          }
+        }
+        const bundle = ctx.bundle ?? {};
+        for (const fileName of Object.keys(bundle)) {
+          if (
+            /^assets\/(pixelify-sans-latin-wght-normal|geist-pixel-latin-elsh-normal)-[^/]+\.woff2$/.test(
+              fileName,
+            )
+          ) {
+            tags.push({
+              tag: "link",
+              attrs: {
+                rel: "preload",
+                as: "font",
+                type: "font/woff2",
+                href: `/${fileName}`,
+                crossorigin: "",
+              },
+              injectTo: "head",
+            });
+          }
+        }
+        return tags;
+      },
+    },
+  });
 
   return {
     // The admin panel can only write to Postgres when the server holds both the
@@ -291,14 +439,51 @@ export default defineConfig(({ mode }) => {
         Boolean((env.SUPABASE_URL ?? "").trim() && (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()),
       ),
     },
-    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), react(), tailwindcss()],
+    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), react(), tailwindcss()],
     server: {
+      host: "0.0.0.0",
+      allowedHosts: true,
+      warmup: {
+        // Pre-transform primary routes and lazy dialogs right when dev starts
+        // so first click on Providers, Settings, Wizard, or /admin never stalls.
+        clientFiles: [
+          "./src/main.tsx",
+          "./src/App.tsx",
+          "./src/features/providers/ProvidersPage.tsx",
+          "./src/features/providers/ProviderWizard.tsx",
+          "./src/features/settings/SettingsDialog.tsx",
+          "./src/features/models/ModelPicker.tsx",
+          "./src/features/layout/SearchDialog.tsx",
+          "./src/features/layout/CommandPalette.tsx",
+          "./src/features/admin/AdminApp.tsx",
+          "./src/features/admin/AdminPage.tsx",
+        ],
+      },
       watch: {
         // The admin preview store is written on every panel action. Watching it
         // would make Vite reload the page, which looked like "Test connection"
         // refreshing the site.
         ignored: ["**/.dev-admin/**"],
       },
+    },
+    optimizeDeps: {
+      include: [
+        "react",
+        "react-dom",
+        "react-dom/client",
+        "zustand",
+        "dexie",
+        "lucide-react",
+        "framer-motion",
+        "sonner",
+        "react-is",
+        "cmdk",
+        "@radix-ui/react-dialog",
+        "@radix-ui/react-tabs",
+        "@radix-ui/react-select",
+        "@radix-ui/react-switch",
+        "@radix-ui/react-tooltip",
+      ],
     },
     resolve: {
       alias: {
@@ -313,18 +498,28 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 1600,
       rollupOptions: {
         output: {
-          // Stable vendor chunks: a dependency upgrade does not invalidate the
-          // app chunk, and the browser can cache these across releases.
-          manualChunks: {
-            vendor: ["react", "react-dom", "framer-motion"],
-            supabase: ["@supabase/supabase-js"],
-            markdown: ["react-markdown", "remark-gfm", "remark-math", "rehype-sanitize"],
-            katex: ["katex", "rehype-katex"],
-            highlight: ["shiki"],
-            db: ["dexie"],
-            gsap: ["gsap"],
-            dompurify: ["dompurify"],
-            ui: ["clsx", "tailwind-merge", "class-variance-authority"],
+          // Keep stable core vendor chunks only; let Rollup co-locate lazy
+          // dependencies (shiki, markdown/katex, supabase, dompurify, recharts)
+          // with their dynamic imports so they never enter initial modulepreloads.
+          manualChunks(id) {
+            if (!id.includes("node_modules")) return undefined;
+            if (
+              id.includes("/react/") ||
+              id.includes("/react-dom/") ||
+              id.includes("/scheduler/") ||
+              id.includes("/framer-motion/")
+            ) {
+              return "vendor";
+            }
+            if (id.includes("/dexie/")) return "db";
+            if (
+              id.includes("/clsx/") ||
+              id.includes("/tailwind-merge/") ||
+              id.includes("/class-variance-authority/")
+            ) {
+              return "ui";
+            }
+            return undefined;
           },
         },
       },

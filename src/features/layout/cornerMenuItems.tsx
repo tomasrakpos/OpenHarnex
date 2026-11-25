@@ -1,9 +1,17 @@
 // layout feature: cornerMenuItems; change its UI/flow here and keep related state/API calls in sync.
-import { Command, Cpu, LogOut, MessageSquare, MessageSquarePlus, Pencil, Pin, Trash2 } from "lucide-react";
+import { Pencil, Pin, Trash2 } from "lucide-react";
 import * as React from "react";
-import type { CornerMenuItem, CornerMenuSection } from "@/features/layout/CornerMenu";
+import {
+  SidebarAutoIcon,
+  SidebarConnectionsIcon,
+  SidebarNewIcon,
+  SidebarProjectsIcon,
+  SidebarSearchIcon,
+  sidebarHue,
+  type CornerMenuItem,
+  type CornerMenuSection,
+} from "@/features/layout/CornerMenu";
 import { useT } from "@/lib/i18n";
-import { useAuthStore, type AuthUser } from "@/stores/auth";
 import { useChatsStore } from "@/stores/chats";
 import { useUiStore } from "@/stores/ui";
 
@@ -12,161 +20,240 @@ export interface ChatActions {
   onDelete: (chatId: string) => void;
 }
 
-/**
- * The account chip: the provider picture when there is one, otherwise the first
- * letter of the name (or the email). It fills the same 28px chip as every other
- * menu icon, so the row looks untouched.
- */
-function userAvatar(user: AuthUser) {
-  return function UserAvatar() {
-    if (user.avatarUrl) {
-      return (
-        <img
-          src={user.avatarUrl}
-          alt=""
-          referrerPolicy="no-referrer"
-          style={{ width: 18, height: 18, borderRadius: 9999, objectFit: "cover" }}
-        />
-      );
-    }
-    const initial = (user.name || user.email || "?").trim().charAt(0).toUpperCase() || "?";
-    return (
-      <span aria-hidden="true" style={{ fontSize: 12, fontWeight: 600, lineHeight: 1 }}>
-        {initial}
-      </span>
-    );
-  };
+export interface CornerMenuFilterOptions {
+  searchOpen: boolean;
+  onToggleSearch: () => void;
+  searchQuery: string;
+  showAllProjects: boolean;
+  onShowAllProjects: () => void;
+  showAllChats: boolean;
+  onShowAllChats: () => void;
+}
+
+const INITIAL_PROJECTS_LIMIT = 5;
+const INITIAL_CHATS_LIMIT = 6;
+
+function tileChar(title: string): string {
+  const clean = title.trim();
+  if (!clean) return "•";
+  const first = Array.from(clean)[0] ?? "•";
+  return first.toUpperCase();
 }
 
 /**
- * Items for the corner menu. Kept out of the component so the menu stays
- * generic: point it at a different config (or pass sections directly) and it
- * renders that instead.
+ * Items for the left navigation corner menu — built from the Sidebar v2.html
+ * structure, SVG icons, hue glows, project letter tiles (`.pt`), chat dots
+ * (`.dot`), inline search filtering, and "Show all" expansion.
  */
-export function useCornerMenuSections(actions?: ChatActions): CornerMenuSection[] {
+export function useCornerMenuSections(
+  actions?: ChatActions,
+  filter?: CornerMenuFilterOptions,
+): CornerMenuSection[] {
   const t = useT();
+  const view = useUiStore((s) => s.view);
   const setView = useUiStore((s) => s.setView);
+  const setSearchOpen = useUiStore((s) => s.setSearchOpen);
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
-  const setModelPickerOpen = useUiStore((s) => s.setModelPickerOpen);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const chats = useChatsStore((s) => s.chats);
   const activeChatId = useChatsStore((s) => s.activeChatId);
-  const createChat = useChatsStore((s) => s.createChat);
+  const startNewChat = useChatsStore((s) => s.startNewChat);
   const selectChat = useChatsStore((s) => s.selectChat);
   const togglePin = useChatsStore((s) => s.togglePin);
-  const user = useAuthStore((s) => s.user);
-  const signOut = useAuthStore((s) => s.signOut);
+
+  const query = (filter?.searchQuery ?? "").trim().toLowerCase();
+  const showAllProjects = Boolean(filter?.showAllProjects || query);
+  const showAllChats = Boolean(filter?.showAllChats || query);
 
   return React.useMemo(() => {
-    const chat = chats.find((item) => item.id === activeChatId);
-    const recent = [...chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
-    return [
+    const visibleChats = chats
+      .filter((item) => item.currentLeafId !== null || item.title.trim().length > 0)
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt,
+      );
+
+    const allProjects = visibleChats.filter((item) => Boolean(item.previewEnabled));
+    const allRegularChats = visibleChats.filter((item) => !item.previewEnabled);
+
+    const matchingProjects = query
+      ? allProjects.filter((item) => (item.title || "").toLowerCase().includes(query))
+      : allProjects;
+    const matchingChats = query
+      ? allRegularChats.filter((item) => (item.title || "").toLowerCase().includes(query))
+      : allRegularChats;
+
+    const displayedProjects = showAllProjects
+      ? matchingProjects
+      : matchingProjects.slice(0, INITIAL_PROJECTS_LIMIT);
+    const displayedChats = showAllChats
+      ? matchingChats
+      : matchingChats.slice(0, INITIAL_CHATS_LIMIT);
+
+    const buildChatMenuActions = (chatId: string, pinned?: boolean): CornerMenuItem[] => [
       {
-        id: "workspace",
-        items: [
-          {
-            id: "new-chat",
-            label: t("nav.newChat"),
-            icon: MessageSquarePlus,
-            onClick: () => {
-              void createChat().then(() => setView("chat"));
-            },
-          },
-          {
-            id: "palette",
-            label: t("palette.actions"),
-            icon: Command,
-            onClick: () => setPaletteOpen(true),
-          },
-        ],
+        id: `pin-${chatId}`,
+        label: pinned ? t("common.unpin") : t("common.pin"),
+        icon: Pin,
+        onClick: () => void togglePin(chatId),
       },
-      ...(recent.length > 0
-        ? [
-            {
-              id: "recent",
-              title: t("corner.recent"),
-              items: recent.map((item): CornerMenuItem => ({
-                id: `chat-${item.id}`,
-                label: item.title.trim() || "…",
-                icon: MessageSquare,
-                active: item.id === activeChatId,
-                onClick: () => {
-                  void selectChat(item.id).then(() => setView("chat"));
-                },
-                menuLabel: t("nav.more"),
-                menuItems: [
-                  {
-                    id: `pin-${item.id}`,
-                    label: item.pinned ? t("common.unpin") : t("common.pin"),
-                    icon: Pin,
-                    onClick: () => void togglePin(item.id),
-                  },
-                  {
-                    id: `rename-${item.id}`,
-                    label: t("common.rename"),
-                    icon: Pencil,
-                    onClick: () => actions?.onRename(item.id),
-                  },
-                  {
-                    id: `delete-${item.id}`,
-                    label: t("common.delete"),
-                    icon: Trash2,
-                    hue: 0,
-                    onClick: () => actions?.onDelete(item.id),
-                  },
-                ],
-              })),
-            },
-          ]
-        : []),
       {
-        id: "model",
-        items: [
-          {
-            id: "switch-model",
-            label: t("palette.switchModel"),
-            icon: Cpu,
-            onClick: () => {
-              if (chat?.providerId && chat.modelId) setModelPickerOpen(true);
-              else setView("providers");
-            },
-          },
-        ],
+        id: `rename-${chatId}`,
+        label: t("common.rename"),
+        icon: Pencil,
+        onClick: () => actions?.onRename(chatId),
       },
-      ...(user
-        ? [
-            {
-              id: "account",
-              title: t("auth.account"),
-              items: [
-                {
-                  id: "account-user",
-                  label: user.name || user.email || t("auth.account"),
-                  icon: userAvatar(user),
-                },
-                {
-                  id: "sign-out",
-                  label: t("auth.signOut"),
-                  icon: LogOut,
-                  hue: 0,
-                  onClick: () => void signOut(),
-                },
-              ],
-            },
-          ]
-        : []),
+      {
+        id: `delete-${chatId}`,
+        label: t("common.delete"),
+        icon: Trash2,
+        hue: 0,
+        onClick: () => actions?.onDelete(chatId),
+      },
     ];
+
+    const navItems: CornerMenuItem[] = [
+      {
+        id: "new-chat",
+        label: t("nav.newChat"),
+        icon: SidebarNewIcon,
+        hue: 262,
+        onClick: () => {
+          startNewChat();
+          setView("chat");
+        },
+      },
+      {
+        id: "search",
+        label: t("nav.search"),
+        icon: SidebarSearchIcon,
+        hue: 200,
+        active: Boolean(filter?.searchOpen),
+        keepOpen: Boolean(filter),
+        onClick: () => {
+          if (filter) filter.onToggleSearch();
+          else setSearchOpen(true);
+        },
+      },
+      {
+        id: "palette",
+        label: t("palette.actions"),
+        icon: SidebarProjectsIcon,
+        hue: 150,
+        onClick: () => setPaletteOpen(true),
+      },
+      {
+        id: "providers-page",
+        label: t("nav.providers"),
+        icon: SidebarConnectionsIcon,
+        hue: 42,
+        active: view === "providers",
+        onClick: () => setView("providers"),
+      },
+      {
+        id: "settings",
+        label: t("nav.settings"),
+        icon: SidebarAutoIcon,
+        hue: 350,
+        onClick: () => setSettingsOpen(true),
+      },
+    ];
+
+    const sections: CornerMenuSection[] = [
+      {
+        id: "nav",
+        items: navItems,
+      },
+    ];
+
+    if (allProjects.length > 0) {
+      const projectItems: CornerMenuItem[] = displayedProjects.map((item) => {
+        const label = item.title.trim() || t("chat.newChatTitle");
+        return {
+          id: `proj-${item.id}`,
+          label,
+          tile: tileChar(label),
+          hue: item.pinned ? 42 : sidebarHue(label),
+          active: view === "chat" && item.id === activeChatId,
+          onClick: () => {
+            void selectChat(item.id).then(() => setView("chat"));
+          },
+          menuLabel: t("nav.more"),
+          menuItems: buildChatMenuActions(item.id, item.pinned),
+        };
+      });
+
+      if (!showAllProjects && matchingProjects.length > INITIAL_PROJECTS_LIMIT && filter) {
+        projectItems.push({
+          id: "__all_projects",
+          label: t("corner.showAll"),
+          variant: "more",
+          keepOpen: true,
+          onClick: filter.onShowAllProjects,
+        });
+      }
+
+      sections.push({
+        id: "projects",
+        title: t("corner.projects"),
+        items: projectItems,
+        emptyText: query ? t("corner.noProjects") : undefined,
+      });
+    }
+
+    if (allRegularChats.length > 0 || query) {
+      const chatItems: CornerMenuItem[] = displayedChats.map((item) => {
+        const label = item.title.trim() || "…";
+        return {
+          id: `chat-${item.id}`,
+          label,
+          dot: true,
+          variant: "chat",
+          hue: item.pinned ? 42 : sidebarHue(label),
+          active: view === "chat" && item.id === activeChatId,
+          onClick: () => {
+            void selectChat(item.id).then(() => setView("chat"));
+          },
+          menuLabel: t("nav.more"),
+          menuItems: buildChatMenuActions(item.id, item.pinned),
+        };
+      });
+
+      if (!showAllChats && matchingChats.length > INITIAL_CHATS_LIMIT && filter) {
+        chatItems.push({
+          id: "__all_chats",
+          label: t("corner.showAll"),
+          variant: "more",
+          keepOpen: true,
+          onClick: filter.onShowAllChats,
+        });
+      }
+
+      sections.push({
+        id: "chats",
+        title: t("corner.chats"),
+        items: chatItems,
+        emptyText: query ? t("corner.noChats") : undefined,
+      });
+    }
+
+    return sections;
   }, [
     actions,
     activeChatId,
     chats,
-    createChat,
-    setModelPickerOpen,
-    setPaletteOpen,
-    setView,
+    filter,
+    query,
     selectChat,
-    signOut,
+    setPaletteOpen,
+    setSearchOpen,
+    setSettingsOpen,
+    setView,
+    showAllChats,
+    showAllProjects,
+    startNewChat,
     t,
     togglePin,
-    user,
+    view,
   ]);
 }

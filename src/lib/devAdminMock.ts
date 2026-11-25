@@ -20,6 +20,13 @@
  */
 
 import type { RequestOptions } from "@/lib/api";
+import { normalizeBaseUrl } from "@/lib/normalize";
+import {
+  filterFreeEligibleModels,
+  normalizeModelPricing,
+  validateRouterName,
+  type ModelPricingClass,
+} from "@/lib/routerEngine";
 import type { ApiFormat, Provider } from "@/lib/types";
 
 /** Older preview builds kept state in the browser; migrate it once. */
@@ -90,18 +97,205 @@ export async function devCatalogModels(): Promise<DevCatalogModel[] | null> {
     if (!provider.enabled) continue;
     for (const model of state.models[provider.id] ?? []) {
       if (!model.enabled) continue;
+      const pricing: ModelPricingClass = model.paid
+        ? "paid"
+        : normalizeModelPricing(model.pricing);
       models.push({
         id: `${provider.id}:${model.upstream_id}`,
         displayName: model.display_name,
         capabilities: ["text"],
         ...(model.context_window ? { contextWindow: model.context_window } : {}),
-        tier: model.paid ? "paid" : "free",
+        tier: pricing,
         upstreamId: model.upstream_id,
         paid: model.paid === true,
       });
     }
   }
   return models;
+}
+
+export interface DevPublicRouter {
+  id: string;
+  ownerScope: "public";
+  providerId: string | null;
+  providerIds: string[];
+  providerName: string;
+  providerNames?: string[];
+  name: string;
+  type: "free";
+  enabled: boolean;
+  activeMemberCount: number;
+  memberModelIds: string[];
+  capabilities: string[];
+  billingSource: "site";
+  consumesCredits: true;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevRouterTarget {
+  routerId: string;
+  routerName: string;
+  members: Array<{
+    id: string;
+    upstreamId: string;
+    displayName: string;
+    provider: Provider;
+    apiKeys: string[];
+    providerName: string;
+  }>;
+}
+
+function mockRouterProviderIds(router: Pick<MockRouter, "provider_id" | "provider_ids">): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...(router.provider_ids ?? []), router.provider_id]) {
+    if (!raw || seen.has(raw)) continue;
+    seen.add(raw);
+    out.push(raw);
+  }
+  return out;
+}
+
+function buildDevRuntimeProvider(providerRow: MockProvider): Provider {
+  const format = (providerRow.api_format as ApiFormat) || "openai";
+  const auth = authConfig(format);
+  const now = Date.now();
+  return {
+    id: `dev-admin:${providerRow.id}`,
+    name: "OpenHarneks",
+    baseUrl: providerRow.base_url,
+    apiFormat: format,
+    auth: {
+      header: providerRow.auth_header ?? auth.header,
+      prefix: providerRow.auth_prefix ?? auth.prefix,
+    },
+    extraHeaders: {},
+    timeoutMs: 30_000,
+    useProxy: true,
+    enabled: true,
+    favorite: false,
+    order: 0,
+    paths: {},
+    hasKey: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function summarizeMockRouter(
+  state: MockState,
+  router: MockRouter,
+  forPublicSite = false,
+): DevPublicRouter {
+  const pIds = mockRouterProviderIds(router);
+  const attachedProviders = pIds
+    .map((pid) => state.providers.find((p) => p.id === pid))
+    .filter((p): p is MockProvider => Boolean(p));
+  const pNames = attachedProviders.map((p) => p.name);
+
+  // Admin free routers stay active on verified free models across ALL attached
+  // enabled providers — even when individual models are hidden (`enabled = false`).
+  let pos = 0;
+  const candidates = attachedProviders.flatMap((provider) => {
+    if (!provider.enabled) return [];
+    return (state.models[provider.id] ?? []).map((m) => ({
+      id: m.id,
+      modelId: m.upstream_id,
+      displayName: m.display_name,
+      pricing: m.paid ? ("paid" as const) : normalizeModelPricing(m.pricing),
+      enabled: m.upstream_verified,
+      locked: m.paid === true,
+      position: pos++,
+    }));
+  });
+  const eligible = filterFreeEligibleModels(candidates);
+
+  return {
+    id: router.id,
+    ownerScope: "public",
+    providerId: forPublicSite ? null : (pIds[0] ?? null),
+    providerIds: forPublicSite ? [] : pIds,
+    providerName: forPublicSite ? "OpenHarneks" : (pNames.join(" + ") || "OpenHarneks"),
+    providerNames: forPublicSite ? [] : pNames,
+    name: router.name,
+    type: router.type,
+    enabled: router.enabled,
+    activeMemberCount: eligible.length,
+    memberModelIds: forPublicSite ? [] : eligible.map((m) => m.id),
+    capabilities: ["text"],
+    billingSource: "site",
+    consumesCredits: true,
+    createdAt: router.created_at,
+    updatedAt: router.updated_at,
+  };
+}
+
+/** Public admin routers exposed to the main site in local DEV preview mode. */
+export async function devPublicRouters(): Promise<DevPublicRouter[] | null> {
+  if (!import.meta.env.DEV) return null;
+  if (serverHasDb()) return null;
+  const state = await readStateIfPresent();
+  if (!state) return null;
+  return (state.routers ?? [])
+    .filter((r) => r.enabled)
+    .map((r) => summarizeMockRouter(state, r, true));
+}
+
+/** Resolves a dev admin public router into runnable per-member providers + keys + eligible free models. */
+export async function devRouterTarget(routerId: string): Promise<DevRouterTarget | null> {
+  if (!import.meta.env.DEV) return null;
+  if (serverHasDb()) return null;
+  const state = await readStateIfPresent();
+  if (!state) return null;
+  const router = (state.routers ?? []).find((r) => r.id === routerId && r.enabled);
+  if (!router) return null;
+
+  const pIds = mockRouterProviderIds(router);
+  const members: DevRouterTarget["members"] = [];
+  let pos = 0;
+
+  for (const pid of pIds) {
+    const providerRow = state.providers.find((p) => p.id === pid && p.enabled);
+    if (!providerRow) continue;
+    const apiKeys = providerRow.keys
+      .filter((k) => k.enabled && typeof k.secret === "string" && k.secret.trim().length > 0)
+      .map((k) => (k.secret ?? "").trim());
+    if (apiKeys.length === 0) continue;
+
+    const eligible = filterFreeEligibleModels(
+      (state.models[providerRow.id] ?? []).map((m) => ({
+        id: m.id,
+        modelId: m.upstream_id,
+        displayName: m.display_name,
+        pricing: m.paid ? ("paid" as const) : normalizeModelPricing(m.pricing),
+        enabled: m.upstream_verified,
+        locked: m.paid === true,
+        position: pos++,
+      })),
+    );
+    if (eligible.length === 0) continue;
+
+    const runtimeProvider = buildDevRuntimeProvider(providerRow);
+    for (const m of eligible) {
+      members.push({
+        id: m.id,
+        upstreamId: m.modelId,
+        displayName: m.displayName ?? m.modelId,
+        provider: runtimeProvider,
+        apiKeys,
+        providerName: providerRow.name,
+      });
+    }
+  }
+
+  if (members.length === 0) return null;
+
+  return {
+    routerId: router.id,
+    routerName: router.name,
+    members,
+  };
 }
 
 function serverHasDb(): boolean {
@@ -114,31 +308,63 @@ function authConfig(format: ApiFormat): { header: string; prefix: string } {
   return { header: "Authorization", prefix: "Bearer " };
 }
 
+export interface DevUserModelUsage {
+  model: string;
+  provider: string;
+  source: "admin" | "default";
+  messages: number;
+  tokens: number;
+  lastUsedAt: string;
+}
+
 /**
- * Resolve a preview catalog model to a real provider + key so chat works
- * end-to-end on localhost, exactly like server models do in production.
+ * Resolve a preview catalog model to a real provider + all enabled keys so
+ * chat works end-to-end on localhost (including key rotation!), exactly like
+ * server models do in production.
  */
 export async function devChatTarget(
   upstreamId: string,
-): Promise<{ provider: Provider; apiKey: string } | null> {
+  catalogModelId?: string,
+): Promise<{
+  provider: Provider;
+  apiKey: string;
+  apiKeys: string[];
+  modelDisplayName: string;
+  providerName: string;
+} | null> {
   if (!import.meta.env.DEV || serverHasDb()) return null;
   const state = await readStateIfPresent();
   if (!state) return null;
-  for (const row of state.providers) {
+  const preferredProviderId = catalogModelId?.startsWith("srv:")
+    ? catalogModelId.slice(4).split(":")[0]
+    : undefined;
+  const ordered = preferredProviderId
+    ? [
+        ...state.providers.filter((row) => row.id === preferredProviderId),
+        ...state.providers.filter((row) => row.id !== preferredProviderId),
+      ]
+    : state.providers;
+  for (const row of ordered) {
     if (!row.enabled) continue;
     const model = (state.models[row.id] ?? []).find(
       (entry) => entry.upstream_id === upstreamId && entry.enabled && !entry.paid,
     );
     if (!model) continue;
-    const key = row.keys.find((entry) => entry.enabled && entry.secret)?.secret;
-    if (!key) return null;
+    const apiKeys = row.keys
+      .filter((entry) => entry.enabled && entry.secret && entry.secret.trim().length > 0)
+      .map((entry) => entry.secret!.trim());
+    if (apiKeys.length === 0) continue;
     const format = (row.api_format as ApiFormat) || "openai";
+    const normalized = normalizeBaseUrl(row.base_url, format);
     return {
-      apiKey: key,
+      apiKey: apiKeys[0]!,
+      apiKeys,
+      modelDisplayName: model.display_name || model.upstream_id,
+      providerName: row.name,
       provider: {
         id: row.id,
         name: row.name,
-        baseUrl: row.base_url,
+        baseUrl: normalized.valid ? normalized.baseUrl : row.base_url.replace(/\/+$/, ""),
         apiFormat: format,
         auth: {
           header: row.auth_header || authConfig(format).header,
@@ -158,6 +384,111 @@ export async function devChatTarget(
     };
   }
   return null;
+}
+
+/**
+ * Sync a signed-in public-site user's online presence into the shared dev store
+ * and return whether an admin has blocked them.
+ */
+export async function syncDevUserPresence(input: {
+  id: string;
+  email: string;
+  displayName?: string | null;
+}): Promise<{ blocked: boolean }> {
+  if (!import.meta.env.DEV || serverHasDb()) return { blocked: false };
+  const state = await readState();
+  const now = new Date().toISOString();
+  let user = state.users.find((u) => u.id === input.id || (input.email && u.email === input.email));
+  if (!user) {
+    user = {
+      id: input.id,
+      email: input.email || `${input.id}@openharneks.local`,
+      display_name: input.displayName ?? input.email.split("@")[0] ?? "Member",
+      role: "user",
+      status: "active",
+      daily_token_limit: state.settings.default_daily_token_limit,
+      monthly_token_limit: state.settings.default_monthly_token_limit,
+      created_at: now,
+      last_seen_at: now,
+      totalTokens: 0,
+      requests: 0,
+      messagesSent: 0,
+      modelsUsed: [],
+    };
+    state.users.unshift(user);
+  } else {
+    user.last_seen_at = now;
+    if (input.displayName && !user.display_name) user.display_name = input.displayName;
+  }
+  await persist(state);
+  return { blocked: user.status === "blocked" };
+}
+
+/** Check directly against the shared dev store whether the user is currently blocked. */
+export async function checkDevUserBlocked(userId: string, email?: string | null): Promise<boolean> {
+  if (!import.meta.env.DEV || serverHasDb()) return false;
+  const state = await readStateIfPresent();
+  if (!state) return false;
+  const user = state.users.find((u) => u.id === userId || (email && u.email === email));
+  return user?.status === "blocked";
+}
+
+/** Record a sent message + model usage from the public site into the shared dev store. */
+export async function recordDevUserMessage(input: {
+  userId: string;
+  email: string;
+  displayName?: string | null;
+  modelName: string;
+  providerName: string;
+  source: "admin" | "default";
+  tokens: number;
+}): Promise<void> {
+  if (!import.meta.env.DEV || serverHasDb()) return;
+  const state = await readState();
+  const now = new Date().toISOString();
+  let user = state.users.find((u) => u.id === input.userId || (input.email && u.email === input.email));
+  if (!user) {
+    user = {
+      id: input.userId,
+      email: input.email || `${input.userId}@openharneks.local`,
+      display_name: input.displayName ?? input.email.split("@")[0] ?? "Member",
+      role: "user",
+      status: "active",
+      daily_token_limit: state.settings.default_daily_token_limit,
+      monthly_token_limit: state.settings.default_monthly_token_limit,
+      created_at: now,
+      last_seen_at: now,
+      totalTokens: 0,
+      requests: 0,
+      messagesSent: 0,
+      modelsUsed: [],
+    };
+    state.users.unshift(user);
+  }
+  user.last_seen_at = now;
+  user.requests = (user.requests || 0) + 1;
+  user.messagesSent = Math.max(user.messagesSent || 0, user.requests);
+  user.totalTokens = (user.totalTokens || 0) + Math.max(0, Math.round(input.tokens));
+  if (!Array.isArray(user.modelsUsed)) user.modelsUsed = [];
+  const existing = user.modelsUsed.find(
+    (entry) => entry.model === input.modelName && entry.source === input.source,
+  );
+  if (existing) {
+    existing.messages += 1;
+    existing.tokens += Math.max(0, Math.round(input.tokens));
+    existing.lastUsedAt = now;
+  } else {
+    user.modelsUsed.push({
+      model: input.modelName,
+      provider: input.providerName,
+      source: input.source,
+      messages: 1,
+      tokens: Math.max(0, Math.round(input.tokens)),
+      lastUsedAt: now,
+    });
+  }
+  user.modelsUsed.sort((a, b) => b.messages - a.messages || b.tokens - a.tokens);
+  await persist(state);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -198,6 +529,19 @@ interface MockModel {
   context_window: number | null;
   /** Show a Paid badge in the public picker; users cannot run it. */
   paid: boolean;
+  /** Explicit pricing classification ('free' | 'paid' | 'unknown'); never guessed. */
+  pricing: ModelPricingClass;
+}
+
+interface MockRouter {
+  id: string;
+  provider_id: string;
+  provider_ids?: string[];
+  name: string;
+  type: "free";
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 interface MockUser {
@@ -212,11 +556,14 @@ interface MockUser {
   last_seen_at: string;
   totalTokens: number;
   requests: number;
+  messagesSent?: number;
+  modelsUsed?: DevUserModelUsage[];
 }
 
 interface MockState {
   providers: MockProvider[];
   models: Record<string, MockModel[]>;
+  routers: MockRouter[];
   users: MockUser[];
   settings: {
     signup_open: boolean;
@@ -229,12 +576,29 @@ function iso(daysAgo: number, hour = 12): string {
   return new Date(Date.now() - daysAgo * 86_400_000 - hour * 3_600_000).toISOString();
 }
 
+function enrichMockUser(user: MockUser) {
+  const now = Date.now();
+  const lastSeenMs = user.last_seen_at ? Date.parse(user.last_seen_at) : Number.NaN;
+  const online = Number.isFinite(lastSeenMs) && now - lastSeenMs <= 5 * 60_000;
+  const offlineDays = Number.isFinite(lastSeenMs)
+    ? Math.max(0, Math.floor((now - lastSeenMs) / 86_400_000))
+    : null;
+  return {
+    ...user,
+    online,
+    offlineDays,
+    messagesSent: user.messagesSent ?? user.requests ?? 0,
+    modelsUsed: Array.isArray(user.modelsUsed) ? user.modelsUsed : [],
+  };
+}
+
 function sampleState(): MockState {
   return {
     // No providers: the panel preview starts from the same empty state as a
     // real fresh install.
     providers: [],
     models: {},
+    routers: [],
     users: [
       {
         id: "mock-u1",
@@ -248,6 +612,11 @@ function sampleState(): MockState {
         last_seen_at: new Date().toISOString(),
         totalTokens: 184_320,
         requests: 412,
+        messagesSent: 412,
+        modelsUsed: [
+          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 264, tokens: 112_400, lastUsedAt: new Date().toISOString() },
+          { model: "Claude 3.7 Sonnet", provider: "Admin Provider", source: "admin", messages: 148, tokens: 71_920, lastUsedAt: iso(0, 1) },
+        ],
       },
       {
         id: "mock-u2",
@@ -261,6 +630,11 @@ function sampleState(): MockState {
         last_seen_at: iso(1),
         totalTokens: 92_140,
         requests: 208,
+        messagesSent: 208,
+        modelsUsed: [
+          { model: "GPT-4o Mini", provider: "Admin Provider", source: "admin", messages: 132, tokens: 58_400, lastUsedAt: iso(1) },
+          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 76, tokens: 33_740, lastUsedAt: iso(2) },
+        ],
       },
       {
         id: "mock-u3",
@@ -271,9 +645,14 @@ function sampleState(): MockState {
         daily_token_limit: null,
         monthly_token_limit: null,
         created_at: iso(31),
-        last_seen_at: iso(3),
+        last_seen_at: iso(4),
         totalTokens: 41_880,
         requests: 96,
+        messagesSent: 96,
+        modelsUsed: [
+          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 64, tokens: 27_100, lastUsedAt: iso(4) },
+          { model: "DeepSeek R1", provider: "Admin Provider", source: "admin", messages: 32, tokens: 14_780, lastUsedAt: iso(5) },
+        ],
       },
       {
         id: "mock-u4",
@@ -287,6 +666,10 @@ function sampleState(): MockState {
         last_seen_at: iso(9),
         totalTokens: 61_200,
         requests: 130,
+        messagesSent: 130,
+        modelsUsed: [
+          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 130, tokens: 61_200, lastUsedAt: iso(9) },
+        ],
       },
       {
         id: "mock-u5",
@@ -300,6 +683,10 @@ function sampleState(): MockState {
         last_seen_at: iso(0, 2),
         totalTokens: 8_640,
         requests: 21,
+        messagesSent: 21,
+        modelsUsed: [
+          { model: "Web Design (Mock Test)", provider: "OpenHarneks", source: "default", messages: 21, tokens: 8_640, lastUsedAt: iso(0, 2) },
+        ],
       },
     ],
     settings: { signup_open: true, default_daily_token_limit: 100_000, default_monthly_token_limit: 1_500_000 },
@@ -314,9 +701,21 @@ function sampleState(): MockState {
 function normalizeState(value: unknown): MockState | null {
   const parsed = value as MockState | null;
   if (!parsed || !Array.isArray(parsed.providers) || !Array.isArray(parsed.users)) return null;
+  if (!Array.isArray(parsed.routers)) parsed.routers = [];
   for (const provider of parsed.providers) {
     for (const model of parsed.models?.[provider.id] ?? []) {
       if (typeof model.paid !== "boolean") model.paid = false;
+      if (model.pricing !== "free" && model.pricing !== "paid" && model.pricing !== "unknown") {
+        model.pricing = model.paid ? "paid" : "unknown";
+      }
+    }
+  }
+  const defaults = new Map(sampleState().users.map((u) => [u.id, u]));
+  for (const user of parsed.users) {
+    if (typeof user.messagesSent !== "number") user.messagesSent = user.requests ?? 0;
+    if (!Array.isArray(user.modelsUsed)) {
+      const fallback = defaults.get(user.id);
+      user.modelsUsed = fallback?.modelsUsed ?? [];
     }
   }
   return parsed;
@@ -461,10 +860,23 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function summarise(provider: MockProvider): MockProvider {
+function summarise(provider: MockProvider, models: MockModel[] = []): MockProvider & {
+  freeModelCount: number;
+  totalModelCount: number;
+} {
   const healthy = provider.keys.filter((key) => key.status === "ok").length;
   const keys = provider.keys.map(({ secret: _secret, ...rest }) => rest);
-  return { ...provider, keys, keyCount: provider.keys.length, healthyKeys: healthy };
+  const freeModelCount = models.filter(
+    (m) => m.upstream_verified && !m.paid && normalizeModelPricing(m.pricing) === "free",
+  ).length;
+  return {
+    ...provider,
+    keys,
+    keyCount: provider.keys.length,
+    healthyKeys: healthy,
+    freeModelCount,
+    totalModelCount: models.length,
+  };
 }
 
 function makeKey(providerId: string, index: number, secret: string): MockKey {
@@ -520,7 +932,9 @@ async function discoverModels(
 ): Promise<{ ok: true; models: DiscoveredModel[] } | { ok: false; message: string }> {
   const key = provider.keys.find((entry) => entry.enabled && entry.secret)?.secret;
   if (!key) return { ok: false, message: "Add at least one key before testing." };
-  const base = provider.base_url.replace(/\/+$/, "");
+  const format = (provider.api_format as ApiFormat) || "openai";
+  const normalized = normalizeBaseUrl(provider.base_url, format);
+  const base = (normalized.valid ? normalized.baseUrl : provider.base_url).replace(/\/+$/, "");
   const url = `${base}/models`;
   let response: Response;
   try {
@@ -547,7 +961,6 @@ async function discoverModels(
       : Array.isArray(payload)
         ? (payload as unknown[])
         : [];
-  const format = (provider.api_format as ApiFormat) || "openai";
   const models: DiscoveredModel[] = [];
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue;
@@ -646,14 +1059,27 @@ export async function devAdminMock<T>(
 
   if (area === "providers") {
     if (!id) {
-      if (method === "GET") return { providers: state.providers.map(summarise) } as T;
+      if (method === "GET") {
+        return {
+          providers: state.providers.map((p) => summarise(p, state.models[p.id] ?? [])),
+        } as T;
+      }
+      if (method === "DELETE") {
+        state.providers = [];
+        state.models = {};
+        state.routers = [];
+        await save();
+        return { deleted: true } as T;
+      }
       if (method === "POST") {
         const name = str(body.name, 80).trim() || "Untitled provider";
-        const format = str(body.apiFormat, 20) || "openai";
+        const format = (str(body.apiFormat, 20) || "openai") as ApiFormat;
+        const rawBase = str(body.baseUrl, 500) || "https://example.com/v1";
+        const normalized = normalizeBaseUrl(rawBase, format);
         const provider: MockProvider = {
           id: `mock-${Date.now().toString(36)}`,
           name,
-          base_url: str(body.baseUrl, 500) || "https://example.com/v1",
+          base_url: normalized.valid ? normalized.baseUrl : rawBase.replace(/\/+$/, ""),
           api_format: format,
           auth_header: str(body.authHeader, 80) || authConfig(format as ApiFormat).header,
           auth_prefix:
@@ -683,8 +1109,12 @@ export async function devAdminMock<T>(
     if (!third) {
       if (method === "PATCH") {
         if (typeof body.name === "string" && body.name.trim()) provider.name = str(body.name, 80).trim();
-        if (typeof body.baseUrl === "string" && body.baseUrl.trim()) provider.base_url = str(body.baseUrl, 500);
         if (typeof body.apiFormat === "string") provider.api_format = body.apiFormat;
+        if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+          const rawBase = str(body.baseUrl, 500);
+          const normalized = normalizeBaseUrl(rawBase, (provider.api_format as ApiFormat) || "openai");
+          provider.base_url = normalized.valid ? normalized.baseUrl : rawBase.replace(/\/+$/, "");
+        }
         if (typeof body.enabled === "boolean") provider.enabled = body.enabled;
         await save();
         return { provider: summarise(provider) } as T;
@@ -692,13 +1122,42 @@ export async function devAdminMock<T>(
       if (method === "DELETE") {
         state.providers = state.providers.filter((row) => row.id !== id);
         delete state.models[id!];
+        const nextRouters: MockRouter[] = [];
+        for (const r of state.routers ?? []) {
+          const remaining = mockRouterProviderIds(r).filter((pid) => pid !== id);
+          if (remaining.length === 0) continue;
+          nextRouters.push({
+            ...r,
+            provider_id: remaining[0]!,
+            provider_ids: remaining,
+          });
+        }
+        state.routers = nextRouters;
         await save();
         return { deleted: true } as T;
       }
     }
 
-    if (third === "models" && method === "GET") {
+    if (third === "models" && !fourth && method === "GET") {
       return { models: state.models[id] ?? [] } as T;
+    }
+
+    if (third === "models" && fourth === "bulk" && method === "POST") {
+      const action = str(body.action, 30);
+      const list = state.models[id] ?? [];
+      for (const m of list) {
+        if (action === "show_all") m.enabled = true;
+        else if (action === "hide_all") m.enabled = false;
+        else if (action === "free_all") {
+          m.paid = false;
+          m.pricing = "free";
+        } else if (action === "paid_all") {
+          m.paid = true;
+          m.pricing = "paid";
+        }
+      }
+      await save();
+      return { models: list } as T;
     }
 
     if (third === "keys") {
@@ -720,14 +1179,104 @@ export async function devAdminMock<T>(
     }
 
     if (third === "test" && method === "POST") {
-      // Discover the provider's real models through the same-origin dev proxy.
-      // No fabricated placeholder models: the list below is exactly what the
-      // upstream returned, so every model in the provider reaches the site.
+      // Run the real backend smart inspector (live 1-token key health probe +
+      // pricing-aware Free vs Paid classifier) so local /admin matches production 1:1.
+      const firstKey = provider.keys.find((k) => k.enabled)?.secret?.trim() ?? "";
+      if (!firstKey) fail(400, "Add at least one key before testing.");
+
+      const inspectRes = await fetch("/api/provider-inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: provider.base_url,
+          apiKey: firstKey,
+          format: provider.api_format,
+          authHeader: provider.auth_header ?? undefined,
+          authPrefix: provider.auth_prefix ?? undefined,
+          verifyKeyLive: true,
+        }),
+        cache: "no-store",
+      }).catch(() => null);
+
+      if (inspectRes && inspectRes.ok) {
+        const data = (await inspectRes.json()) as {
+          ok: boolean;
+          keyHealth: {
+            status: string;
+            ok: boolean;
+            httpStatus?: number;
+            latencyMs: number | null;
+            testedModel?: string;
+            freeModelsUsable?: boolean;
+            message: string;
+          };
+          summary: {
+            totalModels: number;
+            freeCount: number;
+            paidCount: number;
+            unknownCount: number;
+            modelsLatencyMs: number | null;
+            chatLatencyMs: number | null;
+          };
+          models: Array<{
+            id: string;
+            displayName: string;
+            contextWindow?: number;
+            tier: "free" | "paid" | "unknown";
+            tierSource: string;
+          }>;
+          error?: string;
+        };
+
+        if (data.models.length === 0) {
+          fail(502, data.keyHealth.message || data.error || "The provider returned no models.");
+        }
+
+        const existing = new Map((state.models[id] ?? []).map((model) => [model.upstream_id, model]));
+        const models: MockModel[] = data.models.map((entry) => {
+          const previous = existing.get(entry.id);
+          const pricing: ModelPricingClass =
+            previous && previous.paid
+              ? "paid"
+              : entry.tier === "free" || entry.tier === "paid" || entry.tier === "unknown"
+                ? entry.tier
+                : "unknown";
+          return {
+            id: previous?.id ?? modelIdFor(id!, entry.id),
+            display_name: entry.displayName || previous?.display_name || entry.id,
+            upstream_id: entry.id,
+            enabled: previous?.enabled ?? true,
+            upstream_verified: true,
+            context_window: entry.contextWindow ?? previous?.context_window ?? null,
+            paid: pricing === "paid",
+            pricing,
+          };
+        });
+        state.models[id!] = models;
+        await save();
+        return {
+          tested: models.length,
+          healthy: data.keyHealth.ok ? models.length : 0,
+          keyHealth: data.keyHealth,
+          summary: data.summary,
+          results: data.models.map((m) => ({
+            id: m.id,
+            ok: data.keyHealth.ok,
+            tier: m.tier,
+            pricing: m.tier,
+            tierSource: m.tierSource,
+          })),
+          models,
+        } as T;
+      }
+
+      // Fallback if /api/provider-inspect is unavailable — NEVER guess "free"
       const listing = await discoverModels(provider);
       if (!listing.ok) fail(502, listing.message);
       const existing = new Map((state.models[id] ?? []).map((model) => [model.upstream_id, model]));
       const models: MockModel[] = listing.models.map((entry) => {
         const previous = existing.get(entry.id);
+        const pricing: ModelPricingClass = previous?.pricing ?? (previous?.paid ? "paid" : "unknown");
         return {
           id: previous?.id ?? modelIdFor(id!, entry.id),
           display_name: entry.displayName || previous?.display_name || entry.id,
@@ -735,7 +1284,8 @@ export async function devAdminMock<T>(
           enabled: previous?.enabled ?? true,
           upstream_verified: true,
           context_window: entry.contextWindow ?? previous?.context_window ?? null,
-          paid: previous?.paid ?? false,
+          paid: pricing === "paid",
+          pricing,
         };
       });
       state.models[id!] = models;
@@ -743,7 +1293,7 @@ export async function devAdminMock<T>(
       return {
         tested: models.length,
         healthy: models.length,
-        results: models.map((model) => ({ id: model.upstream_id, ok: true })),
+        results: models.map((model) => ({ id: model.upstream_id, ok: true, pricing: model.pricing })),
         models,
       } as T;
     }
@@ -756,7 +1306,14 @@ export async function devAdminMock<T>(
       const model = list.find((row) => row.id === id);
       if (!model) continue;
       if (typeof body.enabled === "boolean") model.enabled = body.enabled;
-      if (typeof body.paid === "boolean") model.paid = body.paid;
+      if (typeof body.paid === "boolean") {
+        model.paid = body.paid;
+        model.pricing = body.paid ? "paid" : "free";
+      }
+      if (body.pricing === "free" || body.pricing === "paid" || body.pricing === "unknown") {
+        model.pricing = body.pricing;
+        model.paid = body.pricing === "paid";
+      }
       if (typeof body.displayName === "string" && body.displayName.trim()) {
         model.display_name = str(body.displayName, 120).trim();
       }
@@ -766,8 +1323,94 @@ export async function devAdminMock<T>(
     fail(404, "Model not found.");
   }
 
+  if (area === "routers") {
+    state.routers = state.routers ?? [];
+    if (!id && method === "GET") {
+      return { routers: state.routers.map((r) => summarizeMockRouter(state, r)) } as T;
+    }
+    if (!id && method === "POST") {
+      const rawIds = [
+        ...(Array.isArray(body.providerIds) ? (body.providerIds as unknown[]).map((v) => str(v, 80).trim()) : []),
+        str(body.providerId, 80).trim(),
+      ].filter(Boolean);
+      const providerIds = [...new Set(rawIds)];
+      if (providerIds.length === 0) fail(400, "At least one provider is required.");
+      const attached = providerIds
+        .map((pid) => state.providers.find((p) => p.id === pid))
+        .filter((p): p is MockProvider => Boolean(p));
+      if (attached.length === 0) fail(404, "Provider not found.");
+
+      const allModelNames = Object.values(state.models)
+        .flat()
+        .flatMap((m) => [m.upstream_id, m.display_name]);
+      const check = validateRouterName(str(body.name, 80), {
+        existingRouterNames: state.routers.map((r) => r.name),
+        existingModelNames: allModelNames,
+      });
+      if (!check.ok) fail(400, check.message ?? "Invalid router name.");
+
+      let pos = 0;
+      const eligible = filterFreeEligibleModels(
+        attached.flatMap((p) =>
+          (state.models[p.id] ?? []).map((m) => ({
+            id: m.id,
+            modelId: m.upstream_id,
+            displayName: m.display_name,
+            pricing: m.paid ? ("paid" as const) : normalizeModelPricing(m.pricing),
+            enabled: m.upstream_verified,
+            locked: m.paid === true,
+            position: pos++,
+          })),
+        ),
+      );
+      if (eligible.length === 0) {
+        fail(400, "The selected provider(s) have no verified free models available for a free router.");
+      }
+
+      const validIds = attached.map((p) => p.id);
+      const nowIso = new Date().toISOString();
+      const created: MockRouter = {
+        id: `mock-router-${Date.now().toString(36)}`,
+        provider_id: validIds[0]!,
+        provider_ids: validIds,
+        name: check.normalized,
+        type: "free",
+        enabled: true,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      state.routers.push(created);
+      await save();
+      return { router: summarizeMockRouter(state, created) } as T;
+    }
+    if (id && method === "PATCH") {
+      const router = state.routers.find((r) => r.id === id);
+      if (!router) fail(404, "Router not found.");
+      if (typeof body.name === "string") {
+        const allModelNames = Object.values(state.models)
+          .flat()
+          .flatMap((m) => [m.upstream_id, m.display_name]);
+        const check = validateRouterName(body.name, {
+          existingRouterNames: state.routers.filter((r) => r.id !== id).map((r) => r.name),
+          existingModelNames: allModelNames,
+        });
+        if (!check.ok) fail(400, check.message ?? "Invalid router name.");
+        router.name = check.normalized;
+      }
+      if (typeof body.enabled === "boolean") router.enabled = body.enabled;
+      router.updated_at = new Date().toISOString();
+      await save();
+      return { router: summarizeMockRouter(state, router) } as T;
+    }
+    if (id && method === "DELETE") {
+      state.routers = state.routers.filter((r) => r.id !== id);
+      await save();
+      return { deleted: true } as T;
+    }
+  }
+
   if (area === "users") {
-    if (!id && method === "GET") return { users: state.users } as T;
+    if (!id && method === "GET") return { users: state.users.map(enrichMockUser) } as T;
     const user = state.users.find((row) => row.id === id);
     if (!user) fail(404, "User not found.");
     if (method === "PATCH") {
@@ -780,7 +1423,7 @@ export async function devAdminMock<T>(
       }
       if (typeof body.displayName === "string") user.display_name = str(body.displayName, 80) || null;
       await save();
-      return { user } as T;
+      return { user: enrichMockUser(user) } as T;
     }
   }
 

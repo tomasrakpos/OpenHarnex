@@ -1,5 +1,6 @@
 // App state ui; change state/actions here and keep local persistence in sync.
 import { create } from "zustand";
+import type { SkillMode } from "@/lib/types";
 
 export type View = "chat" | "providers";
 export type RightTab = "preview" | "files" | "versions";
@@ -16,12 +17,16 @@ interface UiState {
   /** The Google sign-up page, shown on demand over the app. */
   authGateOpen: boolean;
   searchOpen: boolean;
+  /** True while the top navbar pill is morphed into AppleSpotlight search mode. */
+  navSearchOpen: boolean;
   modelPickerOpen: boolean;
   providerPanelOpen: boolean;
   rightTab: RightTab;
   previewDevice: PreviewDevice;
   sidebarMobileOpen: boolean;
   mobilePanelOpen: boolean;
+  selectedArtifactMessageId: string | null;
+  skillMode: SkillMode;
   focusComposer: number;
   setView: (view: View) => void;
   setPaletteOpen: (open: boolean) => void;
@@ -32,12 +37,15 @@ interface UiState {
   setAuthOpen: (open: boolean) => void;
   setAuthGateOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
+  setNavSearchOpen: (open: boolean) => void;
   setModelPickerOpen: (open: boolean) => void;
   setProviderPanelOpen: (open: boolean) => void;
   setRightTab: (tab: RightTab) => void;
   setPreviewDevice: (device: PreviewDevice) => void;
   setSidebarMobileOpen: (open: boolean) => void;
   setMobilePanelOpen: (open: boolean) => void;
+  setSelectedArtifactMessageId: (messageId: string | null) => void;
+  setSkillMode: (mode: SkillMode) => void;
   requestComposerFocus: () => void;
 }
 
@@ -51,12 +59,15 @@ export const useUiStore = create<UiState>()((set) => ({
   authOpen: false,
   authGateOpen: false,
   searchOpen: false,
+  navSearchOpen: false,
   modelPickerOpen: false,
   providerPanelOpen: false,
   rightTab: "preview",
   previewDevice: "desktop",
   sidebarMobileOpen: false,
   mobilePanelOpen: false,
+  selectedArtifactMessageId: null,
+  skillMode: "auto",
   focusComposer: 0,
   setView: (view) => set({ view }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
@@ -67,11 +78,14 @@ export const useUiStore = create<UiState>()((set) => ({
   setAuthOpen: (authOpen) => set({ authOpen }),
   setAuthGateOpen: (authGateOpen) => set({ authGateOpen }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
+  setNavSearchOpen: (navSearchOpen) => set({ navSearchOpen }),
   setModelPickerOpen: (modelPickerOpen) => set({ modelPickerOpen }),
   setProviderPanelOpen: (providerPanelOpen) => set({ providerPanelOpen }),
   setRightTab: (rightTab) => set({ rightTab }),
   setPreviewDevice: (previewDevice) => set({ previewDevice }),
   setSidebarMobileOpen: (sidebarMobileOpen) => set({ sidebarMobileOpen }),
   setMobilePanelOpen: (mobilePanelOpen) => set({ mobilePanelOpen }),
+  setSelectedArtifactMessageId: (selectedArtifactMessageId) => set({ selectedArtifactMessageId }),
+  setSkillMode: (skillMode) => set({ skillMode }),
   requestComposerFocus: () => set((state) => ({ focusComposer: state.focusComposer + 1 })),
 }));

@@ -1,8 +1,9 @@
 // Shared logic serverChat; change this helper here and update callers if its contract changes.
-import { currentAccessToken } from "@/lib/supabase";
+import { currentAccessToken, getSupabaseAsync } from "@/lib/supabase";
 import { classifyHttpStatus, makeApiError, type ApiError } from "@/lib/http";
+import { redactSecrets } from "@/lib/errors";
 import { SSEDecoder, parseStreamEvent, type SSEEvent } from "@/lib/sse";
-import type { ChatParams, StreamDelta, StreamUsage } from "@/lib/types";
+import type { ChatParams, SkillId, SkillMode, StreamDelta, StreamUsage } from "@/lib/types";
 
 export interface ServerChatResult {
   text: string;
@@ -11,14 +12,120 @@ export interface ServerChatResult {
   latencyMs: number;
   firstTokenMs?: number;
   finishReason?: string;
+  previewIntent?: boolean;
+  previewCategory?: string;
+  skillId?: SkillId;
+  skillSourcesCount?: number;
 }
 
 export interface ServerChatOptions {
   modelId: string;
+  routerId?: string;
   messages: { role: string; content: string }[];
   params: ChatParams;
+  skillMode?: SkillMode;
   signal: AbortSignal;
   onDelta: (delta: StreamDelta) => void;
+  onPreviewIntent?: (enabled: boolean, category?: string) => void;
+  onSkillResolved?: (skillId: SkillId, sourcesCount: number) => void;
+}
+
+export interface BackendSearchSource {
+  title: string;
+  url: string;
+  snippet: string;
+  source: string;
+}
+
+export interface BackendPreviewIntent {
+  needsPreview: boolean;
+  category: string;
+  source?: string;
+  skillId?: SkillId;
+  skillSource?: string;
+  webSources?: BackendSearchSource[];
+  imageAssets?: Array<{ title: string; url: string }>;
+  systemPrompt?: string;
+  /** Backwards-compatible alias for systemPrompt. */
+  builderSystemPrompt?: string;
+}
+
+function parseSkillIdHeader(raw: string | null): SkillId | undefined {
+  if (
+    raw === "website" ||
+    raw === "game" ||
+    raw === "chat" ||
+    raw === "deep_thinking" ||
+    raw === "other"
+  ) {
+    return raw;
+  }
+  return undefined;
+}
+
+/**
+ * Calls the same-origin backend `/api/preview-intent` endpoint to classify the
+ * request (`website`, `game`, `chat`, `deep_thinking`, `other`) and return the
+ * selected external skills system prompt + preview-slider decision.
+ */
+export async function checkBackendPreviewIntent(
+  messages: { role: string; content: string; hasImages?: boolean }[],
+  signal?: AbortSignal,
+  skillMode: SkillMode = "auto",
+): Promise<BackendPreviewIntent | null> {
+  try {
+    const response = await fetch("/api/preview-intent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        skillMode,
+        messages: messages.slice(-16).map((m) => ({
+          role: m.role,
+          content: typeof m.content === "string" ? m.content : "",
+          ...(m.hasImages ? { hasImages: true } : {}),
+        })),
+      }),
+      signal,
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => null)) as
+      | {
+          needsPreview?: unknown;
+          category?: unknown;
+          source?: unknown;
+          skillId?: unknown;
+          skillSource?: unknown;
+          webSources?: unknown;
+          imageAssets?: unknown;
+          systemPrompt?: unknown;
+          builderSystemPrompt?: unknown;
+        }
+      | null;
+    if (!data || typeof data.needsPreview !== "boolean") return null;
+    const skillId = parseSkillIdHeader(typeof data.skillId === "string" ? data.skillId : null);
+    const systemPrompt =
+      typeof data.systemPrompt === "string"
+        ? data.systemPrompt
+        : typeof data.builderSystemPrompt === "string"
+          ? data.builderSystemPrompt
+          : undefined;
+    return {
+      needsPreview: data.needsPreview,
+      category: typeof data.category === "string" ? data.category : "none",
+      source: typeof data.source === "string" ? data.source : undefined,
+      skillId,
+      skillSource: typeof data.skillSource === "string" ? data.skillSource : undefined,
+      webSources: Array.isArray(data.webSources) ? (data.webSources as BackendSearchSource[]) : [],
+      imageAssets: Array.isArray(data.imageAssets)
+        ? (data.imageAssets as Array<{ title: string; url: string }>)
+        : [],
+      systemPrompt,
+      builderSystemPrompt: systemPrompt,
+    };
+  } catch {
+    return null;
+  }
 }
 
 interface ErrorPayload {
@@ -47,32 +154,56 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   const started = performance.now();
   let firstTokenMs: number | undefined;
 
-  let response: Response;
-  try {
-    response = await fetch("/api/chat", {
+  const requestBody = JSON.stringify({
+    model: options.modelId,
+    ...(options.routerId ? { routerId: options.routerId } : {}),
+    messages: options.messages.map((message) => ({ role: message.role, content: message.content })),
+    temperature: options.params.temperature,
+    top_p: options.params.topP,
+    max_tokens: options.params.maxTokens,
+    ...(options.skillMode && options.skillMode !== "auto" ? { skillMode: options.skillMode } : {}),
+    stream: true,
+  });
+
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  options.signal.addEventListener("abort", onAbort, { once: true });
+
+  const sendRequest = async (accessToken: string): Promise<Response> =>
+    fetch("/api/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({
-        model: options.modelId,
-        messages: options.messages.map((message) => ({ role: message.role, content: message.content })),
-        temperature: options.params.temperature,
-        top_p: options.params.topP,
-        max_tokens: options.params.maxTokens,
-        stream: true,
-      }),
-      signal: options.signal,
+      body: requestBody,
+      signal: controller.signal,
       cache: "no-store",
     });
-  } catch (error) {
+
+  let response: Response;
+  try {
+    response = await sendRequest(token);
+    // If the access token expired just before sending, silently refresh once
+    // and retry so the user doesn't hit an unnecessary 401 error.
+    if (response.status === 401 && !options.signal.aborted) {
+      const supabase = await getSupabaseAsync();
+      const refreshed = supabase ? await supabase.auth.refreshSession().catch(() => null) : null;
+      const freshToken = refreshed?.data?.session?.access_token;
+      if (freshToken && freshToken !== token) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await sendRequest(freshToken);
+      }
+    }
+  } catch {
+    options.signal.removeEventListener("abort", onAbort);
     if (options.signal.aborted) throw makeApiError("unknown", "aborted");
     throw makeApiError("network", "error.network");
   }
 
   if (!response.ok) {
+    options.signal.removeEventListener("abort", onAbort);
     const payload = (await response.json().catch(() => null)) as ErrorPayload | null;
     const kind = classifyHttpStatus(response.status);
     const err = makeApiError(kind, payload?.error?.message || messageFor(response.status), response.status) as ApiError & {
@@ -82,23 +213,52 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     throw err;
   }
 
+  const previewIntentHeader = response.headers.get("x-preview-intent");
+  const previewIntent = previewIntentHeader === "1";
+  const previewCategory = response.headers.get("x-preview-category") ?? undefined;
+  if (previewIntentHeader !== null) {
+    options.onPreviewIntent?.(previewIntent, previewCategory);
+  }
+  const skillId = parseSkillIdHeader(
+    response.headers.get("x-skill-category") ?? response.headers.get("x-skill-id"),
+  );
+  const skillNamesHeader = response.headers.get("x-skill-names") ?? "";
+  const skillSourcesCount = skillNamesHeader
+    ? skillNamesHeader.split(",").map((s) => s.trim()).filter(Boolean).length
+    : 0;
+  if (skillId) {
+    options.onSkillResolved?.(skillId, skillSourcesCount);
+  }
+
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("application/json") && !contentType.includes("event-stream")) {
+    options.signal.removeEventListener("abort", onAbort);
     const payload = (await response.json().catch(() => null)) as {
       choices?: { message?: { content?: string } }[];
-      usage?: StreamUsage;
+      usage?: StreamUsage & { prompt_tokens?: number; completion_tokens?: number };
     } | null;
     const text = payload?.choices?.[0]?.message?.content ?? "";
+    const normalizedUsage: StreamUsage = {
+      promptTokens: payload?.usage?.promptTokens ?? payload?.usage?.prompt_tokens,
+      completionTokens: payload?.usage?.completionTokens ?? payload?.usage?.completion_tokens,
+    };
     return {
       text,
       reasoning: "",
-      usage: payload?.usage ?? {},
+      usage: normalizedUsage,
       latencyMs: Math.round(performance.now() - started),
+      previewIntent,
+      previewCategory,
+      skillId,
+      skillSourcesCount,
     };
   }
 
   const reader = response.body?.getReader();
-  if (!reader) throw makeApiError("unknown", "error.generic");
+  if (!reader) {
+    options.signal.removeEventListener("abort", onAbort);
+    throw makeApiError("unknown", "error.generic");
+  }
 
   const decoder = new TextDecoder();
   const sse = new SSEDecoder();
@@ -106,10 +266,23 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   let reasoning = "";
   let usage: StreamUsage = {};
   let finishReason: string | undefined;
+  let idleTimedOut = false;
+  let idleTimer: number | undefined;
+
+  const resetIdle = () => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      idleTimedOut = true;
+      controller.abort();
+    }, 90_000) as unknown as number;
+  };
 
   const consume = (event: SSEEvent) => {
     const delta = parseStreamEvent("openai", event, "choices[0].delta.content");
     if (!delta) return;
+    if (delta.error) {
+      throw makeApiError("server", redactSecrets(delta.error));
+    }
     if (delta.text) {
       if (firstTokenMs === undefined) firstTokenMs = Math.round(performance.now() - started);
       text += delta.text;
@@ -121,9 +294,11 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   };
 
   try {
+    resetIdle();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      resetIdle();
       const chunk = decoder.decode(value, { stream: true });
       if (!chunk) continue;
       for (const event of sse.push(chunk)) consume(event);
@@ -142,7 +317,14 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
         finishReason: "aborted",
       };
     }
+    if (idleTimedOut) {
+      throw makeApiError("timeout", "The stream stalled for 90 seconds and was stopped.");
+    }
+    if (error instanceof Error && "kind" in error) throw error;
     throw makeApiError("network", "error.network");
+  } finally {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    options.signal.removeEventListener("abort", onAbort);
   }
 
   return {
@@ -152,5 +334,9 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     latencyMs: Math.round(performance.now() - started),
     firstTokenMs,
     finishReason,
+    previewIntent,
+    previewCategory,
+    skillId,
+    skillSourcesCount,
   };
 }
