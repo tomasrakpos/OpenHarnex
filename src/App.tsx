@@ -111,6 +111,41 @@ function useLatched(...flags: boolean[]): boolean {
 }
 
 export default function App() {
+  // Remove the static boot shell (inline styles only, painted before any
+  // CSS/JS arrived) once React has committed AND the main stylesheet has been
+  // applied — otherwise the shell could vanish onto an unstyled page.
+  React.useLayoutEffect(() => {
+    const shell = document.getElementById("oh-boot");
+    if (!shell) return undefined;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      shell.classList.add("oh-boot-done");
+      window.setTimeout(() => shell.remove(), 220);
+    };
+    const cssReady = () =>
+      [...document.styleSheets].some((sheet) => {
+        try {
+          return Boolean(sheet.href && sheet.href.includes("/assets/index-"));
+        } catch {
+          return false;
+        }
+      });
+    if (cssReady()) {
+      finish();
+      return undefined;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (cssReady() || Date.now() - started > 1600) {
+        window.clearInterval(timer);
+        finish();
+      }
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const t = useT();
   useDocumentLanguage();
 

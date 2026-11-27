@@ -383,6 +383,27 @@ export default defineConfig(({ mode }) => {
 
   /** Injects hashed font preloads (critical first-paint subsets only) and the
    *  configured Supabase project origin preconnect into the built index.html. */
+  /**
+   * Ship the built main stylesheet as <link rel="preload" as="style"> instead
+   * of a render-blocking <link rel="stylesheet">. The inline accent script in
+   * index.html swaps it to rel="stylesheet" on load. First paint is served by
+   * the fully inline boot shell in index.html, so nothing unstyled flashes.
+   */
+  const asyncMainCss = (): Plugin => ({
+    name: "openharnex-async-main-css",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        const match = /<link rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/.exec(html);
+        if (!match) return html;
+        return html.replace(
+          match[0],
+          `<link rel="preload" as="style" crossorigin href="${match[1]}" id="oh-maincss">`,
+        );
+      },
+    },
+  });
   const firstLoadHeadHints = (): Plugin => ({
     name: "openharnex-first-load-hints",
     apply: "build",
@@ -439,7 +460,7 @@ export default defineConfig(({ mode }) => {
         Boolean((env.SUPABASE_URL ?? "").trim() && (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()),
       ),
     },
-    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), react(), tailwindcss()],
+    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss()],
     server: {
       host: "0.0.0.0",
       allowedHosts: true,

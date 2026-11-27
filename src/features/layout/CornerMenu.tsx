@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
+import { isLowEndDevice } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
 /**
@@ -354,6 +355,8 @@ export const CornerMenu = React.memo(function CornerMenu({
 }: CornerMenuProps) {
   const [expanded, setExpanded] = React.useState(false);
   const reducedMotion = useReducedMotion();
+  // Weak hardware: plain slide+fade instead of the 42fps keyframe morph.
+  const light = React.useMemo(() => isLowEndDevice(), []);
   const menuId = React.useId();
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
@@ -364,7 +367,7 @@ export const CornerMenu = React.memo(function CornerMenu({
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const stateRef = React.useRef<"closed" | "opening" | "open" | "closing">("closed");
-  const animRef = React.useRef<{ kind: "open" | "close"; t0: number } | null>(null);
+  const animRef = React.useRef<{ kind: "open" | "close"; t0: number; elapsed: number; prev: number } | null>(null);
   const queuedRef = React.useRef(false);
   const rafRef = React.useRef(0);
   const sizeRef = React.useRef({ width: 300, height: 600 });
@@ -544,11 +547,76 @@ export const CornerMenu = React.memo(function CornerMenu({
         return;
       }
 
+      // Weak devices: soft slide+fade from the corner — compositor-friendly,
+      // no keyframe sampling, so the menu opens smoothly even on tiny CPUs.
+      if (light) {
+        const isRight = anchorRef.current === "right";
+        const slideX = isRight ? 1 : -1;
+        card.style.overflow = "hidden";
+        card.style.willChange = "transform, opacity";
+        if (kind === "open") {
+          setOpenDom(true);
+        } else {
+          card.style.pointerEvents = "none";
+          scrim.style.pointerEvents = "none";
+        }
+        const duration = kind === "open" ? 260 : 180;
+        const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
+        const started = performance.now();
+        animRef.current = { kind, t0: started, elapsed: 0, prev: started };
+        stateRef.current = kind === "open" ? "opening" : "closing";
+
+        const applyLight = (o: number) => {
+          card.style.opacity = String(o);
+          card.style.transform = `translate3d(${((1 - o) * 16 * slideX).toFixed(2)}px,${((1 - o) * -10).toFixed(2)}px,0)`;
+          scrim.style.opacity = String(0.45 * o);
+          cont.style.opacity = "1";
+          icon.style.opacity = "1";
+          icon.style.transform = "";
+        };
+
+        const finishLight = () => {
+          stateRef.current = kind === "open" ? "open" : "closed";
+          settleVisuals(kind === "open");
+          setOpen(kind === "open");
+          animRef.current = null;
+          if (kind === "open") {
+            focusFirstItem();
+          } else {
+            if (searchOpenRef.current) {
+              onSearchOpenChangeRef.current?.(false);
+              onSearchQueryChangeRef.current?.("");
+            }
+            if (!hideTriggerRef.current) trigger.focus({ preventScroll: true });
+          }
+          if (queuedRef.current) {
+            queuedRef.current = false;
+            toggleInternal();
+          }
+        };
+
+        const tickLight = (now: number) => {
+          const raw = Math.min(1, Math.max(0, (now - started) / duration));
+          const eased = easeOutCubic(raw);
+          applyLight(kind === "open" ? eased : 1 - eased);
+          if (raw >= 1) {
+            finishLight();
+            return;
+          }
+          rafRef.current = requestAnimationFrame(tickLight);
+        };
+        if (rafRef.current) cancelAnimationFrame(rafRef.current);
+        applyLight(kind === "open" ? 0 : 1);
+        rafRef.current = requestAnimationFrame(tickLight);
+        return;
+      }
+
       card.style.overflow = "hidden";
       card.style.willChange = "transform, opacity";
       card.style.contain = "layout style paint";
       scrim.style.willChange = "opacity";
-      animRef.current = { kind, t0: performance.now() };
+      const lightStart = performance.now();
+      animRef.current = { kind, t0: lightStart, elapsed: 0, prev: lightStart };
       stateRef.current = kind === "open" ? "opening" : "closing";
       if (kind === "open") {
         // Update DOM interactivity immediately without triggering a React re-render on frame 1.
@@ -565,7 +633,10 @@ export const CornerMenu = React.memo(function CornerMenu({
       const anim = animRef.current;
       if (!anim) return;
       const k = anim.kind === "open" ? OPEN : CLOSE;
-      const f = k[0][0] + ((now - anim.t0) / 1000) * FPS;
+      const step = Math.min(Math.max(now - anim.prev, 0), 1000 / FPS);
+      anim.prev = now;
+      anim.elapsed += step;
+      const f = k[0][0] + (anim.elapsed / 1000) * FPS;
       if (f >= k[k.length - 1][0]) {
         applyM(k[k.length - 1]);
         const isOpen = anim.kind === "open";
