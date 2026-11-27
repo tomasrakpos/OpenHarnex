@@ -213,7 +213,9 @@ function sample(k: number[][], f: number) {
 }
 
 /** Snappy 42 fps playback rate with 48px trigger geometry. */
-const FPS = 42;
+// Playback speed: the 12-frame open cycle lasts ~0.7s at FPS=17 (was 42,
+// which read as rushed). Closing takes ~0.53s. Frame tables are untouched.
+const FPS = 17;
 const TRIGGER_SIZE = 48;
 
 const openCoordinators = new Map<string, () => void>();
