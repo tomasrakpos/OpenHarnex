@@ -10,6 +10,7 @@ import { getProviderKey } from "@/db/vault";
 import { buildThread, deepestLeaf, lastLeaf } from "@/lib/branching";
 import { streamChat } from "@/lib/chatClient";
 import { extractProjectFiles } from "@/lib/codefiles";
+import { flagInterruptedMessages } from "@/lib/interrupted";
 import { checkBackendPreviewIntent, streamServerChat } from "@/lib/serverChat";
 import {
   MAX_KEY_ATTEMPTS,
@@ -119,6 +120,50 @@ interface ChatsState {
 }
 
 let activeAbort: AbortController | null = null;
+
+// Progressive persistence: flush the in-flight assistant message to IndexedDB
+// every ~1.5s so a refresh or an accidental navigation never loses generated
+// text. The success/error paths overwrite the same row at stream end.
+let partialFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let partialFlushGen = 0;
+
+/** Called at stream end: pending/in-flight partial writes must not overwrite the final row. */
+function cancelPendingPartialFlush(): void {
+  partialFlushGen += 1;
+  if (partialFlushTimer !== null) {
+    clearTimeout(partialFlushTimer);
+    partialFlushTimer = null;
+  }
+}
+
+async function flushPartialToDexie(
+  getState: () => ChatsState,
+  assistantId: string,
+): Promise<void> {
+  const genAtStart = partialFlushGen;
+  const streaming = getState().streaming;
+  if (!streaming || streaming.messageId !== assistantId) return;
+  const persisted = getState().messages.find((m) => m.id === assistantId);
+  if (!persisted) return;
+  if (genAtStart !== partialFlushGen) return;
+  try {
+    await db.messages.put({
+      ...persisted,
+      content: streaming.content,
+      reasoning: streaming.reasoning.trim() ? streaming.reasoning : undefined,
+    });
+  } catch {
+    // Best effort: a mid-stream storage error must never kill the stream.
+  }
+}
+
+function schedulePartialFlush(getState: () => ChatsState, assistantId: string): void {
+  if (partialFlushTimer !== null) return;
+  partialFlushTimer = setTimeout(() => {
+    partialFlushTimer = null;
+    void flushPartialToDexie(getState, assistantId);
+  }, 1500);
+}
 
 function defaultChatParams(): ChatParams {
   const settings = useSettingsStore.getState().settings;
@@ -367,6 +412,97 @@ function buildIntentMessages(
   }));
 }
 
+const API_MESSAGE_SOFT_LIMIT = 28_000; // sit safely below the server per-message cap (32k)
+const API_TOTAL_SOFT_LIMIT = 110_000; // sit safely below the server total-conversation cap (160k)
+const COMPACT_SNAPSHOT_MAX = 22_000; // embedded project snapshot stays a normal-size message
+const FENCED_BLOCK_RE = /```[^\n]*\n[\s\S]*?```/g;
+const SLIM_BLOCK_MIN = 800;
+
+/** Slim oversized fenced code blocks (assistant messages only); user text is never rewritten. */
+function slimAssistantCodeBlocks(content: string): string {
+  return content.replace(FENCED_BLOCK_RE, (block) => {
+    if (block.length <= SLIM_BLOCK_MIN) return block;
+    const info = /^```([^\n`]*)/.exec(block)?.[1]?.trim() ?? "";
+    return `\`\`\`${info}\n…[code omitted here — the current version of the project is in the snapshot message below]\n\`\`\``;
+  });
+}
+
+/**
+ * Keeps oversized website/game-build threads sendable. When an assistant
+ * message (typically a full site) exceeds what the chat API accepts, or the
+ * whole thread does, fenced code blocks are slimmed and the LATEST project
+ * files are re-attached as one compact snapshot message right before the last
+ * message — so the model edits the actual site instead of forgetting it.
+ */
+function compactForApi(out: ChatMessageInput[], thread: Message[]): ChatMessageInput[] {
+  const totalOf = (msgs: ChatMessageInput[]): number => msgs.reduce((n, m) => n + m.content.length, 0);
+  const needsSingle = out.some((m) => m.role === "assistant" && m.content.length > API_MESSAGE_SOFT_LIMIT);
+  const needsTotal = totalOf(out) > API_TOTAL_SOFT_LIMIT;
+  if (!needsSingle && !needsTotal) return out;
+
+  const files = findLatestProjectFilesInThread(thread, thread.length);
+  let snapshot: ChatMessageInput | null = null;
+  if (files.length > 0) {
+    const header =
+      "Current project files (snapshot of the latest generated project — edit THESE files instead of rebuilding or forgetting them):\n\n";
+    let used = header.length;
+    const blocks: string[] = [];
+    for (const file of files) {
+      const info = `\`\`\`${file.language || "text"} ${file.path}\n`;
+      const close = "\n\`\`\`";
+      const overhead = info.length + close.length + 2;
+      const room = COMPACT_SNAPSHOT_MAX - used - overhead;
+      if (room < 200) break; // nothing meaningful left in the budget
+      let body = file.content;
+      if (body.length > room) {
+        body = `${body.slice(0, Math.max(0, room - 60))}\n…[file truncated by context compaction — the visible portion is still the latest source of truth]`;
+      }
+      blocks.push(`${info}${body}${close}`);
+      used += body.length + overhead;
+    }
+    if (blocks.length > 0) {
+      snapshot = { role: "user", content: header + blocks.join("\n\n") };
+    }
+  }
+
+  // Slim assistant code blocks; never rewrite what the user typed.
+  const compacted = out.map((m) =>
+    m.role === "assistant" && m.content.length > 1_500 ? { ...m, content: slimAssistantCodeBlocks(m.content) } : m,
+  );
+
+  // Still over budget? Drop oldest turns (user+assistant pairs together so
+  // role alternation survives), keeping the system prompt and the final user
+  // message.
+  const snapshotLen = snapshot ? snapshot.content.length : 0;
+  while (totalOf(compacted) + snapshotLen > API_TOTAL_SOFT_LIMIT && compacted.length > 2) {
+    const dropIndex = compacted[0]?.role === "system" ? 1 : 0;
+    // Never drop the final message; stop if we can only reach it.
+    if (dropIndex >= compacted.length - 1) break;
+    let dropCount = 1;
+    if (compacted[dropIndex]?.role === "user" && compacted[dropIndex + 1]?.role === "assistant") {
+      dropCount = 2;
+    }
+    if (dropIndex + dropCount > compacted.length - 1) dropCount = 1;
+    compacted.splice(dropIndex, dropCount);
+  }
+
+  if (snapshot) {
+    // Prefer merging the snapshot into the trailing user message: that keeps
+    // role alternation valid for strict chat APIs and stays one message.
+    const lastIndex = compacted.length - 1;
+    const last = compacted[lastIndex];
+    if (last && last.role === "user") {
+      const combined = `${snapshot.content}\n\n---\n\n${last.content}`;
+      if (combined.length <= 30_000) {
+        compacted[lastIndex] = { ...last, content: combined };
+        return compacted;
+      }
+    }
+    compacted.splice(Math.max(lastIndex, 0), 0, snapshot);
+  }
+  return compacted;
+}
+
 export async function buildApiInputs(
   thread: Message[],
   attachmentMap: Map<string, Attachment>,
@@ -426,7 +562,22 @@ export async function buildApiInputs(
       ...(videos.length ? { videos } : {}),
     });
   }
-  return out;
+  return compactForApi(out, thread);
+}
+
+// Best-effort flush when the tab is hidden or closed mid-stream. The
+// debounced flushes already persist every ~1.5s; this catches the last chunk
+// in between. Browsers may kill timers here, so it is intentionally fire-and-forget.
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  const flushIfHidden = () => {
+    const state = useChatsStore.getState();
+    if (!state.streaming) return;
+    void flushPartialToDexie(() => useChatsStore.getState(), state.streaming.messageId);
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushIfHidden();
+  });
+  window.addEventListener("pagehide", flushIfHidden);
 }
 
 export const useChatsStore = create<ChatsState>()((set, get) => ({
@@ -461,10 +612,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
     const first = chats[0];
     if (first) {
-      const [messages, attachments] = await Promise.all([
+      const [rawMessages, attachments] = await Promise.all([
         getMessages(first.id),
         db.attachments.where("chatId").equals(first.id).toArray(),
       ]);
+      const messages = await flagInterruptedMessages(rawMessages, get().streaming?.messageId);
       set({ chats, activeChatId: first.id, messages, attachments, loading: false });
     } else {
       set({ chats, activeChatId: null, messages: [], attachments: [], loading: false });
@@ -534,10 +686,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
   selectChat: async (id) => {
     if (get().streaming) get().stop();
-    const [messages, attachments] = await Promise.all([
+    const [rawMessages, attachments] = await Promise.all([
       getMessages(id),
       db.attachments.where("chatId").equals(id).toArray(),
     ]);
+    const messages = await flagInterruptedMessages(rawMessages, get().streaming?.messageId);
     set({ activeChatId: id, messages, attachments, error: null });
   },
 
@@ -1217,6 +1370,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               },
             };
           });
+          schedulePartialFlush(get, assistantId);
         }
 
         const finalContent = get().streaming?.content || "";
@@ -1265,6 +1419,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           error: null,
         }));
       } finally {
+        cancelPendingPartialFlush();
         activeAbort = null;
       }
       return;
@@ -1331,6 +1486,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             },
           };
         });
+        schedulePartialFlush(get, assistantId);
       };
 
       // Server-backed router (public admin router or server-stored user router)
@@ -1718,6 +1874,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           error: finished.error ? { kind: "unknown", message: "error.empty" } : null,
         }));
       } finally {
+        cancelPendingPartialFlush();
         activeAbort = null;
       }
       return;
@@ -1767,6 +1924,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             },
           };
         });
+        schedulePartialFlush(get, assistantId);
       };
 
       try {
@@ -1857,6 +2015,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           });
         }
       } finally {
+        cancelPendingPartialFlush();
         activeAbort = null;
       }
       return;
@@ -1898,6 +2057,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           },
         };
       });
+      schedulePartialFlush(get, assistantId);
     };
 
     try {
@@ -2100,6 +2260,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         set({ streaming: null, error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" } });
       }
     } finally {
+      cancelPendingPartialFlush();
       activeAbort = null;
     }
   },

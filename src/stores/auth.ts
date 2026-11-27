@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { apiFetch, ApiError } from "@/lib/api";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
+import { enforceLocalDataOwnership } from "@/lib/ownerData";
 
 export const DEFAULT_SIGNUP_CREDITS = 5;
 
@@ -275,6 +276,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     if (!preview && canUseDevInstantAuth()) {
       const saved = readDevAccount();
       if (saved) {
+        enforceLocalDataOwnership(saved.user.id);
         set({
           signedIn: true,
           devMockSession: true,
@@ -356,6 +358,9 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           ...(user ? {} : { profile: null, tokens: [] }),
         });
         if (event === "SIGNED_OUT") setGuestFlag(false);
+        if (user && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) {
+          enforceLocalDataOwnership(user.id);
+        }
         if (user && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION")) {
           if (!get().accountsEnabled) set({ accountsEnabled: true });
           void get().refresh();
@@ -376,6 +381,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     if (get().devMockSession) {
       const saved = readDevAccount();
       if (saved) {
+        enforceLocalDataOwnership(saved.user.id);
         const { syncDevUserPresence } = await import("@/lib/devAdminMock");
         const { blocked } = await syncDevUserPresence({
           id: saved.profile.id,
@@ -402,6 +408,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     try {
       const profile = await loadProfile();
       if (profile) {
+        enforceLocalDataOwnership(profile.id);
         setGuestFlag(false);
         set({
           profile,
@@ -477,6 +484,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       if (canUseDevInstantAuth()) {
         const snapshot = readDevAccount() ?? createDevAccountSnapshot();
         writeDevAccount(snapshot);
+        enforceLocalDataOwnership(snapshot.user.id);
         setGuestFlag(false);
         set({
           signedIn: true,
@@ -593,6 +601,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   },
 
   continueAsGuest: () => {
+    enforceLocalDataOwnership("guest");
     setGuestFlag(true);
     set({ guest: true });
   },
