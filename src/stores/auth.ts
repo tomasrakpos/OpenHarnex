@@ -227,7 +227,15 @@ function setGuestFlag(value: boolean) {
 
 async function fetchConfig(): Promise<{ accountsEnabled: boolean; signupOpen: boolean }> {
   try {
-    return await apiFetch<{ accountsEnabled: boolean; signupOpen: boolean }>("/api/config", { auth: false });
+    const data = await apiFetch<{ accountsEnabled: boolean; signupOpen: boolean }>("/api/config", {
+      auth: false,
+    });
+    // A static host answers /api/config with HTML (SPA fallback) and apiFetch
+    // resolves to undefined — never let a malformed config crash auth init.
+    if (!data || typeof data.accountsEnabled !== "boolean") {
+      return { accountsEnabled: false, signupOpen: false };
+    }
+    return { accountsEnabled: data.accountsEnabled, signupOpen: Boolean(data.signupOpen) };
   } catch {
     return { accountsEnabled: false, signupOpen: false };
   }
