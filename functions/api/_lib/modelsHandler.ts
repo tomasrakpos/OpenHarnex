@@ -19,7 +19,7 @@ interface CatalogRow {
 export interface PublicModel {
   id: string;
   displayName: string;
-  providerName: "OpenHarneks";
+  providerName: "OpenHarnex";
   capabilities: string[];
   contextWindow?: number;
   tier: "free" | "paid" | "unknown";
@@ -86,7 +86,7 @@ export async function handleModels(request: Request, env: ModelsEnv = {}): Promi
     return {
       id: row.id,
       displayName: row.display_name,
-      providerName: "OpenHarneks",
+      providerName: "OpenHarnex",
       capabilities: Array.isArray(row.capabilities) ? row.capabilities : ["text"],
       ...(row.context_window ? { contextWindow: row.context_window } : {}),
       tier: resolvedPricing,

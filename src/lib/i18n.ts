@@ -7,7 +7,7 @@ export type Lang = "en" | "fa";
 type Dict = Record<string, string>;
 
 const en: Dict = {
-  "app.name": "OpenHarneks",
+  "app.name": "OpenHarnex",
   "app.tagline": "All your models, one place",
   "intro.skip": "Click to skip",
 
@@ -552,7 +552,7 @@ const en: Dict = {
   "settings.imported": "Settings imported",
   "settings.exported": "Exported",
   "settings.about": "About",
-  "settings.aboutBody": "OpenHarneks keeps your chats in this browser. You can chat with your own key, or sign in to use models the site owner provides; those requests go through the site's server and record usage metadata only.",
+  "settings.aboutBody": "OpenHarnex keeps your chats in this browser. You can chat with your own key, or sign in to use models the site owner provides; those requests go through the site's server and record usage metadata only.",
   "settings.save": "Save settings",
   "settings.saved": "Settings saved",
   "settings.unlockTitle": "Unlock your vault",

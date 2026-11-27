@@ -1,4 +1,4 @@
--- OpenHarneks — token-based credit system with atomic reservations and ledger
+-- OpenHarnex — token-based credit system with atomic reservations and ledger
 -- Run this after 0001_init.sql..0006_free_model_routers.sql in Supabase SQL editor.
 --
 -- Security model:

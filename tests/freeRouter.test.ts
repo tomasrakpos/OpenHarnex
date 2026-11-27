@@ -149,7 +149,7 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
         ownerScope: "public",
         source: "server",
         providerId: "p1",
-        providerName: "OpenHarneks",
+        providerName: "OpenHarnex",
         name: "Empty Pool",
         type: "free",
         enabled: true,
@@ -164,7 +164,7 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
         ownerScope: "public",
         source: "server",
         providerId: "p1",
-        providerName: "OpenHarneks",
+        providerName: "OpenHarnex",
         name: "Live Pool",
         type: "free",
         enabled: true,
@@ -177,28 +177,28 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
     const options = buildComposerModels([], [], routers, "en");
     const emptyOpt = options.find((o) => o.id === "router::r-empty");
     const liveOpt = options.find((o) => o.id === "router::r-live");
-    // Admin public routers appear as native OpenHarneks models (never as routers)
+    // Admin public routers appear as native OpenHarnex models (never as routers)
     expect(emptyOpt?.isRouter).toBe(false);
     expect(emptyOpt?.isNativeBrand).toBe(true);
-    expect(emptyOpt?.note).toBe("OpenHarneks");
+    expect(emptyOpt?.note).toBe("OpenHarnex");
     expect(emptyOpt?.disabled).toBe(true);
     expect(liveOpt?.isRouter).toBe(false);
     expect(liveOpt?.isNativeBrand).toBe(true);
     expect(liveOpt?.label).toBe("Live Pool");
-    expect(liveOpt?.note).toBe("OpenHarneks");
+    expect(liveOpt?.note).toBe("OpenHarnex");
     expect(liveOpt?.routerActiveCount).toBeUndefined();
     expect(liveOpt?.disabled).toBe(false);
   });
 
-  it("keeps personal user routers with standard Router UI while disguising admin routers as native OpenHarneks models", () => {
+  it("keeps personal user routers with standard Router UI while disguising admin routers as native OpenHarnex models", () => {
     const routers: CombinedRouterItem[] = [
       {
         id: "admin-r1",
         selectionId: "router::admin-r1",
         ownerScope: "public",
         source: "server",
-        providerName: "OpenHarneks",
-        name: "Harness Pro",
+        providerName: "OpenHarnex",
+        name: "Harnex Pro",
         type: "free",
         enabled: true,
         activeMemberCount: 4,
@@ -227,8 +227,8 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
     const userOpt = options.find((o) => o.id === "router::user-r1");
 
     expect(adminOpt).toMatchObject({
-      label: "Harness Pro",
-      note: "OpenHarneks",
+      label: "Harnex Pro",
+      note: "OpenHarnex",
       isRouter: false,
       isNativeBrand: true,
       userAdded: false,
@@ -256,7 +256,7 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
         providerId: "secret-openrouter-uuid",
         userProviderId: null,
         providerName: "OpenRouter",
-        name: "Harneks Fast",
+        name: "Harnex Fast",
         type: "free",
         enabled: true,
         activeMemberCount: 5,
@@ -272,10 +272,10 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
     expect(combined).toHaveLength(1);
     expect(isAdminPublicRouter(combined[0])).toBe(true);
     expect(combined[0]?.providerId).toBeNull();
-    expect(combined[0]?.providerName).toBe("OpenHarneks");
+    expect(combined[0]?.providerName).toBe("OpenHarnex");
     expect(combined[0]?.memberModelIds).toEqual([]);
     expect(combined[0]?.activeMemberCount).toBe(5);
-    expect(combined[0]?.name).toBe("Harneks Fast");
+    expect(combined[0]?.name).toBe("Harnex Fast");
   });
 
   it("keeps hidden (catalog-disabled) verified free models eligible for admin routers while still excluding paid/unverified models", () => {
@@ -422,7 +422,7 @@ describe("Multi-provider Free Model Routers (Admin & User)", () => {
     expect(combinedDeleted[0]?.providerIds).toEqual(["p2", "p3"]);
   });
 
-  it("disguises multi-provider admin routers as native OpenHarneks models with zero provider/model leakage", () => {
+  it("disguises multi-provider admin routers as native OpenHarnex models with zero provider/model leakage", () => {
     const adminMulti: PublicRouterItem = {
       id: "admin-multi-80",
       ownerScope: "public",
@@ -432,7 +432,7 @@ describe("Multi-provider Free Model Routers (Admin & User)", () => {
       userProviderId: null,
       providerName: "OpenRouter + Groq + Nvidia",
       providerNames: ["OpenRouter", "Groq", "Nvidia"],
-      name: "Harneks Omni",
+      name: "Harnex Omni",
       type: "free",
       enabled: true,
       activeMemberCount: 80,
@@ -448,7 +448,7 @@ describe("Multi-provider Free Model Routers (Admin & User)", () => {
     expect(combined).toHaveLength(1);
     expect(combined[0]?.providerId).toBeNull();
     expect(combined[0]?.providerIds).toEqual([]);
-    expect(combined[0]?.providerName).toBe("OpenHarneks");
+    expect(combined[0]?.providerName).toBe("OpenHarnex");
     expect(combined[0]?.providerNames).toEqual([]);
     expect(combined[0]?.memberModelIds).toEqual([]);
     expect(combined[0]?.activeMemberCount).toBe(80);
@@ -456,8 +456,8 @@ describe("Multi-provider Free Model Routers (Admin & User)", () => {
     const options = buildComposerModels([], [], combined, "en");
     expect(options[0]).toMatchObject({
       id: "router::admin-multi-80",
-      label: "Harneks Omni",
-      note: "OpenHarneks",
+      label: "Harnex Omni",
+      note: "OpenHarnex",
       isRouter: false,
       isNativeBrand: true,
       userAdded: false,

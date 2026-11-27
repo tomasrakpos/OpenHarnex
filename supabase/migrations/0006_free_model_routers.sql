@@ -1,4 +1,4 @@
--- OpenHarneks / apiset-pro — Free Model Routers & explicit pricing classification
+-- OpenHarnex / apiset-pro — Free Model Routers & explicit pricing classification
 -- Run after 0005_user_providers.sql in the Supabase SQL editor (or `supabase db push`).
 --
 -- Security & Integrity model:

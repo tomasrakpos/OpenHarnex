@@ -1,16 +1,16 @@
 // Shared component Logo; change its presentation here and update consumers if props change.
 import { cn } from "@/lib/utils";
 
-/** Shared OpenHarneks brand mark and app icon. */
+/** Shared OpenHarnex brand mark and app icon. */
 export function Logo({ size = 32, className }: { size?: number; className?: string }) {
   return (
     <img
-      src="/brand/openharness-mark.webp"
+      src="/brand/openharnex-mark.webp"
       onError={(e) => {
         const img = e.currentTarget;
         if (!img.dataset.fb) {
           img.dataset.fb = "1";
-          img.src = "/brand/openharness-mark.png";
+          img.src = "/brand/openharnex-mark.png";
         }
       }}
       alt=""
@@ -30,11 +30,11 @@ export function Logo({ size = 32, className }: { size?: number; className?: stri
 }
 
 /**
- * Distinct native OpenHarneks model icon used for admin-published models
+ * Distinct native OpenHarnex model icon used for admin-published models
  * backed by a free router (visually separate from the generic `<Route />`
  * router icon used for personal user routers).
  */
-export function OpenHarneksModelIcon({
+export function OpenHarnexModelIcon({
   size = 16,
   variant = "mark",
   className,
@@ -62,12 +62,12 @@ export function OpenHarneksModelIcon({
         }}
       >
         <img
-          src="/brand/openharness-mark.webp"
+          src="/brand/openharnex-mark.webp"
           onError={(e) => {
             const img = e.currentTarget;
             if (!img.dataset.fb) {
               img.dataset.fb = "1";
-              img.src = "/brand/openharness-mark.png";
+              img.src = "/brand/openharnex-mark.png";
             }
           }}
           alt=""
@@ -85,12 +85,12 @@ export function OpenHarneksModelIcon({
 
   return (
     <img
-      src="/brand/openharness-mark.webp"
+      src="/brand/openharnex-mark.webp"
       onError={(e) => {
         const img = e.currentTarget;
         if (!img.dataset.fb) {
           img.dataset.fb = "1";
-          img.src = "/brand/openharness-mark.png";
+          img.src = "/brand/openharnex-mark.png";
         }
       }}
       alt=""

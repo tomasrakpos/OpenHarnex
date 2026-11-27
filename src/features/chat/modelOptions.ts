@@ -34,13 +34,13 @@ export function buildComposerModels(
     if (!r.enabled) continue;
     const empty = r.activeMemberCount === 0;
     if (isAdminPublicRouter(r)) {
-      // Admin public routers appear on the public site as native OpenHarneks
+      // Admin public routers appear on the public site as native OpenHarnex
       // models: custom admin name + native brand icon, no router badge/icon
       // and no underlying provider or member count exposed.
       adminNativeOptions.push({
         id: r.selectionId,
         label: r.name,
-        note: "OpenHarneks",
+        note: "OpenHarnex",
         tier: "free",
         userAdded: false,
         isRouter: false,

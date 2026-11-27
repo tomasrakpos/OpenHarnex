@@ -498,7 +498,7 @@ export function AsciiAquarium({
       lastKey = -1;
     };
 
-    // Organic elliptical orbits around the centered OpenHarness mark for narrow / mobile panels.
+    // Organic elliptical orbits around the centered OpenHarnex mark for narrow / mobile panels.
     const ORBITS = [
       { dir: 1, period: 13.5, phase: 0.35, rxMul: 0.84, ryMul: 0.74, tilt: 0.18, wobA: 0.08, wobF: 2, swimF: 5.2 },
       { dir: -1, period: 17.2, phase: 2.05, rxMul: 0.96, ryMul: 0.92, tilt: -0.22, wobA: 0.07, wobF: 3, swimF: 4.4 },

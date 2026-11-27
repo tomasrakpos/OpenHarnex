@@ -86,7 +86,7 @@ interface DevAccountSnapshot {
   tokens: UserApiToken[];
 }
 
-const DEV_ACCOUNT_KEY = "openharneks.devAccount.v1";
+const DEV_ACCOUNT_KEY = "openharnex.devAccount.v1";
 
 function canUseDevInstantAuth(): boolean {
   return import.meta.env.DEV && !supabaseConfigured();
@@ -135,7 +135,7 @@ function createDevAccountSnapshot(): DevAccountSnapshot {
   const now = new Date().toISOString();
   const suffix = Math.random().toString(36).slice(2, 6);
   const id = `dev-user-${suffix}`;
-  const email = `user.${suffix}@openharneks.local`;
+  const email = `user.${suffix}@openharnex.local`;
   const displayName = `Member ${suffix.toUpperCase()}`;
   return {
     user: { id, email, name: displayName, avatarUrl: null },
@@ -189,7 +189,7 @@ interface AuthState {
 function hasStoredSupabaseSessionOrCallback(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    const raw = window.localStorage.getItem("openharness-auth");
+    const raw = window.localStorage.getItem("openharnex-auth");
     if (raw && raw.length > 20) return true;
   } catch {
     // Storage unavailable; fall through to URL callback check.
@@ -205,7 +205,7 @@ function hasStoredSupabaseSessionOrCallback(): boolean {
   return false;
 }
 
-const GUEST_KEY = "openharneks.guest.v1";
+const GUEST_KEY = "openharnex.guest.v1";
 
 function readGuest(): boolean {
   try {

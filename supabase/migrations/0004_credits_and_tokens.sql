@@ -1,4 +1,4 @@
--- OpenHarneks — signup credits (default 5) and personal API tokens
+-- OpenHarnex — signup credits (default 5) and personal API tokens
 -- Run this after 0001_init.sql..0003_public_catalog_rls.sql in Supabase SQL editor.
 
 -- 1. Credits balance on user profiles (5 credits granted on signup)

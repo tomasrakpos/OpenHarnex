@@ -65,7 +65,7 @@ describe("bundled provider visibility", () => {
     expect(providerDisplayName(provider({ id: "prov_default_pollinations", name: "Pollinations" }))).toBe(
       "Pollinations",
     );
-    expect(providerDisplayName(provider({ bundled: true, name: "Pollinations" }))).toBe("OpenHarneks");
+    expect(providerDisplayName(provider({ bundled: true, name: "Pollinations" }))).toBe("OpenHarnex");
     expect(providerDisplayName(provider({ name: "My key" }))).toBe("My key");
   });
 });

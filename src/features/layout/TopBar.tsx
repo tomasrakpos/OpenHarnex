@@ -200,7 +200,7 @@ export function TopBar() {
   const menuBrand = (
     <div className="flex w-full items-center justify-start py-0.5">
       <img
-        src="/brand/wordmark.png"
+        src="/brand/openharnex-wordmark.webp"
         alt={t("app.name")}
         draggable={false}
         decoding="async"

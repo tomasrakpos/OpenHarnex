@@ -794,7 +794,7 @@ async function listUsers(request: Request, env: AdminEnv): Promise<Response> {
     if (!uid) continue;
     const tokens = Number(ev.prompt_tokens ?? 0) + Number(ev.completion_tokens ?? 0);
     const modelName = (ev.model_name ?? "").trim() || "Unknown model";
-    const providerName = (ev.provider_name ?? "").trim() || "OpenHarneks";
+    const providerName = (ev.provider_name ?? "").trim() || "OpenHarnex";
     const isAdminProvider = Boolean(ev.provider_id && adminProviderIds.has(ev.provider_id));
     const source: "admin" | "default" = isAdminProvider ? "admin" : "default";
 

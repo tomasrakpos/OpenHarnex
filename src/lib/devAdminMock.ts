@@ -30,7 +30,7 @@ import {
 import type { ApiFormat, Provider } from "@/lib/types";
 
 /** Older preview builds kept state in the browser; migrate it once. */
-const LEGACY_KEY = "openharness.devAdmin.data.v3";
+const LEGACY_KEY = "openharnex.devAdmin.data.v3";
 const STORE_URL = "/api/dev-admin/state";
 
 function canUsePreview(): boolean {
@@ -163,7 +163,7 @@ function buildDevRuntimeProvider(providerRow: MockProvider): Provider {
   const now = Date.now();
   return {
     id: `dev-admin:${providerRow.id}`,
-    name: "OpenHarneks",
+    name: "OpenHarnex",
     baseUrl: providerRow.base_url,
     apiFormat: format,
     auth: {
@@ -216,7 +216,7 @@ function summarizeMockRouter(
     ownerScope: "public",
     providerId: forPublicSite ? null : (pIds[0] ?? null),
     providerIds: forPublicSite ? [] : pIds,
-    providerName: forPublicSite ? "OpenHarneks" : (pNames.join(" + ") || "OpenHarneks"),
+    providerName: forPublicSite ? "OpenHarnex" : (pNames.join(" + ") || "OpenHarnex"),
     providerNames: forPublicSite ? [] : pNames,
     name: router.name,
     type: router.type,
@@ -402,7 +402,7 @@ export async function syncDevUserPresence(input: {
   if (!user) {
     user = {
       id: input.id,
-      email: input.email || `${input.id}@openharneks.local`,
+      email: input.email || `${input.id}@openharnex.local`,
       display_name: input.displayName ?? input.email.split("@")[0] ?? "Member",
       role: "user",
       status: "active",
@@ -450,7 +450,7 @@ export async function recordDevUserMessage(input: {
   if (!user) {
     user = {
       id: input.userId,
-      email: input.email || `${input.userId}@openharneks.local`,
+      email: input.email || `${input.userId}@openharnex.local`,
       display_name: input.displayName ?? input.email.split("@")[0] ?? "Member",
       role: "user",
       status: "active",
@@ -614,7 +614,7 @@ function sampleState(): MockState {
         requests: 412,
         messagesSent: 412,
         modelsUsed: [
-          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 264, tokens: 112_400, lastUsedAt: new Date().toISOString() },
+          { model: "OpenHarnex Default", provider: "OpenHarnex", source: "default", messages: 264, tokens: 112_400, lastUsedAt: new Date().toISOString() },
           { model: "Claude 3.7 Sonnet", provider: "Admin Provider", source: "admin", messages: 148, tokens: 71_920, lastUsedAt: iso(0, 1) },
         ],
       },
@@ -633,7 +633,7 @@ function sampleState(): MockState {
         messagesSent: 208,
         modelsUsed: [
           { model: "GPT-4o Mini", provider: "Admin Provider", source: "admin", messages: 132, tokens: 58_400, lastUsedAt: iso(1) },
-          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 76, tokens: 33_740, lastUsedAt: iso(2) },
+          { model: "OpenHarnex Default", provider: "OpenHarnex", source: "default", messages: 76, tokens: 33_740, lastUsedAt: iso(2) },
         ],
       },
       {
@@ -650,7 +650,7 @@ function sampleState(): MockState {
         requests: 96,
         messagesSent: 96,
         modelsUsed: [
-          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 64, tokens: 27_100, lastUsedAt: iso(4) },
+          { model: "OpenHarnex Default", provider: "OpenHarnex", source: "default", messages: 64, tokens: 27_100, lastUsedAt: iso(4) },
           { model: "DeepSeek R1", provider: "Admin Provider", source: "admin", messages: 32, tokens: 14_780, lastUsedAt: iso(5) },
         ],
       },
@@ -668,7 +668,7 @@ function sampleState(): MockState {
         requests: 130,
         messagesSent: 130,
         modelsUsed: [
-          { model: "OpenHarneks Default", provider: "OpenHarneks", source: "default", messages: 130, tokens: 61_200, lastUsedAt: iso(9) },
+          { model: "OpenHarnex Default", provider: "OpenHarnex", source: "default", messages: 130, tokens: 61_200, lastUsedAt: iso(9) },
         ],
       },
       {
@@ -685,7 +685,7 @@ function sampleState(): MockState {
         requests: 21,
         messagesSent: 21,
         modelsUsed: [
-          { model: "Web Design (Mock Test)", provider: "OpenHarneks", source: "default", messages: 21, tokens: 8_640, lastUsedAt: iso(0, 2) },
+          { model: "Web Design (Mock Test)", provider: "OpenHarnex", source: "default", messages: 21, tokens: 8_640, lastUsedAt: iso(0, 2) },
         ],
       },
     ],

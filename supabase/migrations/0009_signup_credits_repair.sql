@@ -1,4 +1,4 @@
--- OpenHarneks — one-time signup credit repair.
+-- OpenHarnex — one-time signup credit repair.
 -- Run this after 0008_multi_provider_routers.sql in the Supabase SQL Editor.
 --
 -- Why this exists:

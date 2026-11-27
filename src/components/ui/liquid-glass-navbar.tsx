@@ -4,7 +4,7 @@
  * droplets on long jumps and merges back with a ripple. The cursor lifts a meniscus,
  * every tap sends a wave along the pill, and each icon plays its own little scene.
  *
- * Adapted for OpenHarness:
+ * Adapted for OpenHarnex:
  * - The glass pane is the same `LiquidGlassPanel` material as the chat composer
  *   (generated displacement map + `feDisplacementMap`, `blur/brightness/saturate`),
  *   instead of the original `backdrop-filter` blur / turbulence pair. That keeps

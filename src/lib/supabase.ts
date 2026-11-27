@@ -50,7 +50,7 @@ export async function getSupabaseAsync(): Promise<SupabaseClient | null> {
             // Needed so the OAuth redirect (?code=… / #access_token=…) is picked up
             // on the way back from Google.
             detectSessionInUrl: true,
-            storageKey: "openharness-auth",
+            storageKey: "openharnex-auth",
           },
         });
         return client;

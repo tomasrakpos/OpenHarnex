@@ -1,4 +1,4 @@
-# OpenHarneks
+# OpenHarnex
 
 A provider-agnostic AI chat workspace. Bring any API — OpenAI, Anthropic, Gemini,
 OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, a local Ollama, or your own gateway —

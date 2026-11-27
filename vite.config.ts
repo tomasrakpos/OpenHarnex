@@ -368,7 +368,7 @@ export default defineConfig(({ mode }) => {
 
   /** Copies /skills into dist/_skills during production build so Cloudflare Pages ASSETS can serve SKILL.md & references lazily. */
   const copySkillsAssets = (): Plugin => ({
-    name: "openharness-copy-skills-assets",
+    name: "openharnex-copy-skills-assets",
     apply: "build",
     async closeBundle() {
       const src = path.resolve(__dirname, "skills");
@@ -384,7 +384,7 @@ export default defineConfig(({ mode }) => {
   /** Injects hashed font preloads (critical first-paint subsets only) and the
    *  configured Supabase project origin preconnect into the built index.html. */
   const firstLoadHeadHints = (): Plugin => ({
-    name: "openharness-first-load-hints",
+    name: "openharnex-first-load-hints",
     apply: "build",
     transformIndexHtml: {
       order: "post",

@@ -1,4 +1,4 @@
--- OpenHarneks / apiset-pro — Multi-Provider Free Routers & Hidden-Model Independence
+-- OpenHarnex / apiset-pro — Multi-Provider Free Routers & Hidden-Model Independence
 -- Run after 0007_token_credits.sql in the Supabase SQL editor (or `supabase db push`).
 --
 -- What this migration updates:

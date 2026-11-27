@@ -1,4 +1,4 @@
--- OpenHarneks — User-added (BYOK) providers & models + credit-exempt billing tracking
+-- OpenHarnex — User-added (BYOK) providers & models + credit-exempt billing tracking
 -- Run this after 0004_credits_and_tokens.sql in Supabase SQL editor.
 --
 -- Billing policy enforced by the backend (/api/chat):

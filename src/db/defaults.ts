@@ -23,7 +23,7 @@ export function resetProvidersOnce(): Promise<void> {
   return inFlight;
 }
 
-const RESET_CACHE_KEY = "openharness.providersResetVersion";
+const RESET_CACHE_KEY = "openharnex.providersResetVersion";
 
 async function runResetOnce(): Promise<void> {
   try {
@@ -48,7 +48,7 @@ async function runResetOnce(): Promise<void> {
   // The catalog cache can still list the site's server-side models; drop it so
   // no provider-shaped entry survives in the browser.
   try {
-    localStorage.removeItem("openharness.catalog.v1");
+    localStorage.removeItem("openharnex.catalog.v1");
   } catch {
     // Storage may be unavailable; nothing else depends on it.
   }

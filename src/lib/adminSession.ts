@@ -4,8 +4,8 @@
  * on this origin; it is never used for chat or user data.
  */
 
-const TOKEN_KEY = "openharneks.admin.token";
-const EXPIRY_KEY = "openharneks.admin.expires";
+const TOKEN_KEY = "openharnex.admin.token";
+const EXPIRY_KEY = "openharnex.admin.expires";
 
 let memory: AdminSession | null = null;
 

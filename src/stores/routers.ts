@@ -290,7 +290,7 @@ function schedulePoll(refresh: () => Promise<void>) {
   }, pollDelayMs);
 }
 
-const PUBLIC_ROUTERS_CACHE_KEY = "openharness.routers.v1";
+const PUBLIC_ROUTERS_CACHE_KEY = "openharnex.routers.v1";
 const PUBLIC_ROUTERS_CACHE_TTL = 5 * 60_000;
 
 function readPublicRoutersCache(): PublicRouterItem[] {
@@ -342,7 +342,7 @@ export const useRoutersStore = create<RoutersState>((set, get) => ({
       realtimeBound = true;
       // Listen to the shared single-channel "catalog" Realtime event dispatched
       // by `useCatalogStore`, avoiding duplicate Supabase Realtime channels.
-      window.addEventListener("openharneks:catalog-changed", () => {
+      window.addEventListener("openharnex:catalog-changed", () => {
         void get().refresh();
       });
     }
@@ -365,7 +365,7 @@ export const useRoutersStore = create<RoutersState>((set, get) => ({
           ownerScope: "public",
           providerId: r.providerId,
           userProviderId: null,
-          providerName: "OpenHarneks",
+          providerName: "OpenHarnex",
           name: r.name,
           type: "free",
           enabled: r.enabled,
@@ -522,7 +522,7 @@ export const useRoutersStore = create<RoutersState>((set, get) => ({
 
 /**
  * True when a router was created from the Admin Panel for the public site.
- * Admin public routers render on the public site as native OpenHarneks models
+ * Admin public routers render on the public site as native OpenHarnex models
  * (without router icon/badge and without exposing underlying provider/models),
  * whereas personal user routers (`ownerScope === "user"`) keep standard router UI.
  */
@@ -572,7 +572,7 @@ export function buildCombinedRouters(
       source: r.source,
       providerId: isAdminNative ? null : (attachedIds[0] ?? null),
       providerIds: attachedIds,
-      providerName: isAdminNative ? "OpenHarneks" : (r.providerName || "OpenHarneks"),
+      providerName: isAdminNative ? "OpenHarnex" : (r.providerName || "OpenHarnex"),
       providerNames: isAdminNative ? [] : (r.providerNames ?? (r.providerName ? [r.providerName] : [])),
       name: r.name,
       type: r.type,

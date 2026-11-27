@@ -251,7 +251,7 @@ export function SettingsDialog() {
       providers,
       models,
     );
-    await downloadJson(payload, `openharneks-settings-${new Date().toISOString().slice(0, 10)}.json`);
+    await downloadJson(payload, `openharnex-settings-${new Date().toISOString().slice(0, 10)}.json`);
     toast.success(t("settings.exported"));
   };
 
@@ -266,7 +266,7 @@ export function SettingsDialog() {
         chats: allChats,
         messages: allMessages,
       };
-      await downloadJson(payload, `openharneks-chats-${new Date().toISOString().slice(0, 10)}.json`);
+      await downloadJson(payload, `openharnex-chats-${new Date().toISOString().slice(0, 10)}.json`);
       toast.success(t("toast.exported"));
     } catch {
       toast.error(t("toast.failed"));

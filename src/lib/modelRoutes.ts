@@ -89,7 +89,7 @@ export function buildModelRoutes(
  * provider+model+error are stored. Cooldowns are shared across reloads so a
  * dead gateway is skipped instead of re-probed on every message.
  */
-const STORAGE_KEY = "openharness.routeHealth.v1";
+const STORAGE_KEY = "openharnex.routeHealth.v1";
 const cooldowns = new Map<string, number>();
 let lastGood: string | null = null;
 

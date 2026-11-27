@@ -287,8 +287,8 @@ describe("admin users analytics, blocking & model visibility sync", () => {
           return json([
             { user_id: "u-online", provider_id: "prov-admin-1", model_name: "Claude 3.7 Sonnet", provider_name: "OpenRouter", prompt_tokens: 500, completion_tokens: 400, created_at: nowIso },
             { user_id: "u-online", provider_id: "prov-admin-1", model_name: "Claude 3.7 Sonnet", provider_name: "OpenRouter", prompt_tokens: 400, completion_tokens: 200, created_at: nowIso },
-            { user_id: "u-online", provider_id: null, model_name: "OpenHarneks Default", provider_name: "OpenHarneks", prompt_tokens: 300, completion_tokens: 200, created_at: nowIso },
-            { user_id: "u-away", provider_id: null, model_name: "OpenHarneks Default", provider_name: "OpenHarneks", prompt_tokens: 300, completion_tokens: 200, created_at: fourDaysAgo },
+            { user_id: "u-online", provider_id: null, model_name: "OpenHarnex Default", provider_name: "OpenHarnex", prompt_tokens: 300, completion_tokens: 200, created_at: nowIso },
+            { user_id: "u-away", provider_id: null, model_name: "OpenHarnex Default", provider_name: "OpenHarnex", prompt_tokens: 300, completion_tokens: 200, created_at: fourDaysAgo },
           ]);
         }
         return json([]);
@@ -320,7 +320,7 @@ describe("admin users analytics, blocking & model visibility sync", () => {
     expect(ali.modelsUsed).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ model: "Claude 3.7 Sonnet", source: "admin", messages: 2 }),
-        expect.objectContaining({ model: "OpenHarneks Default", source: "default", messages: 1 }),
+        expect.objectContaining({ model: "OpenHarnex Default", source: "default", messages: 1 }),
       ]),
     );
 

@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     this.setState({ error, info });
     // Keep the console useful for anyone debugging locally.
-    console.error("OpenHarneks crashed:", error, info.componentStack);
+    console.error("OpenHarnex crashed:", error, info.componentStack);
   }
 
   override render(): ReactNode {
@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <div className="surface-card relative z-10 w-full max-w-[520px] p-6 text-center sm:p-8">
           <div className="mx-auto flex w-fit items-center gap-2">
             <Logo size={34} />
-            <span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">OpenHarneks</span>
+            <span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">OpenHarnex</span>
           </div>
 
           <span className="mx-auto mt-5 grid size-11 place-items-center rounded-[14px] bg-[var(--destructive-soft)] text-[var(--destructive)]">

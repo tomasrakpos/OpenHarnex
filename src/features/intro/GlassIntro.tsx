@@ -292,14 +292,14 @@ export function GlassIntro({ ready, onFinish }: Props) {
       image.onerror = () => {
         if (!triedPng) {
           triedPng = true;
-          image.src = "/brand/openharness-mark.png";
+          image.src = "/brand/openharnex-mark.png";
           return;
         }
         canvas.style.display = "none";
         if (fallbackRef.current) fallbackRef.current.style.display = "block";
         holdAndFinish();
       };
-      image.src = "/brand/openharness-mark.webp";
+      image.src = "/brand/openharnex-mark.webp";
 
       // Never block the user for more than MAX_INTRO_MS even on slow networks/GPUs.
       const maxCap = window.setTimeout(() => {
@@ -369,10 +369,10 @@ export function GlassIntro({ ready, onFinish }: Props) {
       onClick={() => finishRef.current()}
       data-slot="glass-intro"
     >
-      <canvas ref={canvasRef} className="absolute inset-0 size-full cursor-pointer" aria-label="OpenHarneks" role="img" />
+      <canvas ref={canvasRef} className="absolute inset-0 size-full cursor-pointer" aria-label="OpenHarnex" role="img" />
       <img
         ref={fallbackRef}
-        src="/brand/openharness-mark.webp"
+        src="/brand/openharnex-mark.webp"
         alt=""
         aria-hidden
         draggable={false}

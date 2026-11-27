@@ -34,7 +34,7 @@ interface CatalogCache {
   models: PublicServerModel[];
 }
 
-const CACHE_KEY = "openharness.catalog.v1";
+const CACHE_KEY = "openharnex.catalog.v1";
 const CACHE_TTL = 5 * 60_000;
 /** Fast refresh window so admin panel edits reflect on the public site quickly. */
 const POLL_MS = import.meta.env.DEV ? 5_000 : 15_000;
@@ -263,7 +263,7 @@ async function subscribeRealtime(): Promise<void> {
   const refreshSoon = () => {
     void useCatalogStore.getState().refresh();
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("openharneks:catalog-changed"));
+      window.dispatchEvent(new CustomEvent("openharnex:catalog-changed"));
     }
   };
 

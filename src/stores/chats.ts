@@ -132,7 +132,7 @@ function routerVirtualProvider(router: CombinedRouterItem): Provider {
   const isAdminNative = isAdminPublicRouter(router);
   return {
     id: "router",
-    name: isAdminNative ? "OpenHarneks" : (router.providerName || "OpenHarneks"),
+    name: isAdminNative ? "OpenHarnex" : (router.providerName || "OpenHarnex"),
     baseUrl: "",
     apiFormat: "openai",
     auth: { header: "", prefix: "" },
@@ -208,7 +208,7 @@ export function resolveTarget(chat: Chat): { provider: Provider; model: AIModel 
     if (first) return { provider: candidate, model: first };
   }
   // If all individual provider models are hidden/disabled, fall back to an active
-  // router (preferring public admin native OpenHarneks routers) so chat stays usable.
+  // router (preferring public admin native OpenHarnex routers) so chat stays usable.
   const routersState = useRoutersStore.getState();
   const fallbackCombined = buildCombinedRouters(
     routersState.publicRouters,
@@ -1252,7 +1252,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
                 email: auth.profile!.email,
                 displayName: auth.profile!.displayName,
                 modelName: model.displayName,
-                providerName: "OpenHarneks",
+                providerName: "OpenHarnex",
                 source: "default",
                 tokens: (finished.stats?.tokensIn ?? 0) + (finished.stats?.tokensOut ?? 0),
               }),

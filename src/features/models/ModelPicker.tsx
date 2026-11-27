@@ -2,7 +2,7 @@
 import { Check, Coins, Cpu, Lock, Route, Search } from "lucide-react";
 import * as React from "react";
 import { CapabilityChips } from "@/components/CapabilityChips";
-import { OpenHarneksModelIcon } from "@/components/Logo";
+import { OpenHarnexModelIcon } from "@/components/Logo";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { TierBadge } from "@/components/TierBadge";
 import { Badge } from "@/components/ui/badge";
@@ -146,7 +146,7 @@ export function ModelPicker() {
     () => combinedRouters.filter((r) => !isAdminPublicRouter(r)),
     [combinedRouters],
   );
-  const hasOpenHarneksGroup = groups.some((g) => g.name === "OpenHarneks");
+  const hasOpenHarnexGroup = groups.some((g) => g.name === "OpenHarnex");
 
   const renderAdminNativeRouterItem = (router: (typeof adminNativeRouters)[number]) => {
     const empty = router.activeMemberCount === 0;
@@ -154,7 +154,7 @@ export function ModelPicker() {
     return (
       <CommandItem
         key={router.id}
-        value={`OpenHarneks ${router.name}`}
+        value={`OpenHarnex ${router.name}`}
         onSelect={() => {
           if (empty) return;
           void setChatModel("router", router.selectionId);
@@ -164,14 +164,14 @@ export function ModelPicker() {
         className={cn("gap-2.5 rounded-[10px] py-2", empty && "opacity-60")}
         aria-current={active}
       >
-        <OpenHarneksModelIcon size={26} variant="tile" />
+        <OpenHarnexModelIcon size={26} variant="tile" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[12.5px] font-medium text-foreground">
               {router.name}
             </span>
           </span>
-          <span className="text-[10.5px] text-[var(--faint)]">OpenHarneks</span>
+          <span className="text-[10.5px] text-[var(--faint)]">OpenHarnex</span>
         </span>
         {active ? <Check className="size-3.5 text-[var(--primary)]" /> : null}
       </CommandItem>
@@ -269,8 +269,8 @@ export function ModelPicker() {
                   })}
                 </CommandGroup>
               ) : null}
-              {adminNativeRouters.length > 0 && !hasOpenHarneksGroup ? (
-                <CommandGroup heading="OpenHarneks">
+              {adminNativeRouters.length > 0 && !hasOpenHarnexGroup ? (
+                <CommandGroup heading="OpenHarnex">
                   {adminNativeRouters.map(renderAdminNativeRouterItem)}
                 </CommandGroup>
               ) : null}
@@ -284,7 +284,7 @@ export function ModelPicker() {
                     : group.name;
                 return (
                 <CommandGroup key={group.key} heading={heading}>
-                  {group.name === "OpenHarneks" && adminNativeRouters.length > 0
+                  {group.name === "OpenHarnex" && adminNativeRouters.length > 0
                     ? adminNativeRouters.map(renderAdminNativeRouterItem)
                     : null}
                   {group.entries.map(({ provider, model }) => {

@@ -2,7 +2,7 @@
 import type { Provider } from "@/lib/types";
 
 /** Name shown for the project's own bundled routes in model pickers. */
-export const APP_NAME = "OpenHarneks";
+export const APP_NAME = "OpenHarnex";
 
 /**
  * Providers that ship with the app as project-owned routes and are hidden from

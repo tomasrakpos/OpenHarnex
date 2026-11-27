@@ -37,7 +37,7 @@ export class ApiSetDB extends Dexie {
   meta!: Table<MetaRow, string>;
 
   constructor() {
-    // The database id is intentionally kept from before the OpenHarness rename so
+    // The database id is intentionally kept from before the OpenHarnex rename so
     // existing local chats, providers and keys keep loading without a migration.
     super("apiset-pro");
     this.version(1).stores({

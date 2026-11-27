@@ -289,7 +289,7 @@ async function fetchPublicRoutersWithCounts(
       providerIds: includeDisabled ? pIds : [],
       userProviderId: null,
       userProviderIds: [],
-      providerName: includeDisabled ? (pNames.join(" + ") || undefined) : "OpenHarneks",
+      providerName: includeDisabled ? (pNames.join(" + ") || undefined) : "OpenHarnex",
       providerNames: includeDisabled ? pNames : [],
       name: router.name,
       type: router.type,

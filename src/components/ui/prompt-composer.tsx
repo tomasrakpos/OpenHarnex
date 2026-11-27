@@ -1,7 +1,7 @@
 // Reusable UI primitive prompt-composer; adjust its default appearance and behavior here.
 import * as React from "react";
 import { ArrowUp, ChevronDown, Coins, Cpu, Loader2, Paperclip, Route } from "lucide-react";
-import { OpenHarneksModelIcon } from "@/components/Logo";
+import { OpenHarnexModelIcon } from "@/components/Logo";
 import { LiquidGlass } from "@/components/ui/apple-tahoe-liquid-glass-button";
 import { GlassButton } from "@/components/ui/glass-button";
 import { MorphMenu, type MorphMenuItem } from "@/components/ui/morph-menu";
@@ -17,12 +17,12 @@ import type { Tier } from "@/lib/types";
  * chips; the send button breathes once there is something to send. Enter
  * sends, Shift + Enter breaks the line.
  *
- * Adapted for OpenHarness:
+ * Adapted for OpenHarnex:
  * - No Next.js directives; plain React 18 + Vite.
  * - Simulated build log is opt-in (`simulate`, default false) and unused by the app.
  * - Models are controlled real rows (`PromptComposerModel`) instead of strings.
  * - Attachments are controlled real `Attachment` rows, not file-name strings.
- * - Platform chips are hidden unless `showPlatforms` is set (OpenHarness is not an app builder).
+ * - Platform chips are hidden unless `showPlatforms` is set (OpenHarnex is not an app builder).
  * - Colours come from the app design tokens, so light/dark and RTL work.
  */
 
@@ -57,7 +57,7 @@ export type PromptComposerModel = {
   userAdded?: boolean;
   /** True when this option represents a user-facing Free Model Router. */
   isRouter?: boolean;
-  /** True for native OpenHarneks models backed by an admin router (custom brand icon, no router badge). */
+  /** True for native OpenHarnex models backed by an admin router (custom brand icon, no router badge). */
   isNativeBrand?: boolean;
   /** Number of currently active free models behind this router. */
   routerActiveCount?: number;
@@ -664,7 +664,7 @@ export default function PromptComposer({
         icon: m.isRouter ? (
           <Route className="size-3.5 text-[var(--primary)]" aria-hidden="true" />
         ) : m.isNativeBrand ? (
-          <OpenHarneksModelIcon size={16} variant="mark" />
+          <OpenHarnexModelIcon size={16} variant="mark" />
         ) : undefined,
         meta: metaNode,
         sectionHeader,
@@ -838,7 +838,7 @@ export default function PromptComposer({
                         {selectedModel?.isRouter ? (
                           <Route size={14} strokeWidth={1.75} className="ppc-pill-ic" aria-hidden="true" />
                         ) : selectedModel?.isNativeBrand ? (
-                          <OpenHarneksModelIcon size={15} variant="mark" className="ppc-pill-ic" />
+                          <OpenHarnexModelIcon size={15} variant="mark" className="ppc-pill-ic" />
                         ) : (
                           <Cpu size={14} strokeWidth={1.75} className="ppc-pill-ic" aria-hidden="true" />
                         )}

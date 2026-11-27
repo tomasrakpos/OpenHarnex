@@ -51,7 +51,7 @@ const RightPanelBody = React.lazy(loadRightPanelBody);
 const HalftoneFlowHero = React.lazy(loadHalftoneFlowHero);
 const GlassIntro = React.lazy(loadGlassIntro);
 
-const INTRO_SEEN_KEY = "openharness.intro.seen";
+const INTRO_SEEN_KEY = "openharnex.intro.seen";
 
 function hasSeenIntroThisSession(): boolean {
   if (typeof window === "undefined") return false;

@@ -777,7 +777,7 @@ function PreviewPane() {
 
   // While the model is actively building a website/project, fill the preview
   // pane (desktop & mobile, any size) with the interactive ASCII Aquarium
-  // blended with the colorful glowing pixel-tiled OpenHarness mark. As soon as
+  // blended with the colorful glowing pixel-tiled OpenHarnex mark. As soon as
   // the build finishes, this hands back to the live rendered project preview.
   const showLiveBuilding = Boolean(
     isStreamingActive &&
@@ -801,8 +801,8 @@ function PreviewPane() {
           className="flex-1"
           style={{ width: "100%", height: "100%", minHeight: 0 }}
           responsiveCells
-          logoSrc="/brand/openharness-mark.webp"
-          logoFallbackSrc="/brand/openharness-mark.png"
+          logoSrc="/brand/openharnex-mark.webp"
+          logoFallbackSrc="/brand/openharnex-mark.png"
           logoMode="colorful"
           logoSweep
           logoOpacity={0.92}

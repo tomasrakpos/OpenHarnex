@@ -155,7 +155,7 @@ function upstreamHeaders(key: string, stream: boolean): Headers {
     Authorization: `Bearer ${key}`,
     "Content-Type": "application/json",
     Accept: stream ? "text/event-stream" : "application/json",
-    "User-Agent": "OpenHarness/1.0 (+same-origin Coarena pool)",
+    "User-Agent": "OpenHarnex/1.0 (+same-origin Coarena pool)",
   });
 }
 

@@ -22,7 +22,7 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { OpenHarneksModelIcon } from "@/components/Logo";
+import { OpenHarnexModelIcon } from "@/components/Logo";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { MenuFrame } from "@/components/ui/menu-frame";
 import { TextShimmer } from "@/components/ui/text-shimmer";
@@ -170,7 +170,7 @@ function BranchNav({ message, compact }: { message: Message; compact?: boolean }
   );
 }
 
-const FEEDBACK_KEY = "openharness.msg.feedback";
+const FEEDBACK_KEY = "openharnex.msg.feedback";
 
 function readFeedback(messageId: string): "up" | "down" | null {
   if (typeof window === "undefined") return null;
@@ -272,12 +272,12 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
       models.find((m) => m.id === message.modelId) ??
       models.find((m) => m.modelId === message.modelId));
   const providerName = isAdminNativeRouterMsg
-    ? "OpenHarneks"
+    ? "OpenHarnex"
     : provider
       ? providerDisplayName(provider)
       : t("chat.assistant");
   const modelName = isAdminNativeRouterMsg
-    ? (matchedPublicRouter?.name ?? message.modelDisplayName ?? "OpenHarneks")
+    ? (matchedPublicRouter?.name ?? message.modelDisplayName ?? "OpenHarnex")
     : isUserRouterMsg
       ? (matchedLocalRouter?.name ?? matchedPublicRouter?.name ?? message.modelDisplayName ?? t("router.badge"))
       : (model?.displayName ?? message.modelDisplayName ?? message.modelId ?? "");
@@ -453,7 +453,7 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
     >
       <div className="pt-0.5">
         {isAdminNativeRouterMsg ? (
-          <OpenHarneksModelIcon size={30} variant="tile" />
+          <OpenHarnexModelIcon size={30} variant="tile" />
         ) : isUserRouterMsg ? (
           <span
             aria-hidden="true"

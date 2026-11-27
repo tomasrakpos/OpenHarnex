@@ -848,7 +848,7 @@ async function executeRouterChat(
       env,
       failover.status ?? 503,
       isPublicAdminRouter
-        ? "This OpenHarneks model is temporarily unavailable. Please try again shortly."
+        ? "This OpenHarnex model is temporarily unavailable. Please try again shortly."
         : (failover.error ?? "All router attempts failed. Please try again shortly."),
       isPublicAdminRouter ? "model_unavailable" : "router_failover_exhausted",
     );
@@ -865,7 +865,7 @@ async function executeRouterChat(
     prompt_tokens: valid.promptEstimate,
     billing_source: billingSource,
   };
-  // Admin public routers present as native OpenHarneks models: never expose
+  // Admin public routers present as native OpenHarnex models: never expose
   // router metadata or underlying provider/model names in response headers.
   const routerHeaders: Record<string, string> = isPublicAdminRouter
     ? {}

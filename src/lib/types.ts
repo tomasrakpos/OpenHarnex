@@ -208,7 +208,7 @@ export interface Message {
   editContext?: ElementEditContext;
   providerId?: string;
   modelId?: string;
-  /** Optional friendly display name preserved for native OpenHarneks router replies. */
+  /** Optional friendly display name preserved for native OpenHarnex router replies. */
   modelDisplayName?: string;
   /** Backend skill that handled this assistant turn. */
   skillId?: SkillId;

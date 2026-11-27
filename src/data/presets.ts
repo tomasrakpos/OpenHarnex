@@ -34,7 +34,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     auth: { header: "x-api-key", prefix: "" },
     icon: "anthropic",
     color: "#d97757",
-    notes: "Browser access requires the anthropic-dangerous-direct-browser-access header, which OpenHarneks adds automatically.",
+    notes: "Browser access requires the anthropic-dangerous-direct-browser-access header, which OpenHarnex adds automatically.",
   },
   {
     id: "gemini",

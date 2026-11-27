@@ -32,7 +32,7 @@ export function chatToMarkdown(chat: Chat, messages: Message[], modelLabel?: str
   const friendlyFromMessages = messages.find((m) => m.modelDisplayName)?.modelDisplayName;
   const resolvedModel =
     modelLabel ||
-    (chat.modelId?.startsWith("router::") ? (friendlyFromMessages || "OpenHarneks") : chat.modelId) ||
+    (chat.modelId?.startsWith("router::") ? (friendlyFromMessages || "OpenHarnex") : chat.modelId) ||
     "—";
   const lines: string[] = [`# ${chat.title}`, ""];
   lines.push(`- Model: ${resolvedModel}`);
@@ -49,7 +49,7 @@ export function chatToMarkdown(chat: Chat, messages: Message[], modelLabel?: str
       lines.push("<details><summary>Reasoning</summary>", "", message.reasoning, "", "</details>", "");
     }
   }
-  lines.push("---", "Exported from OpenHarneks");
+  lines.push("---", "Exported from OpenHarnex");
   return lines.join("\n");
 }
 

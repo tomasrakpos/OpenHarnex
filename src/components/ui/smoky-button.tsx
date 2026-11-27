@@ -1,5 +1,5 @@
 // Reusable UI primitive smoky-button — WebGL silk-smoke button adapted for
-// OpenHarness light/dark + accent themes with optional jelly-stretch physics.
+// OpenHarnex light/dark + accent themes with optional jelly-stretch physics.
 import {
   forwardRef,
   useEffect,
