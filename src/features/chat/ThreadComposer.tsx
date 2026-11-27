@@ -1,17 +1,13 @@
 // chat feature: ThreadComposer; change its UI/flow here and keep related state/API calls in sync.
-import { Coins, Lock, Mic, MicOff } from "lucide-react";
+import { Coins, Lock } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { GlassButton } from "@/components/ui/glass-button";
 import PromptComposer from "@/components/ui/prompt-composer";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { buildComposerModels, resolveComposerModelId } from "@/features/chat/modelOptions";
 import { IntelligencePicker } from "@/features/chat/IntelligencePicker";
 import { SkillPicker } from "@/features/chat/SkillPicker";
-import { useVoiceInput, voiceErrorI18nKey } from "@/features/chat/useVoiceInput";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import type { ChatParams } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth";
 import { activeThread, resolveTarget, useChatsStore } from "@/stores/chats";
@@ -69,13 +65,6 @@ export function ThreadComposer() {
   const referenced = React.useMemo(() => new Set(messages.flatMap((m) => m.attachments)), [messages]);
   const pending = attachments.filter((attachment) => !referenced.has(attachment.id));
 
-  const voice = useVoiceInput({
-    lang,
-    value: text,
-    onChange: setText,
-    onError: (code) => toast.error(t(voiceErrorI18nKey(code))),
-  });
-
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
     if (files.length > 6) toast.error(t("attach.limit", { n: 6, mb: 25 }));
@@ -106,7 +95,6 @@ export function ThreadComposer() {
   };
 
   const handleSubmit = async ({ prompt, modelId }: { prompt: string; modelId: string }) => {
-    if (voice.listening) voice.stop({ commit: false });
     if (!useAuthStore.getState().signedIn) {
       setAuthGateOpen(true);
       return;
@@ -131,43 +119,6 @@ export function ThreadComposer() {
   const updateParams = (patch: Partial<ChatParams>) => {
     void setParams(patch);
   };
-
-  const leadingActions = (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <GlassButton
-          variant="icon"
-          active={voice.listening}
-          onClick={voice.toggle}
-          aria-label={voice.listening ? t("chat.voiceStop") : t("chat.voice")}
-          aria-pressed={voice.listening}
-          className={cn(
-            voice.listening && "!text-[var(--destructive)]",
-            !voice.supported && "opacity-60",
-          )}
-        >
-          {voice.listening ? (
-            <MicOff size={14} strokeWidth={1.75} aria-hidden="true" />
-          ) : (
-            <Mic size={14} strokeWidth={1.75} aria-hidden="true" />
-          )}
-          {voice.listening && (
-            <span className="pointer-events-none absolute right-1.5 top-1.5 flex size-1.5" aria-hidden="true">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-[var(--destructive)] opacity-75" />
-              <span className="relative inline-flex size-1.5 rounded-full bg-[var(--destructive)]" />
-            </span>
-          )}
-        </GlassButton>
-      </TooltipTrigger>
-      <TooltipContent>
-        {voice.listening
-          ? t("chat.listening")
-          : voice.supported
-            ? t("chat.voice")
-            : t("chat.voiceUnsupported")}
-      </TooltipContent>
-    </Tooltip>
-  );
 
   const trailingActions = <SkillPicker value={skillMode} onChange={setSkillMode} />;
 
@@ -218,7 +169,6 @@ export function ThreadComposer() {
         stopLabel={t("chat.stop")}
         focusSignal={focusSignal}
         hintText={t("chat.placeholderHint")}
-        leadingActions={leadingActions}
         trailingActions={trailingActions}
         modelLeading={modelLeading}
         labels={{
