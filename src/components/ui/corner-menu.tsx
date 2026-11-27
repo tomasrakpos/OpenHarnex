@@ -1,5 +1,6 @@
 // Reusable UI primitive corner-menu; adjust its default appearance and behavior here.
 import * as React from "react";
+import { isLowEndDevice } from "@/lib/device";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
 import "./corner-menu.css";
 
@@ -165,6 +166,8 @@ export function CornerMenu({
     () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     [],
   );
+  /** Low-end hardware / constrained network: soft slide+fade instead of the keyframe morph. */
+  const light = React.useMemo(() => isLowEndDevice(), []);
 
   /**
    * Write one reference frame onto the DOM — the same mapping as `applyM` in the
@@ -225,6 +228,47 @@ export function CornerMenu({
     icon.style.transform = `translate(${v[15] * 0.5}px, ${-v[16] * 0.5}px) scale(${v[17]})`;
   }, []);
 
+  /**
+   * Low-power path: instead of the recorded keyframe table, the card mounts at
+   * its final size and simply fades/slides in from the corner. Transforms and
+   * opacity only, so it stays compositor-friendly and never blocks the main thread.
+   */
+  const applySimpleFrame = React.useCallback((progress: number, kind: "open" | "close") => {
+    const card = cardRef.current;
+    const content = contentRef.current;
+    const trigger = triggerRef.current;
+    const icon = iconRef.current;
+    if (!card || !content || !trigger || !icon) return;
+    const { w: FW, h: FH } = sizeRef.current;
+    const t = Math.max(0, Math.min(1, progress));
+    const opacity = kind === "open" ? t : 1 - t;
+    card.style.left = "0px";
+    card.style.top = "0px";
+    card.style.width = `${FW}px`;
+    card.style.height = `${FH}px`;
+    card.style.borderRadius = "22px";
+    card.style.opacity = String(opacity);
+    card.style.setProperty("--hl", "0.55");
+    card.style.pointerEvents = opacity >= 0.5 ? "auto" : "none";
+    card.style.transform = `translate(${(1 - opacity) * -18}px, ${(1 - opacity) * -12}px)`;
+    if (scrimRef.current) {
+      scrimRef.current.style.opacity = String(0.45 * opacity);
+      scrimRef.current.style.pointerEvents = kind === "open" && opacity >= 0.5 ? "auto" : "none";
+    }
+    content.style.left = "0px";
+    content.style.top = "0px";
+    content.style.width = `${FW}px`;
+    content.style.height = `${FH}px`;
+    content.style.transform = "none";
+    content.style.filter = "none";
+    content.style.opacity = "1";
+    trigger.style.setProperty("--ohc-tbg", "0.05");
+    trigger.style.setProperty("--ohc-tborder", "0.1");
+    icon.style.opacity = "1";
+    icon.style.filter = "none";
+    icon.style.transform = "none";
+  }, []);
+
   const finish = React.useCallback((next: "open" | "close") => {
     animRef.current = null;
     stateRef.current = next === "open" ? "open" : "closed";
@@ -268,8 +312,32 @@ export function CornerMenu({
       const last = frames[frames.length - 1];
 
       if (reduced) {
-        applyFrame(last);
+        if (light) applySimpleFrame(1, kind);
+        else applyFrame(last);
         finish(kind);
+        return;
+      }
+
+      stateRef.current = kind === "open" ? "opening" : "closing";
+      if (kind === "close") openRef.current = false;
+
+      if (light) {
+        // Simple soft slide from the corner (weak devices / slow networks).
+        const duration = kind === "open" ? 260 : 180;
+        const easeOutCubic = (x: number): number => 1 - Math.pow(1 - x, 3);
+        const started = performance.now();
+        applySimpleFrame(0, kind);
+        const tickSimple = (now: number) => {
+          const raw = Math.min(1, Math.max(0, (now - started) / duration));
+          applySimpleFrame(easeOutCubic(raw), kind);
+          if (raw >= 1) {
+            finish(kind);
+            return;
+          }
+          animRef.current = requestAnimationFrame(tickSimple);
+        };
+        if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+        animRef.current = requestAnimationFrame(tickSimple);
         return;
       }
 
@@ -277,15 +345,22 @@ export function CornerMenu({
       const duration = ((last[0] - frames[0][0]) / 30) * 1000;
       const from = frames[0][0];
       const to = last[0];
-      stateRef.current = kind === "open" ? "opening" : "closing";
-      if (kind === "close") openRef.current = false;
 
       // Paint frame 0 before the first rAF so the card cannot flash at its
       // natural size for one frame.
       applyFrame(frames[0]);
 
+      // Fixed-timestep playback: a long stalled frame is capped at one 30fps
+      // step instead of fast-forwarding the whole unfold, so the menu never
+      // appears to rush through its animation when the main thread is busy.
+      const MAX_STEP_MS = 1000 / 30;
+      let elapsed = 0;
+      let prevNow = begun;
       const tick = (now: number) => {
-        const progress = Math.min(1, (now - begun) / duration);
+        const step = Math.min(Math.max(now - prevNow, 0), MAX_STEP_MS);
+        prevNow = now;
+        elapsed += step;
+        const progress = Math.min(1, elapsed / duration);
         if (progress >= 1) {
           applyFrame(last);
           finish(kind);
@@ -298,7 +373,7 @@ export function CornerMenu({
       if (animRef.current !== null) cancelAnimationFrame(animRef.current);
       animRef.current = requestAnimationFrame(tick);
     },
-    [applyFrame, finish, measure, reduced],
+    [applyFrame, applySimpleFrame, finish, light, measure, reduced],
   );
   startRef.current = start;
 

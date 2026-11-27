@@ -154,7 +154,7 @@
 
 /* ---- Accent theme (violet | ember) -----------------------------------------
    Alternates on every new visit: the choice is made before React renders by
-   /public/accent.js and stored as data-accent on <html>. It is independent of
+   the inline boot script in index.html and stored as data-accent on <html>. It is independent of
    the light/dark switch; all four combinations stay readable. The tint and
    ring derive from the glow colour, so one value drives hover washes, focus
    outlines and glows consistently. */
@@ -1371,3 +1371,23 @@ input[type="number"] {
   background: rgba(255, 138, 76, 0.12);
 }
 
+
+/* Weak-device menu/panel entrances: soft slide from the corner, transform+opacity only. */
+@keyframes oh-slide-in-corner {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, -10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.oh-slide-in-corner {
+  animation: oh-slide-in-corner 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .oh-slide-in-corner {
+    animation: none;
+  }
+}

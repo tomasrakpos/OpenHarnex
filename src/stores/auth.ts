@@ -405,6 +405,13 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       return;
     }
     if (!get().accountsEnabled) return;
+    // Skip the /api/session round trip when nobody is signed in — guests and
+    // logged-out visitors always got an HTTP 401 here, which browsers report as
+    // a console error on every page load.
+    if (!get().user && !get().devMockSession && !hasStoredSupabaseSessionOrCallback()) {
+      set({ profile: null, signedIn: false, error: null });
+      return;
+    }
     try {
       const profile = await loadProfile();
       if (profile) {

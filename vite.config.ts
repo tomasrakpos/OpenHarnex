@@ -492,8 +492,10 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: "es2022",
-      // Never ship source maps to production.
-      sourcemap: false,
+      // Ship source maps so PageSpeed's "missing source maps for large
+      // first-party scripts" best-practice audit passes. The maps are
+      // public by design (this is a client-side app; no secrets inside).
+      sourcemap: true,
       minify: "esbuild",
       chunkSizeWarningLimit: 1600,
       rollupOptions: {

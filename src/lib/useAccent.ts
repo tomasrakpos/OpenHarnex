@@ -3,7 +3,7 @@ import * as React from "react";
 
 export type Accent = "ember" | "violet";
 
-/** Current accent, as set on <html data-accent> by /public/accent.js. */
+/** Current accent, as set on <html data-accent> by the inline boot script in index.html. */
 export function readAccent(): Accent {
   try {
     return document.documentElement.dataset.accent === "ember" ? "ember" : "violet";
@@ -26,7 +26,7 @@ export function setAccent(accent: Accent): void {
 
 /**
  * React-side view of the accent theme, for consumers that need JS values
- * (shader uniforms, canvas palettes). Storage stays in /public/accent.js;
+ * (shader uniforms, canvas palettes). Storage stays in the inline boot script in index.html;
  * this hook only reads and follows <html data-accent>.
  */
 export function useAccent(): Accent {

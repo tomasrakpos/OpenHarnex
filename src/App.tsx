@@ -9,6 +9,7 @@ import { MobilePreviewPager } from "@/features/layout/MobilePreviewPager";
 import { TopBar } from "@/features/layout/TopBar";
 import { UnlockGate } from "@/features/settings/UnlockGate";
 import { localizeError } from "@/lib/errors";
+import { isLowEndDevice } from "@/lib/device";
 import {
   loadAuthPanel,
   loadCommandPalette,
@@ -202,7 +203,8 @@ export default function App() {
   const [heroReady, setHeroReady] = React.useState(false);
   // The glass intro plays once per browser tab session; reloads or redirects
   // within the same tab skip it until the user closes and reopens the site.
-  const [introDone, setIntroDone] = React.useState(hasSeenIntroThisSession);
+  const lowEnd = React.useMemo(() => isLowEndDevice(), []);
+  const [introDone, setIntroDone] = React.useState(() => hasSeenIntroThisSession() || isLowEndDevice());
   React.useEffect(() => {
     if (!introDone) markIntroSeenThisSession();
   }, [introDone]);
@@ -379,7 +381,7 @@ export default function App() {
         inConversation ? "opacity-[0.12] dark:opacity-[0.08]" : "opacity-80 dark:opacity-70",
       )}
     >
-      {heroReady ? (
+      {heroReady && !lowEnd ? (
         <React.Suspense fallback={null}>
           <HalftoneFlowHero palette={backgroundPalette} height="100%" backgroundOnly />
         </React.Suspense>
@@ -478,7 +480,13 @@ export default function App() {
                 </main>
                 {previewAvailable && showRightPanel ? (
                   <React.Suspense fallback={null}>
-                    <RightPanel />
+                    {lowEnd ? (
+                      <div className="oh-slide-in-corner h-full">
+                        <RightPanel />
+                      </div>
+                    ) : (
+                      <RightPanel />
+                    )}
                   </React.Suspense>
                 ) : null}
               </div>

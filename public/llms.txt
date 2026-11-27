@@ -1,0 +1,21 @@
+# OpenHarnex
+
+> OpenHarnex is a provider-agnostic AI chat workspace. It works with your own API keys (BYOK) and with a curated set of server-run free models, so every conversation either stays fully in your browser and talks straight to the provider, or goes through OpenHarnex credits when a free/paid hosted model is used.
+
+## What the site is
+
+- A chat UI for many AI providers (OpenAI, Google, Groq, OpenRouter, Ollama and more) driven by the user's own keys, with a managed mode backed by server credits.
+- Chats, messages, attachments and providers are stored locally in the browser (IndexedDB); local data is private to the account signed in on that browser.
+- Website/app generation, element picking/editing in a live preview, and a credits system for hosted models.
+
+## Links
+
+- [OpenHarnex app](https://openharneks.pages.dev/): sign in, chat, manage providers and keys.
+- [Sitemap](https://openharneks.pages.dev/sitemap.xml): canonical list of public URLs.
+- [robots.txt](https://openharneks.pages.dev/robots.txt): crawler policy.
+
+## Notes for agents
+
+- The application UI is a single-page app; all primary functionality lives behind authentication at `/`.
+- No public API keys are exposed; `/api/*` endpoints require an account and are not documented for anonymous use.
+- User content never leaves the browser except the prompts/files sent to the model provider the user chose, or to OpenHarnex hosted models when credits are used.

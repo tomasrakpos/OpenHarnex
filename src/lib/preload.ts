@@ -1,5 +1,6 @@
 // Shared lazy-module loaders with memoized preloading so heavy surfaces stay out
 // of the initial bundle yet open instantaneously on first click.
+import { isLowEndDevice } from "@/lib/device";
 
 function once<T>(loader: () => Promise<T>): () => Promise<T> {
   let promise: Promise<T> | null = null;
@@ -113,7 +114,7 @@ export function startBackgroundPreload(): () => void {
   let cancelIdle2: (() => void) | null = null;
 
   const begin = () => {
-    if (cancelled || isConstrainedNetwork()) return;
+    if (cancelled || isConstrainedNetwork() || isLowEndDevice()) return;
     timer1 = window.setTimeout(() => {
       if (cancelled) return;
       cancelIdle1 = scheduleIdle(() => {
