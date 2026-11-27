@@ -287,6 +287,57 @@ function firstRow<T>(value: T | T[] | null | undefined): T | null {
  * Ensures the user has an authoritative row in `user_credits` (one-time signup grant
  * with `reason = 'signup_grant'` enforced by primary key on `user_id`).
  */
+async function insertSignupGrantFallback(
+  env: SupabaseEnv,
+  userId: string,
+  amount: number,
+): Promise<number | null> {
+  const grant = roundCredits(Math.max(0, amount));
+  if (grant <= 0) return null;
+  try {
+    const inserted = await sbJson<Array<{ balance?: number | string }> | { balance?: number | string }>(
+      env,
+      "user_credits?on_conflict=user_id",
+      {
+        method: "POST",
+        headers: { Prefer: "return=representation,resolution=ignore-duplicates" },
+        body: JSON.stringify([
+          {
+            user_id: userId,
+            balance: grant,
+            updated_at: new Date().toISOString(),
+          },
+        ]),
+      },
+    );
+    const row = firstRow(inserted);
+    const balance = parseNonNegativeNumber(row?.balance);
+    if (balance === null) return null; // Row already existed; do not grant or log again.
+    try {
+      await sbJson(env, "credit_ledger", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify([
+          {
+            user_id: userId,
+            delta: balance,
+            reason: "signup_grant",
+            model_id: null,
+            tokens_in: 0,
+            tokens_out: 0,
+          },
+        ]),
+      });
+    } catch {
+      // The balance is authoritative; a missing audit row must not block sign-in.
+    }
+    return roundCredits(balance);
+  } catch {
+    // Older schema without user_credits, or service_role cannot write it.
+    return null;
+  }
+}
+
 export async function ensureUserCredits(
   env: SupabaseEnv,
   userId: string,
@@ -309,8 +360,16 @@ export async function ensureUserCredits(
       return { balance: roundCredits(balance), granted: Boolean(row?.granted) };
     }
   } catch {
-    // Fall back to reading user_credits or profiles on older schemas.
+    // Fall back to direct table access or legacy profile credits on older schemas.
   }
+
+  // If the SQL function is missing but the tables exist, replicate the one-time
+  // grant idempotently with service_role instead of silently returning 0.
+  // Do NOT resurrect an explicit zero balance: a profile with 0 credits has
+  // already spent them (or was blocked/drained), and must not receive 5 again.
+  const mayGrant = fallbackProfileCredits === null || fallbackProfileCredits === undefined || fallbackProfileCredits > 0;
+  const directGrant = mayGrant ? await insertSignupGrantFallback(env, userId, signupCredits) : null;
+  if (directGrant !== null) return { balance: directGrant, granted: true };
 
   try {
     const rows = await sbJson<Array<{ balance?: number | string }>>(
@@ -327,7 +386,7 @@ export async function ensureUserCredits(
 
   const legacy = parseNonNegativeNumber(fallbackProfileCredits);
   return {
-    balance: roundCredits(legacy !== null ? legacy : signupCredits),
+    balance: roundCredits(legacy !== null ? legacy : Math.max(0, signupCredits)),
     granted: false,
   };
 }
