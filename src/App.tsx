@@ -10,6 +10,8 @@ import { TopBar } from "@/features/layout/TopBar";
 import { UnlockGate } from "@/features/settings/UnlockGate";
 import { localizeError } from "@/lib/errors";
 import { isLowEndDevice } from "@/lib/device";
+import { getPerformanceTier, initPerformanceTier } from "@/lib/performanceTier";
+import { startAccountSync, stopAccountSync } from "@/lib/accountSync";
 import {
   loadAuthPanel,
   loadCommandPalette,
@@ -52,38 +54,6 @@ const RightPanelBody = React.lazy(loadRightPanelBody);
 const HalftoneFlowHero = React.lazy(loadHalftoneFlowHero);
 const GlassIntro = React.lazy(loadGlassIntro);
 
-const INTRO_SEEN_KEY = "openharnex.intro.seen";
-
-function hasSeenIntroThisSession(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    if (window.sessionStorage.getItem(INTRO_SEEN_KEY) === "1") return true;
-  } catch {
-    // Fall back to window.name when sessionStorage is blocked (e.g. sandboxed iframe).
-  }
-  try {
-    return typeof window.name === "string" && window.name.includes(INTRO_SEEN_KEY);
-  } catch {
-    return false;
-  }
-}
-
-function markIntroSeenThisSession(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.setItem(INTRO_SEEN_KEY, "1");
-  } catch {
-    // Ignore storage errors; window.name fallback below still covers reloads in this tab.
-  }
-  try {
-    if (typeof window.name === "string" && !window.name.includes(INTRO_SEEN_KEY)) {
-      window.name = window.name ? `${window.name}|${INTRO_SEEN_KEY}` : INTRO_SEEN_KEY;
-    }
-  } catch {
-    // Ignore window.name access errors.
-  }
-}
-
 function ViewLoadingFallback() {
   return (
     <div
@@ -111,41 +81,6 @@ function useLatched(...flags: boolean[]): boolean {
 }
 
 export default function App() {
-  // Remove the static boot shell (inline styles only, painted before any
-  // CSS/JS arrived) once React has committed AND the main stylesheet has been
-  // applied — otherwise the shell could vanish onto an unstyled page.
-  React.useLayoutEffect(() => {
-    const shell = document.getElementById("oh-boot");
-    if (!shell) return undefined;
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      shell.classList.add("oh-boot-done");
-      window.setTimeout(() => shell.remove(), 220);
-    };
-    const cssReady = () =>
-      [...document.styleSheets].some((sheet) => {
-        try {
-          return Boolean(sheet.href && sheet.href.includes("/assets/index-"));
-        } catch {
-          return false;
-        }
-      });
-    if (cssReady()) {
-      finish();
-      return undefined;
-    }
-    const started = Date.now();
-    const timer = window.setInterval(() => {
-      if (cssReady() || Date.now() - started > 1600) {
-        window.clearInterval(timer);
-        finish();
-      }
-    }, 50);
-    return () => window.clearInterval(timer);
-  }, []);
-
   const t = useT();
   useDocumentLanguage();
 
@@ -183,6 +118,22 @@ export default function App() {
   const showRightPanel = useLatched(settings.rightPanelOpen, mobilePanelOpen);
 
   const signedIn = useAuthStore((s) => s.signedIn);
+  // Account sync: mirror the local workspace to the signed-in account and
+  // re-pull on sign-in/focus. Guests stay purely local.
+  React.useEffect(() => {
+    if (!signedIn) {
+      stopAccountSync();
+      return undefined;
+    }
+    const stop = startAccountSync({
+      onDataApplied: () => {
+        void useChatsStore.getState().refresh().catch(() => undefined);
+        void useProvidersStore.getState().load().catch(() => undefined);
+        void useSettingsStore.getState().load().catch(() => undefined);
+      },
+    });
+    return () => stop();
+  }, [signedIn]);
   const authGateOpen = useUiStore((s) => s.authGateOpen);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
   // The app opens straight onto the main screen: signing up is a step the
@@ -236,16 +187,17 @@ export default function App() {
 
   const [booted, setBooted] = React.useState(false);
   const [heroReady, setHeroReady] = React.useState(false);
-  // The glass intro plays once per browser tab session; reloads or redirects
-  // within the same tab skip it until the user closes and reopens the site.
-  const lowEnd = React.useMemo(() => isLowEndDevice(), []);
-  const [introDone, setIntroDone] = React.useState(() => hasSeenIntroThisSession() || isLowEndDevice());
-  React.useEffect(() => {
-    if (!introDone) markIntroSeenThisSession();
-  }, [introDone]);
+  const lowEnd = React.useMemo(() => isLowEndDevice() || getPerformanceTier() === "low", []);
+  // The glass intro plays on every full page load (skippable via click/keys);
+  // `prefers-reduced-motion` settles it instantly inside GlassIntro itself.
+  const [introDone, setIntroDone] = React.useState(false);
   const finishIntro = React.useCallback(() => {
-    markIntroSeenThisSession();
     setIntroDone(true);
+  }, []);
+
+  // Adaptive performance tier: optimistic High, downgraded only on weak evidence.
+  React.useEffect(() => {
+    initPerformanceTier();
   }, []);
 
   // Mount the WebGL backdrop right after first paint so initial FCP/TTI stays instant.
@@ -561,7 +513,10 @@ export default function App() {
             <div
               aria-hidden="true"
               data-slot="glass-intro-fallback"
-              className="fixed inset-0 z-[200] bg-[#05050a]"
+              className={cn(
+                "fixed inset-0 z-[200]",
+                lightBackground ? "bg-[#f2f3fa]" : "bg-[#05050a]",
+              )}
             />
           }
         >

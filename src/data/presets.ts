@@ -110,6 +110,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     color: "#0f6fff",
   },
   {
+    id: "xkiro",
+    name: "xKiro",
+    baseUrl: "https://api.xkiro.com/v1",
+    apiFormat: "openai",
+    auth: { header: "Authorization", prefix: "Bearer " },
+    icon: "xkiro",
+    color: "#7c3aed",
+    useProxy: true,
+    notes: "OpenAI-compatible. The /models catalog is public; chat requires a key from xkiro.com/dashboard/api/keys (sk-xt-...).",
+  },
+  {
     id: "ollama",
     name: "Ollama (local)",
     baseUrl: "http://localhost:11434/v1",

@@ -2,7 +2,7 @@
 // Uses the exact liquid-glass <GlassButton> component from the chat composer
 // (automatically synced to Violet / Ember accents).
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, PencilRuler, WandSparkles, X } from "lucide-react";
+import { Camera, PencilRuler, SquarePen, X } from "lucide-react";
 import * as React from "react";
 import { GlassButton } from "@/components/ui/glass-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,16 +13,26 @@ export const PreviewStudioBar = React.memo(function PreviewStudioBar({
   mode,
   disabled,
   onSelectMode,
+  gamePreview,
 }: {
   mode: PreviewStudioMode;
   disabled?: boolean;
   onSelectMode: (next: PreviewStudioMode) => void;
+  /**
+   * When true, only the Capture tool stays active; the AI element-edit and
+   * manual visual-edit tools are intentionally diminished (and blocked) for
+   * game-build previews — element-edit popover ergonomics are tuned for
+   * documents/pages, not canvas-based games. For now, hidden from games only.
+   */
+  gamePreview?: boolean;
 }) {
   const t = useT();
 
   const toggle = (target: Exclude<PreviewStudioMode, "off">) => {
     onSelectMode(mode === target ? "off" : target);
   };
+
+  const editToolsDimmed = Boolean(gamePreview);
 
   const hintText =
     mode === "capture"
@@ -84,34 +94,40 @@ export const PreviewStudioBar = React.memo(function PreviewStudioBar({
 
         <Tooltip>
           <TooltipTrigger asChild>
-            <GlassButton
-              variant="pill"
-              active={mode === "ai-pick"}
-              disabled={disabled}
-              aria-pressed={mode === "ai-pick"}
-              onClick={() => toggle("ai-pick")}
-            >
-              <WandSparkles className="size-3.5 shrink-0" />
-              <span>{t("preview.studio.aiEdit")}</span>
-            </GlassButton>
+            <span className={editToolsDimmed ? "inline-flex opacity-40 saturate-50 select-none" : "inline-flex"}>
+              <GlassButton
+                variant="pill"
+                active={mode === "ai-pick"}
+                disabled={disabled || editToolsDimmed}
+                aria-pressed={mode === "ai-pick"}
+                aria-disabled={editToolsDimmed || undefined}
+                onClick={() => toggle("ai-pick")}
+              >
+                <SquarePen className="size-3.5 shrink-0" />
+                <span>{t("preview.studio.aiEdit")}</span>
+              </GlassButton>
+            </span>
           </TooltipTrigger>
-          <TooltipContent>{t("preview.studio.aiEditTip")}</TooltipContent>
+          <TooltipContent>{editToolsDimmed ? t("preview.studio.editToolsGameOnly") : t("preview.studio.aiEditTip")}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
           <TooltipTrigger asChild>
-            <GlassButton
-              variant="pill"
-              active={mode === "manual-edit"}
-              disabled={disabled}
-              aria-pressed={mode === "manual-edit"}
-              onClick={() => toggle("manual-edit")}
-            >
-              <PencilRuler className="size-3.5 shrink-0" />
-              <span>{t("preview.studio.manualEdit")}</span>
-            </GlassButton>
+            <span className={editToolsDimmed ? "inline-flex opacity-40 saturate-50 select-none" : "inline-flex"}>
+              <GlassButton
+                variant="pill"
+                active={mode === "manual-edit"}
+                disabled={disabled || editToolsDimmed}
+                aria-pressed={mode === "manual-edit"}
+                aria-disabled={editToolsDimmed || undefined}
+                onClick={() => toggle("manual-edit")}
+              >
+                <PencilRuler className="size-3.5 shrink-0" />
+                <span>{t("preview.studio.manualEdit")}</span>
+              </GlassButton>
+            </span>
           </TooltipTrigger>
-          <TooltipContent>{t("preview.studio.manualEditTip")}</TooltipContent>
+          <TooltipContent>{editToolsDimmed ? t("preview.studio.editToolsGameOnly") : t("preview.studio.manualEditTip")}</TooltipContent>
         </Tooltip>
       </div>
     </div>

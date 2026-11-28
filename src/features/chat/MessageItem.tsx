@@ -8,12 +8,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  CornerDownRight,
   Copy,
   FileText,
   Pencil,
+  Play,
   RefreshCw,
   Route,
-  Sparkles,
+  Lightbulb,
+  SquarePen,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -32,16 +35,19 @@ import { ArtifactCard } from "@/features/chat/ArtifactCard";
 import { Markdown } from "@/features/chat/Markdown";
 import { SkillIcon } from "@/features/chat/SkillPicker";
 import { branchInfo } from "@/lib/branching";
+import { extractFollowUpSuggestions } from "@/lib/followUpSuggestions";
+import { generateActionStatus } from "@/lib/actionStatus";
 import { splitChatAndArtifact } from "@/lib/codefiles";
-import { localizeError } from "@/lib/errors";
+import { isTechnicalErrorMessage, localizeError } from "@/lib/errors";
 import { errorHint } from "@/lib/http";
 import { copyToClipboard } from "@/lib/export";
 import { providerDisplayName } from "@/lib/bundled";
 import { useT } from "@/lib/i18n";
 import { containsPersianOrArabic, ensurePersianFont } from "@/lib/loadPersianFont";
-import { formatRelativeTime } from "@/lib/tokens";
+import { estimateTokens, formatCost, formatRelativeTime } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
 import { useChatsStore, type StreamingState } from "@/stores/chats";
+import { useUiStore } from "@/stores/ui";
 import { useAllModels, useAllProviders } from "@/stores/catalog";
 import {
   isAdminPublicRouter,
@@ -216,6 +222,8 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
     (s) => s.chats.find((c) => c.id === message.chatId)?.previewEnabled === true,
   );
   const regenerate = useChatsStore((s) => s.regenerate);
+  const send = useChatsStore((s) => s.send);
+  const continueMessage = useChatsStore((s) => s.continueMessage);
   const deleteMessage = useChatsStore((s) => s.deleteMessage);
   const editAndResend = useChatsStore((s) => s.editAndResend);
   const isStreaming = streaming?.messageId === message.id;
@@ -283,6 +291,40 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
       : (model?.displayName ?? message.modelDisplayName ?? message.modelId ?? "");
 
   const content = isStreaming ? streaming?.content ?? "" : message.content;
+  const messagesForStatus = useChatsStore((s) => s.messages);
+  const userPrompt = React.useMemo(() => {
+    const idx = messagesForStatus.findIndex((m) => m.id === message.id);
+    for (let i = (idx === -1 ? messagesForStatus.length : idx) - 1; i >= 0; i -= 1) {
+      const m = messagesForStatus[i];
+      if (m && m.role === "user") return m.content;
+    }
+    return "";
+  }, [messagesForStatus, message.id]);
+  const skillMode = useUiStore((s) => s.skillMode);
+  const statusMode = skillMode === "website" || skillMode === "game" ? skillMode : "chat";
+  const actionStatus = React.useMemo(
+    () => generateActionStatus(userPrompt, lang === "fa" ? "fa" : "en", statusMode),
+    [userPrompt, lang, statusMode],
+  );
+  // BYOK transparency chip (spec 8.3): tokens in/out + estimated $ cost.
+  const costChip = React.useMemo(() => {
+    if (isStreaming) return null;
+    const pricing = model?.pricing;
+    if (!pricing) return null;
+    const tokensOut = message.stats?.tokensOut;
+    if (typeof tokensOut !== "number") return null;
+    const tokensIn = message.stats?.tokensIn ?? estimateTokens(userPrompt);
+    const cost =
+      (tokensIn / 1_000_000) * pricing.prompt +
+      (tokensOut / 1_000_000) * pricing.completion;
+    return { tokensOut, cost };
+  }, [isStreaming, model?.pricing, message.stats?.tokensOut, message.stats?.tokensIn, userPrompt]);
+  // Hide the machine-readable suggestions footer (complete or in-flight) from
+  // every human-facing surface: markdown, artifact splitter, clipboard, editor.
+  const { text: displayText, suggestions: followUpSuggestions } = React.useMemo(
+    () => extractFollowUpSuggestions(content),
+    [content],
+  );
   const reasoning = isStreaming ? streaming?.reasoning ?? "" : message.reasoning ?? "";
   const activeSkillId = isStreaming ? streaming?.skillId ?? message.skillId : message.skillId;
   const activeSkillSources = isStreaming
@@ -294,16 +336,16 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
   // out of the chat bubble — render clean prose + the live ArtifactCard instead.
   // Keep build card labels & derived steps in English regardless of UI locale.
   const artifact = React.useMemo(() => {
-    if (message.role !== "assistant" || !chatPreviewEnabled || !content) return null;
-    return splitChatAndArtifact(content, isStreaming, "en");
-  }, [message.role, chatPreviewEnabled, content, isStreaming]);
+    if (message.role !== "assistant" || !chatPreviewEnabled || !displayText) return null;
+    return splitChatAndArtifact(displayText, isStreaming, "en");
+  }, [message.role, chatPreviewEnabled, displayText, isStreaming]);
 
   React.useEffect(() => {
     if (isStreaming && reasoning && showReasoning) setReasoningOpen(true);
   }, [isStreaming, reasoning, showReasoning]);
 
   const copy = async () => {
-    if (await copyToClipboard(content)) {
+    if (await copyToClipboard(displayText)) {
       setCopied(true);
       toast.success(t("toast.copied"));
       window.setTimeout(() => setCopied(false), 1500);
@@ -313,7 +355,7 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
   };
 
   const startEdit = () => {
-    setEditText(message.content);
+    setEditText(displayText);
     setEditing(true);
   };
 
@@ -391,7 +433,7 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
                         dir="ltr"
                         className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--accent)_35%,var(--border))] bg-[color-mix(in_oklab,var(--accent)_12%,var(--surface-2))] px-2 py-0.5 font-mono text-[10.5px] font-medium text-foreground/90"
                       >
-                        <Sparkles className="size-2.5 shrink-0 text-[var(--accent)]" />
+                        <SquarePen className="size-2.5 shrink-0 text-[var(--accent)]" />
                         <span className="truncate">{message.editContext.label}</span>
                         {message.editContext.text ? (
                           <span className="truncate text-[var(--muted-foreground)]">
@@ -437,7 +479,10 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
     );
   }
 
-  const errorMessage = message.error ? localizeError(message.error.message, t) : null;
+  const errorMessage = message.error ? localizeError(message.error.message, t, message.error.kind) : null;
+  const isTechnicalError = message.error
+    ? isTechnicalErrorMessage(message.error.kind, message.error.message)
+    : false;
   const hint =
     message.error && message.error.message !== "error.noKey" && message.error.message !== "error.vaultLocked"
       ? errorHint(message.error.kind, lang)
@@ -543,34 +588,70 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
               <Markdown content={artifact.afterText} streaming={isStreaming} />
             ) : null}
           </>
-        ) : content ? (
-          <Markdown content={content} streaming={isStreaming} />
+        ) : displayText ? (
+          <Markdown content={displayText} streaming={isStreaming} />
         ) : isStreaming ? (
           <div className="py-1.5 text-[12.5px] font-medium tracking-[0.01em]">
-            <TextShimmer>{t("chat.thinking")}</TextShimmer>
+            <TextShimmer>{actionStatus}</TextShimmer>
           </div>
         ) : null}
 
         {errorMessage ? (
           <div
             role="alert"
-            className="mt-2 rounded-[12px] border border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[var(--destructive-soft)] px-3 py-2.5"
+            className="mt-2 rounded-[12px] border border-[color-mix(in_oklab,var(--warning)_35%,transparent)] bg-[color-mix(in_oklab,var(--warning)_12%,transparent)] px-3 py-2.5"
           >
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[var(--destructive)]" />
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[var(--warning)]" />
               <div className="min-w-0 flex-1">
-                <p className="text-[12.5px] font-medium text-[var(--destructive)]">{t("chat.error")}</p>
+                <p className="text-[12.5px] font-medium text-[var(--warning)]">{isTechnicalError ? t("chat.serverBusyTitle") : t("chat.error")}</p>
                 <p className="mt-0.5 break-words text-[12px] leading-relaxed text-[var(--foreground-soft)]">{errorMessage}</p>
                 {hint ? <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">{hint}</p> : null}
-                <button
-                  type="button"
-                  onClick={() => regenerate(message.id)}
-                  className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] px-2.5 text-[11.5px] font-medium text-foreground hover:bg-[var(--surface-2)]"
-                >
-                  <RefreshCw className="size-3" /> {t("chat.retry")}
-                </button>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => regenerate(message.id)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] px-2.5 text-[11.5px] font-medium text-foreground hover:bg-[var(--surface-2)]"
+                  >
+                    <RefreshCw className="size-3" /> {t("chat.retry")}
+                  </button>
+                  {message.content.trim() ? (
+                    <button
+                      type="button"
+                      onClick={() => void continueMessage(message.id)}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[color-mix(in_oklab,var(--primary)_45%,var(--border-strong))] bg-[var(--primary-soft)] px-2.5 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)] hover:brightness-110"
+                    >
+                      <Play className="size-3" /> {t("chat.continueReply")}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </div>
+          </div>
+        ) : null}
+
+        {!isStreaming && !message.error && followUpSuggestions.length > 0 ? (
+          <div
+            className="mt-2 flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={t("chat.followUpSuggestionsAria")}
+          >
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--faint)]">
+              <Lightbulb className="size-3" aria-hidden="true" />
+              {t("chat.followUpSuggestions")}
+            </span>
+            {followUpSuggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                dir="auto"
+                onClick={() => void send(suggestion)}
+                className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)]/70 px-2.5 text-[11px] text-foreground/85 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)] hover:text-foreground"
+              >
+                <CornerDownRight className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+                <span className="truncate">{suggestion}</span>
+              </button>
+            ))}
           </div>
         ) : null}
 
@@ -601,6 +682,7 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
               <span className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[var(--faint)]">
                 {typeof message.stats.latencyMs === "number" && <span>{(message.stats.latencyMs / 1000).toFixed(1)}s</span>}
                 {typeof message.stats.tokensOut === "number" && <span>{message.stats.tokensOut} tok</span>}
+                {costChip && <span title={t("chat.costEstimateHint")}>{formatCost(costChip.cost)}</span>}
                 {message.stats.finishReason === "aborted" && <span className="text-[var(--warning)]">{t("chat.stopped")}</span>}
               </span>
             ) : null}

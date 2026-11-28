@@ -46,6 +46,53 @@ export function isManagedProvider(provider: Provider): boolean {
   return provider.managed === true;
 }
 
+/**
+ * Some gateways (xKiro among them) accept EITHER `Authorization: Bearer` OR
+ * `x-api-key`, while others only honor one style. When the provider was
+ * configured with (or fell back to) the wrong one, the chat call dies with a
+ * bare 401 "Missing/Invalid key" even though the key is fine. Detect that
+ * exact response and retry once with the other style before giving up.
+ */
+const AUTH_REJECTION_PATTERNS =
+  /(missing clientapikey|missing api key|no api key|api key is required|invalid api key|invalid_api_key|incorrect api key|apikey is missing|authentication_error|unauthorized)/i;
+
+export function alternateAuthProvider(provider: Provider): Provider {
+  const current = (provider.auth?.header ?? "").trim().toLowerCase();
+  const auth =
+    current === "x-api-key"
+      ? { header: "Authorization", prefix: "Bearer " }
+      : { header: "x-api-key", prefix: "" };
+  return { ...provider, auth };
+}
+
+export async function matchesAuthRejection(response: Response): Promise<boolean> {
+  if (response.status !== 401 && response.status !== 403) return false;
+  try {
+    const text = await response.clone().text();
+    return AUTH_REJECTION_PATTERNS.test(text);
+  } catch {
+    // Opaque streams we cannot peek at — trust the bare 401 as an auth signal.
+    return response.status === 401;
+  }
+}
+
+/** Returns `response` unchanged, or the result of one alternate-auth-style retry. */
+async function retryWithAlternateAuth(
+  response: Response,
+  provider: Provider,
+  apiKey: string,
+  run: (headers: ReturnType<typeof requestHeaders>) => Promise<Response>,
+): Promise<Response> {
+  if (!(await matchesAuthRejection(response))) return response;
+  try {
+    await response.body?.cancel().catch(() => undefined);
+    const altHeaders = requestHeaders(alternateAuthProvider(provider), apiKey);
+    return await run(altHeaders);
+  } catch {
+    return response; // keep the original 401 if the retry itself fails
+  }
+}
+
 export function modelsUrl(provider: Provider): string {
   if (isManagedProvider(provider)) return COARENA_ENDPOINTS.models;
   const override = provider.paths.models?.trim() || provider.custom?.modelsPath?.trim();
@@ -219,6 +266,25 @@ export async function listModels(
     response = (
       await timedFetch(url, init, timeout, { signal, proxyUrl: resolveProxyUrl(proxyUrl) })
     ).response;
+  }
+  if (!isManagedProvider(provider) && apiKey && (response.status === 401 || response.status === 403)) {
+    response = await retryWithAlternateAuth(response, provider, apiKey, async (altHeaders) => {
+      const altInit: RequestInit = { method: "GET", headers: { ...altHeaders, Accept: "application/json" } };
+      try {
+        return (
+          await timedFetch(url, altInit, timeout, {
+            signal,
+            proxyUrl: provider.useProxy ? resolveProxyUrl(proxyUrl) : undefined,
+          })
+        ).response;
+      } catch (err) {
+        const kind = (err as { kind?: string }).kind;
+        if (provider.useProxy || kind !== "cors") throw err;
+        return (
+          await timedFetch(url, altInit, timeout, { signal, proxyUrl: resolveProxyUrl(proxyUrl) })
+        ).response;
+      }
+    });
   }
   if (!response.ok) {
     const payload = await readJsonSafe(response);
@@ -408,6 +474,23 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
           : "Network request failed",
     );
   }
+
+  if (!isManagedProvider(provider) && apiKey && (response.status === 401 || response.status === 403)) {
+    response = await retryWithAlternateAuth(response, provider, apiKey, (altHeaders) =>
+      fetchWithCorsFallback(
+        url,
+        {
+          method: "POST",
+          headers: altHeaders,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+          cache: "no-store",
+        },
+        provider,
+        proxyUrl,
+      ),
+    );
+  }
   clearTimeout(connectTimer);
 
   if (!response.ok) {
@@ -592,7 +675,16 @@ export async function testModel(
       if (provider.useProxy || err.kind !== "cors") throw err;
       return timedFetch(url, init, 15_000, { signal, proxyUrl: resolveProxyUrl(proxyUrl) });
     });
-    const { response, latencyMs } = first;
+    let { response } = first;
+    const { latencyMs } = first;
+    if (!isManagedProvider(provider) && apiKey && (response.status === 401 || response.status === 403)) {
+      response = await retryWithAlternateAuth(response, provider, apiKey, (altHeaders) =>
+        timedFetch(url, { method: "POST", headers: altHeaders, body: JSON.stringify(body) }, 15_000, {
+          signal,
+          proxyUrl: provider.useProxy ? resolveProxyUrl(proxyUrl) : undefined,
+        }).then((result) => result.response),
+      );
+    }
     const payload = await readJsonSafe(response);
     const text = extractText(provider, payload);
     if (!response.ok) {

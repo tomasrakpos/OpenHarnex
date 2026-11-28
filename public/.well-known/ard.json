@@ -2,10 +2,10 @@
   "entries": [
     {
       "@context": "https://agenticresourcediscovery.org/context/v1",
-      "identifier": "urn:air:openharneks.pages.dev:docs:llms",
+      "identifier": "urn:air:openharnex.pages.dev:docs:llms",
       "displayName": "OpenHarnex llms.txt",
       "type": "text/markdown",
-      "url": "https://openharneks.pages.dev/llms.txt",
+      "url": "https://openharnex.pages.dev/llms.txt",
       "description": "Machine-readable summary of OpenHarnex: what the product is, how BYOK and managed credits work, which surfaces exist, and how an agent should interact with the site.",
       "tags": ["documentation", "ai-chat", "byok", "agents"],
       "representativeQueries": [

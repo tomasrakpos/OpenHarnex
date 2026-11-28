@@ -587,3 +587,92 @@ describe("External Skills System — Step 3 Verification", () => {
     expect(hdrs["X-Preview-Intent"]).toBe("0");
   });
 });
+
+describe("Step 3 — Persian intent classification (spec examples)", () => {
+  it("«طراحی یک لندینگ پیج مدرن برای فروشگاه» -> website, loads taste-skill + impeccable", async () => {
+    const resolved = await resolveSkillExecution({
+      messages: [
+        { role: "user", content: "طراحی یک لندینگ پیج مدرن برای فروشگاه" },
+      ],
+      reader: nodeReader,
+      callClassifier: makeMockClassifier(() =>
+        JSON.stringify({ category: "website", confidence: 0.96 })
+      ),
+    });
+    expect(resolved.classification.category).toBe("website");
+    const ids = resolved.selection.selected.map((s) => s.id);
+    expect(ids[0]).toBe("taste-skill");
+    expect(ids[1]).toBe("impeccable");
+  });
+
+  it("«یک بازی شبیه پک‌من بساز» -> game, loads web/arcade stack, no native-engine leak", async () => {
+    const resolved = await resolveSkillExecution({
+      messages: [
+        { role: "user", content: "یک بازی شبیه پک‌من بساز" },
+      ],
+      reader: nodeReader,
+      callClassifier: makeMockClassifier(() =>
+        JSON.stringify({ category: "game", confidence: 0.97 })
+      ),
+    });
+    expect(resolved.classification.category).toBe("game");
+    const ids = resolved.selection.selected.map((s) => s.id);
+    // New v3 web-game cores lead for browser games; no Unity/Godot leakage
+    expect(ids).toContain("arcade-game-loops");
+    expect(ids.every((id) => !/^(godot|unity|unreal)-/.test(id))).toBe(true);
+  });
+
+  it("«سلام حالت چطوره؟» -> chat, loads only natural-chat", async () => {
+    const resolved = await resolveSkillExecution({
+      messages: [
+        { role: "user", content: "سلام حالت چطوره؟" },
+      ],
+      reader: nodeReader,
+      callClassifier: makeMockClassifier(() =>
+        JSON.stringify({ category: "chat", confidence: 0.99 })
+      ),
+    });
+    expect(resolved.classification.category).toBe("chat");
+    expect(resolved.selection.selected.map((s) => s.id)).toEqual(["natural-chat"]);
+  });
+
+  it("«معماری دیتابیس برای سیستم پرداخت رو مقایسه کن» -> deep_thinking, loads only deep-thinking", async () => {
+    const resolved = await resolveSkillExecution({
+      messages: [
+        { role: "user", content: "معماری دیتابیس برای سیستم پرداخت رو مقایسه کن" },
+      ],
+      reader: nodeReader,
+      callClassifier: makeMockClassifier(() =>
+        JSON.stringify({ category: "deep_thinking", confidence: 0.95 })
+      ),
+    });
+    expect(resolved.classification.category).toBe("deep_thinking");
+    expect(resolved.selection.selected.map((s) => s.id)).toEqual(["deep-thinking"]);
+  });
+
+  it("«رنگ هدر رو سرمه‌ای کن» as an edit follow-up keeps the website category via multi-turn transcript", async () => {
+    let seenTranscript = "";
+    const resolved = await resolveSkillExecution({
+      messages: [
+        { role: "user", content: "طراحی یک لندینگ پیج مدرن برای فروشگاه" },
+        { role: "assistant", content: "این لندینگ پیج شما آماده است." },
+        { role: "user", content: "رنگ هدر رو سرمه‌ای کن" },
+      ],
+      reader: nodeReader,
+      callClassifier: makeMockClassifier((transcript) => {
+        seenTranscript = transcript;
+        // The mock verifies the classifier sees enough prior context to continue the session
+        if (/لندینگ/.test(transcript) && /سرمه‌ای/.test(transcript)) {
+          return JSON.stringify({ category: "website", confidence: 0.93 });
+        }
+        return JSON.stringify({ category: "chat", confidence: 0.5 });
+      }),
+    });
+    expect(seenTranscript).toContain("لندینگ");
+    expect(seenTranscript).toContain("سرمه‌ای");
+    expect(resolved.classification.category).toBe("website");
+    const ids = resolved.selection.selected.map((s) => s.id);
+    expect(ids[0]).toBe("taste-skill");
+    expect(ids[1]).toBe("impeccable");
+  });
+});

@@ -32,6 +32,15 @@ export function formatTokens(tokens: number): string {
   return `${tokens}`;
 }
 
+/** Tiny $ amounts for the BYOK cost chip: always sub-cent precision, never scientific notation. */
+export function formatCost(cost: number): string {
+  if (!Number.isFinite(cost) || cost <= 0) return "$0.00";
+  if (cost < 0.0001) return "<$0.0001";
+  if (cost < 0.01) return `~$${cost.toFixed(4)}`;
+  if (cost < 1) return `~$${cost.toFixed(3)}`;
+  return `~$${cost.toFixed(2)}`;
+}
+
 export function formatPricing(pricing?: { prompt: number; completion: number }): string {
   if (!pricing) return "—";
   const fmt = (n: number) => (n === 0 ? "$0" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);

@@ -24,9 +24,13 @@
  *    reported bug) => all user-owned local data is wiped and the app reloads
  *    so every in-memory store re-reads the now-empty storage.
  *
- * Signing out by itself never wipes anything.
+ * Since account sync landed (supabase `user_sync_records` + Storage), signing
+ * out ALSO wipes the local workspace: the account's data lives on the server
+ * and is re-pulled on the next sign-in. `wipeBrowserWorkspace()` below is the
+ * one implementation used by both the sign-out path and account switching; it
+ * suspends sync hooks first so the wipe never emits phantom tombstones.
  */
-import { clearAllData, clearAllProviders } from "@/db";
+import { clearAllData, clearAllMeta, clearAllProviders } from "@/db";
 
 const MARKER_KEY = "openharnex.dataOwner.v1";
 const RETAINS_KEY = "openharnex.guestRetains.v1";
@@ -98,8 +102,11 @@ function wipeForNewOwner(nextOwner: string): OwnershipOutcome {
   wiping = true;
   void (async () => {
     try {
+      const { suspendAccountSync } = await import("@/lib/accountSync");
+      suspendAccountSync();
       await clearAllData();
       await clearAllProviders();
+      await clearAllMeta();
       clearOwnerLocalStorageKeys();
     } catch {
       // Continue anyway — the marker still moves forward so the new account
@@ -113,6 +120,30 @@ function wipeForNewOwner(nextOwner: string): OwnershipOutcome {
     }
   })();
   return "wiped";
+}
+
+/**
+ * Wipe EVERYTHING this browser knows about the account: chats, messages,
+ * attachments, project versions, folders, providers, models, encrypted API
+ * keys, settings, the device vault key and every sync cursor. Used by the
+ * explicit sign-out flow after a best-effort push to the server.
+ *
+ * Callers are responsible for reloading the window afterwards.
+ */
+export async function wipeBrowserWorkspace(): Promise<void> {
+  if (wiping) return;
+  wiping = true;
+  const { suspendAccountSync } = await import("@/lib/accountSync");
+  suspendAccountSync();
+  try {
+    await Promise.allSettled([clearAllData(), clearAllProviders(), clearAllMeta()]);
+  } finally {
+    clearOwnerLocalStorageKeys();
+    writeDataOwner(null);
+    writeGuestRetains(null);
+    wiping = false;
+    // Sync stays suspended until the next sign-in; startAccountSync resumes it.
+  }
 }
 
 /**

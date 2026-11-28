@@ -29,12 +29,12 @@ import {
   Plus,
   Redo2,
   RotateCcw,
-  Sparkles,
+  Droplets,
+  SquarePen,
   Strikethrough,
   Trash2,
   Underline,
   Undo2,
-  WandSparkles,
   X,
 } from "lucide-react";
 import * as React from "react";
@@ -399,7 +399,7 @@ export const AiElementPromptPopover = React.memo(function AiElementPromptPopover
       <MenuFrame style={{ "--hl": 0.9 } as React.CSSProperties}>
         <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
           <span className="grid size-6 shrink-0 place-items-center rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
-            <WandSparkles className="size-3.5" />
+            <SquarePen className="size-3.5" />
           </span>
           <div className="min-w-0 flex-1">
             <span className="block truncate font-mono text-[10.5px] font-semibold text-foreground">
@@ -945,7 +945,7 @@ export const ManualElementInspectorPopover = React.memo(function ManualElementIn
                     title={t("preview.studio.aiEdit")}
                     className="grid size-6 shrink-0 place-items-center rounded-[7px] text-[var(--primary)] transition-colors hover:bg-[var(--primary-soft)]"
                   >
-                    <WandSparkles className="size-3.5" />
+                    <SquarePen className="size-3.5" />
                   </button>
                 ) : null}
                 <button
@@ -1211,7 +1211,7 @@ export const ManualElementInspectorPopover = React.memo(function ManualElementIn
                       }}
                       className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[10.5px] font-medium text-foreground transition-colors hover:border-[var(--primary)]/40"
                     >
-                      <Sparkles className="size-3.5 text-[var(--primary)]" />
+                      <Droplets className="size-3.5 text-[var(--primary)]" />
                       <span>{t("preview.studio.glassPreset")}</span>
                     </button>
                   </div>

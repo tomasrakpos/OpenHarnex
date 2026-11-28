@@ -401,34 +401,37 @@ export async function reserveUserCredits(
   estimatedAmount: number,
   minRequired = DEFAULT_MIN_CREDITS_PER_REQUEST,
   fallbackProfileCredits?: number | null,
+  requestId?: string | null,
 ): Promise<CreditReservationHandle> {
   const safeEstimated = roundCredits(Math.max(minRequired, estimatedAmount));
   const safeMin = roundCredits(Math.max(0, minRequired));
 
-  try {
-    const raw = await sbJson<
-      | Array<{
-          ok?: boolean;
-          reservation_id?: string | null;
-          reserved_amount?: number | string;
-          available_balance?: number | string;
-          balance?: number | string;
-        }>
-      | {
-          ok?: boolean;
-          reservation_id?: string | null;
-          reserved_amount?: number | string;
-          available_balance?: number | string;
-          balance?: number | string;
-        }
-    >(env, "rpc/reserve_user_credits", {
+  type ReserveRow =
+    | Array<{
+        ok?: boolean;
+        reservation_id?: string | null;
+        reserved_amount?: number | string;
+        available_balance?: number | string;
+        balance?: number | string;
+      }>
+    | {
+        ok?: boolean;
+        reservation_id?: string | null;
+        reserved_amount?: number | string;
+        available_balance?: number | string;
+        balance?: number | string;
+      };
+  const callReserveRpc = (withRequestId: boolean) =>
+    sbJson<ReserveRow>(env, "rpc/reserve_user_credits", {
       method: "POST",
       body: JSON.stringify({
         p_user: userId,
         p_amount: safeEstimated,
         p_min_required: safeMin,
+        ...(withRequestId && requestId ? { p_request_id: requestId } : {}),
       }),
     });
+  const unwrap = (raw: ReserveRow): CreditReservationHandle | null => {
     const row = firstRow(raw);
     if (row && typeof row.ok === "boolean") {
       const balance = roundCredits(parseNonNegativeNumber(row.balance) ?? 0);
@@ -442,8 +445,32 @@ export async function reserveUserCredits(
         balance,
       };
     }
-  } catch {
-    // Fall back for deployments or unit tests that haven't mounted the 0007 RPCs yet.
+    return null;
+  };
+  try {
+    const raw = await callReserveRpc(true);
+    const handle = unwrap(raw);
+    if (handle) return handle;
+  } catch (err) {
+    if (requestId) {
+      // Pre-0011 deployments only mount the 3-arg reserve RPC; the 4-arg call
+      // fails with PGRST202. Retry without p_request_id so idempotency is lost
+      // but billing keeps working, instead of silently dropping to legacy mode.
+      const detail = err instanceof Error ? err.message : String(err);
+      const looksLikeMissingRpc = /PGRST202|function|schema cache|find the|404|not found|could not find/i.test(
+        detail,
+      );
+      if (looksLikeMissingRpc) {
+        try {
+          const raw = await callReserveRpc(false);
+          const handle = unwrap(raw);
+          if (handle) return handle;
+        } catch {
+          // Fall back for deployments or unit tests that haven't mounted the 0007 RPCs yet.
+        }
+      }
+    }
+    // Any other RPC failure also lands on the legacy path below.
   }
 
   const legacyBalance = roundCredits(parseNonNegativeNumber(fallbackProfileCredits) ?? 0);

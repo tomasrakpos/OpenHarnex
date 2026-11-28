@@ -156,8 +156,7 @@ export function filterFreeEligibleModels<T extends RouterMemberCandidate>(
       (m) =>
         m.pricing === "free" &&
         m.enabled === true &&
-        m.locked !== true &&
-        m.providerEnabled !== false,
+        m.locked !== true,
     )
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 }

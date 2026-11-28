@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://openharneks.pages.dev/sitemap.xml
+Sitemap: https://openharnex.pages.dev/sitemap.xml

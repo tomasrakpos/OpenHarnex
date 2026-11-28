@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FlaskConical,
+  Globe,
   KeyRound,
   Loader2,
   MessageSquare,
@@ -24,7 +25,6 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Users,
   XCircle,
@@ -73,6 +73,12 @@ interface AdminProvider {
   base_url: string;
   api_format: string;
   enabled: boolean;
+  /** 0011: independent pool flags (undefined until the migration is applied). */
+  is_public_selectable?: boolean;
+  is_active_for_router?: boolean;
+  last_health_status?: "online" | "degraded" | "offline" | null;
+  last_health_latency_ms?: number | null;
+  last_health_checked_at?: string | null;
   keyCount: number;
   healthyKeys: number;
   freeModelCount?: number;
@@ -406,6 +412,12 @@ function ProvidersTab() {
   const [form, setForm] = React.useState({ ...EMPTY_PROVIDER_FORM });
   const [selectedPreset, setSelectedPreset] = React.useState("");
   const [creating, setCreating] = React.useState(false);
+  const [verifying, setVerifying] = React.useState(false);
+  const [verifyResult, setVerifyResult] = React.useState<{
+    status: "online" | "degraded" | "offline";
+    latencyMs: number | null;
+    message: string;
+  } | null>(null);
   const [multiProviderIds, setMultiProviderIds] = React.useState<string[]>([]);
   const [multiRouterName, setMultiRouterName] = React.useState("");
   const [creatingMultiRouter, setCreatingMultiRouter] = React.useState(false);
@@ -572,6 +584,36 @@ function ProvidersTab() {
     }
   };
 
+  const verifyKeys = async (payload: {
+    baseUrl: string;
+    apiFormat: string;
+    authHeader: string;
+    authPrefix: string;
+    keys: string[];
+  }): Promise<{ status: "online" | "degraded" | "offline"; latencyMs: number | null; message: string } | null> => {
+    setVerifying(true);
+    setVerifyResult(null);
+    try {
+      const res = await apiFetch<{
+        status: "online" | "degraded" | "offline";
+        latencyMs: number | null;
+        message: string;
+      }>("/api/admin/providers/verify", { method: "POST", body: payload });
+      setVerifyResult({ status: res.status, latencyMs: res.latencyMs, message: res.message });
+      return res;
+    } catch (error) {
+      const failed = {
+        status: "offline" as const,
+        latencyMs: null,
+        message: error instanceof Error ? error.message : t("error.generic"),
+      };
+      setVerifyResult(failed);
+      return failed;
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const createProvider = async () => {
     if (!form.name.trim() || !form.baseUrl.trim()) return;
     const keys = form.keys
@@ -580,6 +622,28 @@ function ProvidersTab() {
       .filter(Boolean);
     setCreating(true);
     try {
+      // Live pre-save verification (brief 1.1): never persist a provider whose
+      // keys/URL were not just probed. Block the save on a dead upstream.
+      if (keys.length > 0) {
+        const verification = await verifyKeys({
+          baseUrl: form.baseUrl.trim(),
+          apiFormat: form.apiFormat,
+          authHeader: form.authHeader,
+          authPrefix: form.authPrefix,
+          keys,
+        });
+        if (!verification) {
+          toast.error(t("admin.verifyFailed"));
+          return;
+        }
+        if (verification.status === "offline") {
+          toast.error(verification.message || t("admin.verifyFailed"));
+          return;
+        }
+        if (verification.status === "degraded") {
+          toast.message(verification.message || t("admin.verifyDegraded"));
+        }
+      }
       const created = await apiFetch<{ provider: AdminProvider }>("/api/admin/providers", {
         method: "POST",
         body: {
@@ -917,8 +981,50 @@ function ProvidersTab() {
             <p className="text-[10.5px] text-[var(--faint)]">{t("admin.keysHint")}</p>
           </div>
         </div>
-        <div className="mt-3 flex justify-end">
-          <Button size="sm" onClick={() => void createProvider()} disabled={creating}>
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+          {verifyResult ? (
+            <span
+              className={cn(
+                "mr-auto flex items-center gap-1.5 text-[11.5px] font-medium",
+                verifyResult.status === "online" && "text-[var(--success)]",
+                verifyResult.status === "degraded" && "text-[var(--warning)]",
+                verifyResult.status === "offline" && "text-[var(--destructive)]",
+              )}
+              role="status"
+            >
+              <span
+                className={cn(
+                  "inline-block size-2 rounded-full",
+                  verifyResult.status === "online" && "bg-[var(--success)]",
+                  verifyResult.status === "degraded" && "bg-[var(--warning)]",
+                  verifyResult.status === "offline" && "bg-[var(--destructive)]",
+                )}
+              />
+              {verifyResult.status === "online"
+                ? `${t("admin.healthOnline")}${verifyResult.latencyMs != null ? ` · ${verifyResult.latencyMs}ms` : ""}`
+                : verifyResult.status === "degraded"
+                  ? `${t("admin.healthDegraded")}${verifyResult.latencyMs != null ? ` · ${verifyResult.latencyMs}ms` : ""}`
+                  : `${t("admin.healthOffline")}${verifyResult.message ? ` — ${verifyResult.message}` : ""}`}
+            </span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={verifying || creating || !form.baseUrl.trim() || form.keys.trim().length === 0}
+            onClick={() =>
+              void verifyKeys({
+                baseUrl: form.baseUrl.trim(),
+                apiFormat: form.apiFormat,
+                authHeader: form.authHeader,
+                authPrefix: form.authPrefix,
+                keys: form.keys.split("\n").map((e) => e.trim()).filter(Boolean),
+              })
+            }
+          >
+            {verifying ? <Loader2 className="size-4 animate-spin" /> : <Activity className="size-4" />}
+            {verifying ? t("admin.verifying") : t("admin.verify")}
+          </Button>
+          <Button size="sm" onClick={() => void createProvider()} disabled={creating || verifying}>
             {creating ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
             {t("admin.addProvider")}
           </Button>
@@ -1134,7 +1240,17 @@ function ProvidersTab() {
                 setExpanded((current) => (current === provider.id ? null : provider.id));
                 if (!models[provider.id]) void loadModels(provider.id);
               }}
-              onToggle={() => void patchProvider(provider, { enabled: !provider.enabled })}
+              onToggle={() =>
+                void patchProvider(provider, {
+                  enabled: !(provider.is_public_selectable ?? provider.enabled),
+                  isPublicSelectable: !(provider.is_public_selectable ?? provider.enabled),
+                })
+              }
+              onToggleRouterPool={() =>
+                void patchProvider(provider, {
+                  isActiveForRouter: !(provider.is_active_for_router ?? true),
+                })
+              }
               onRemove={() => void removeProvider(provider)}
               onTest={() => void testProvider(provider)}
               onAddKeys={(raw) => void addKeys(provider, raw)}
@@ -1163,6 +1279,7 @@ function ProviderCard({
   expanded,
   onExpand,
   onToggle,
+  onToggleRouterPool,
   onRemove,
   onTest,
   onAddKeys,
@@ -1183,6 +1300,7 @@ function ProviderCard({
   expanded: boolean;
   onExpand: () => void;
   onToggle: () => void;
+  onToggleRouterPool: () => void;
   onRemove: () => void;
   onTest: () => void;
   onAddKeys: (raw: string) => void;
@@ -1262,6 +1380,35 @@ function ProviderCard({
           {t("admin.healthyKeys", { ok: provider.healthyKeys, total: provider.keyCount })}
         </Badge>
         <Badge variant="unknown">{provider.api_format}</Badge>
+        {!kh && provider.last_health_status ? (
+          <Badge
+            variant={provider.last_health_status === "online" ? "primary" : "unknown"}
+            title={
+              provider.last_health_checked_at
+                ? `${t("admin.verify")}: ${new Date(provider.last_health_checked_at).toLocaleString()}`
+                : undefined
+            }
+            className={cn(
+              provider.last_health_status === "online" && "border-[var(--success)]/40 bg-[var(--success)]/12 text-[var(--success)]",
+              provider.last_health_status === "degraded" && "border-[var(--warning)]/40 bg-[var(--warning)]/12 text-[var(--warning)]",
+              provider.last_health_status === "offline" && "border-[var(--destructive)]/40 bg-[var(--destructive)]/12 text-[var(--destructive)]",
+            )}
+          >
+            {provider.last_health_status === "online" ? (
+              <CheckCircle2 className="size-3" />
+            ) : provider.last_health_status === "degraded" ? (
+              <AlertTriangle className="size-3" />
+            ) : (
+              <ShieldAlert className="size-3" />
+            )}
+            {provider.last_health_status === "online"
+              ? t("admin.healthOnline")
+              : provider.last_health_status === "degraded"
+                ? t("admin.healthDegraded")
+                : t("admin.healthOffline")}
+            {provider.last_health_latency_ms != null ? ` · ${provider.last_health_latency_ms}ms` : ""}
+          </Badge>
+        ) : null}
         {kh && khTone ? (
           <Badge
             variant={khTone === "ok" ? "primary" : "unknown"}
@@ -1301,7 +1448,32 @@ function ProviderCard({
             ) : null}
           </Badge>
         ) : null}
-        <Switch checked={provider.enabled} onCheckedChange={onToggle} disabled={busy} aria-label={t("admin.enabled")} />
+        <div
+          className="flex items-center gap-1.5 rounded-[10px] border border-[var(--border)] px-2 py-1"
+          title={t("admin.publicSelectableHint")}
+        >
+          <Globe className="size-3.5 text-[var(--faint)]" aria-hidden="true" />
+          <span className="text-[10.5px] font-medium text-[var(--muted-foreground)]">{t("admin.publicSelectable")}</span>
+          <Switch
+            checked={provider.is_public_selectable ?? provider.enabled}
+            onCheckedChange={onToggle}
+            disabled={busy}
+            aria-label={t("admin.publicSelectable")}
+          />
+        </div>
+        <div
+          className="flex items-center gap-1.5 rounded-[10px] border border-[var(--border)] px-2 py-1"
+          title={t("admin.activeForRouterHint")}
+        >
+          <Route className="size-3.5 text-[var(--faint)]" aria-hidden="true" />
+          <span className="text-[10.5px] font-medium text-[var(--muted-foreground)]">{t("admin.activeForRouter")}</span>
+          <Switch
+            checked={provider.is_active_for_router ?? true}
+            onCheckedChange={onToggleRouterPool}
+            disabled={busy}
+            aria-label={t("admin.activeForRouter")}
+          />
+        </div>
         <Button size="xs" variant="secondary" onClick={onTest} disabled={testing || busy}>
           {testing ? <Loader2 className="size-3.5 animate-spin" /> : <Activity className="size-3.5" />}
           {testing ? t("admin.testing") : t("admin.test")}
@@ -2030,7 +2202,7 @@ function UserActivityCard({
               {entry.source === "admin" ? (
                 <Server className="size-2.5 text-[var(--primary)]" />
               ) : (
-                <Sparkles className="size-2.5 text-[var(--faint)]" />
+                <Globe className="size-2.5 text-[var(--faint)]" />
               )}
               <span className="max-w-[160px] truncate font-medium">{entry.model}</span>
               <span className="font-mono text-[10px] opacity-80">· {entry.messages}</span>

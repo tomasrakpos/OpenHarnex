@@ -62,7 +62,7 @@ export const db = new ApiSetDB();
 /* -------------------------------------------------------------------------- */
 
 export const DEFAULT_SETTINGS: Settings = {
-  theme: "dark",
+  theme: "light",
   lang: "en",
   showBackground: true,
   proxyUrl: "",
@@ -88,7 +88,10 @@ export async function loadSettings(): Promise<Settings> {
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
-  await db.meta.put({ k: "settings", v: settings });
+  await db.transaction("rw", db.meta, async () => {
+    await db.meta.put({ k: "settings", v: settings });
+    await db.meta.put({ k: "settingsUpdatedAt", v: Date.now() });
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -151,6 +154,11 @@ export async function deleteProviderCascade(providerId: string): Promise<void> {
     await db.secrets.delete(providerId);
     await db.providers.delete(providerId);
   });
+}
+
+/** Wipe every meta row (settings, device vault key, sync cursors) — used by full local wipes. */
+export async function clearAllMeta(): Promise<void> {
+  await db.meta.clear();
 }
 
 /** Removes every stored provider with its models, keys and pings. */

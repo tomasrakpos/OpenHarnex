@@ -10,9 +10,9 @@
 
 ## Links
 
-- [OpenHarnex app](https://openharneks.pages.dev/): sign in, chat, manage providers and keys.
-- [Sitemap](https://openharneks.pages.dev/sitemap.xml): canonical list of public URLs.
-- [robots.txt](https://openharneks.pages.dev/robots.txt): crawler policy.
+- [OpenHarnex app](https://openharnex.pages.dev/): sign in, chat, manage providers and keys.
+- [Sitemap](https://openharnex.pages.dev/sitemap.xml): canonical list of public URLs.
+- [robots.txt](https://openharnex.pages.dev/robots.txt): crawler policy.
 
 ## Notes for agents
 

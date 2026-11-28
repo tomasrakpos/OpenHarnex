@@ -198,25 +198,38 @@ function resolveCatalogPricing(row: CatalogModelMinimal): ModelPricingClass {
 }
 
 /**
- * Admin free routers remain eligible to route across every verified free model
- * of their enabled provider — even when the admin hides (`enabled = false`)
- * individual models from the public catalog list.
+ * Router eligibility is decoupled from provider visibility (spec 4.2):
+ * hiding a provider from the public picker (`providers.enabled = false` /
+ * `user_providers.enabled = false`) must NOT kill routers that draw their
+ * connection settings from it. Only quality and cost gates remain:
+ * upstream_verified + free pricing (+ member `enabled` for user routers).
  */
-function isCatalogModelFreeEligible(row: CatalogModelMinimal, providerEnabled = true): boolean {
+function isCatalogModelFreeEligible(row: CatalogModelMinimal, _providerEnabled = true): boolean {
   return (
-    providerEnabled &&
     row.upstream_verified === true &&
     !row.site_paid &&
     resolveCatalogPricing(row) === "free"
   );
 }
 
-function isUserModelFreeEligible(row: UserModelMinimal, providerEnabled = true): boolean {
+function isUserModelFreeEligible(row: UserModelMinimal, _providerEnabled = true): boolean {
   return (
-    providerEnabled &&
     row.enabled === true &&
     normalizeModelPricing(row.pricing) === "free"
   );
+}
+
+/**
+ * Router-availability gate (migration 0011): `is_active_for_router = false`
+ * removes a provider from the router failover chain. A missing column (pre-0011
+ * schema) or NULL keeps the provider active — hiding it from the public picker
+ * never kills the router.
+ */
+export function isProviderRouterActive(
+  provider: ({ is_active_for_router?: boolean | null } & Record<string, unknown>) | null | undefined,
+): boolean {
+  if (!provider) return false;
+  return provider.is_active_for_router !== false;
 }
 
 async function fetchPublicRoutersWithCounts(
@@ -246,10 +259,16 @@ async function fetchPublicRoutersWithCounts(
         "catalog_models?select=id,provider_id,upstream_id,display_name,context_window,capabilities,tier,site_paid,enabled,upstream_verified",
       ).catch(() => []),
     ),
-    sbJson<Array<{ id: string; name: string; enabled: boolean }>>(
+    sbJson<Array<{ id: string; name: string; enabled: boolean; is_active_for_router?: boolean | null }>>(
       env,
-      "providers?select=id,name,enabled",
-    ).catch(() => []),
+      "providers?select=id,name,enabled,is_active_for_router",
+    ).catch(() =>
+      // Pre-0011 schema without the column — routers stay active.
+      sbJson<Array<{ id: string; name: string; enabled: boolean }>>(
+        env,
+        "providers?select=id,name,enabled",
+      ).catch(() => []),
+    ),
   ]);
 
   const modelMap = new Map(catalogModels.map((m) => [m.id, m]));
@@ -274,7 +293,7 @@ async function fetchPublicRoutersWithCounts(
       if (!model) continue;
       const modelProvider = providerMap.get(model.provider_id);
       const modelProviderEnabled = modelProvider ? modelProvider.enabled : false;
-      if (isCatalogModelFreeEligible(model, modelProviderEnabled)) {
+      if (isCatalogModelFreeEligible(model, modelProviderEnabled) && isProviderRouterActive(modelProvider)) {
         activeModels.push(model);
       }
     }
@@ -958,6 +977,7 @@ export async function resolveRouterForChat(
       if (!model) continue;
       const provider = one(model.providers);
       if (!provider || !isCatalogModelFreeEligible(model, provider.enabled)) continue;
+      if (!isProviderRouterActive(provider as { is_active_for_router?: boolean | null })) continue;
       resolved.push({
         memberId: member.id,
         modelId: model.id,

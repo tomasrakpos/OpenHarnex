@@ -14,6 +14,7 @@ import { activeThread, resolveTarget, useChatsStore } from "@/stores/chats";
 import { useAllModels, useAllProviders } from "@/stores/catalog";
 import { buildCombinedRouters, isRouterSelectionId, useRoutersStore } from "@/stores/routers";
 import { useSettingsStore } from "@/stores/settings";
+import { presetsToCommands, SLASH_BUILTINS } from "@/lib/slashCommands";
 import { useUiStore } from "@/stores/ui";
 
 /** The glass composer used once a conversation has at least one message. */
@@ -44,6 +45,11 @@ export function ThreadComposer() {
   const skillMode = useUiStore((s) => s.skillMode);
   const setSkillMode = useUiStore((s) => s.setSkillMode);
   const signedIn = useAuthStore((s) => s.signedIn);
+  const systemPresets = useSettingsStore((s) => s.settings.systemPresets);
+  const slashCommands = React.useMemo(
+    () => [...presetsToCommands(systemPresets), ...SLASH_BUILTINS],
+    [systemPresets],
+  );
 
   const chat = chats.find((c) => c.id === activeChatId) ?? null;
   const resolved = chat ? resolveTarget(chat) : null;
@@ -164,6 +170,7 @@ export function ThreadComposer() {
         onRemoveAttachment={(id) => void removeAttachment(id)}
         value={text}
         onChange={setText}
+        slashCommands={slashCommands}
         streaming={!!streaming}
         onStop={stop}
         stopLabel={t("chat.stop")}

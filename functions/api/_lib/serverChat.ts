@@ -73,6 +73,60 @@ export function shouldChargeCredits(source: BillingSource): boolean {
   return source === "site";
 }
 
+/**
+ * Router members must fail fast: if the first member cannot produce a response
+ * within 8 seconds, the failover chain moves to the next provider instead of
+ * leaving the user staring at a spinner. (The timer covers the wait for
+ * response headers; an established SSE stream is never cut by it.)
+ */
+const ROUTER_UPSTREAM_TIMEOUT_MS = 8_000;
+
+const REQUEST_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Optional idempotency key from the client. Returns null for anything that is
+ * not a uuid — the reservation then behaves exactly as before.
+ */
+export function parseRequestId(headers: Headers): string | null {
+  const raw = headers.get("x-request-id")?.trim() ?? "";
+  return REQUEST_ID_RE.test(raw) ? raw.toLowerCase() : null;
+}
+
+/** Best-effort admin audit trail entry; never throws. */
+async function logAdminAudit(
+  env: ChatEnv,
+  entry: {
+    scope: string;
+    level?: "info" | "warn" | "error";
+    providerId?: string | null;
+    routerId?: string | null;
+    userId?: string | null;
+    message: string;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<void> {
+  try {
+    await sbJson(env, "admin_audit_logs", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify([
+        {
+          scope: entry.scope,
+          level: entry.level ?? "warn",
+          provider_id: entry.providerId ?? null,
+          router_id: entry.routerId ?? null,
+          user_id: entry.userId ?? null,
+          message: entry.message.slice(0, 500),
+          metadata: entry.metadata ?? {},
+        },
+      ]),
+    });
+  } catch {
+    // The audit log table lands with migration 0011; stay silent pre-migration.
+  }
+}
+
 export interface InlineUserProvider {
   name: string;
   baseUrl: string;
@@ -528,7 +582,7 @@ async function executeByokChat(
         ...baseRecord,
         prompt_tokens: stats.promptTokens ?? valid.promptEstimate,
         completion_tokens: stats.completionTokens ?? estimateTokensFromLength(stats.textChars),
-        status: stats.streamError ? "error" : stats.interrupted ? "aborted" : "ok",
+        status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
     });
@@ -583,6 +637,7 @@ async function executeRouterChat(
   valid: ValidBody,
   routerId: string,
 ): Promise<Response> {
+  const requestId = parseRequestId(request.headers);
   const resolved = await resolveRouterForChat(env, routerId, profile.id);
   if (!resolved) {
     return jsonError(request, env, 404, "This router is not available.", "router_unavailable");
@@ -700,6 +755,7 @@ async function executeRouterChat(
       estimatedReserve,
       routerPolicy.minCreditsPerRequest,
       profile.credits,
+      requestId,
     );
     if (!res.ok) {
       return creditsExhaustedResponse(request, env, res.availableBalance);
@@ -740,7 +796,7 @@ async function executeRouterChat(
           );
         const outcome = await callWithRotation(env, provider, keys, build, (line) => {
           console.warn(`[server-chat:router] ${line}`);
-        });
+        }, { timeoutMs: ROUTER_UPSTREAM_TIMEOUT_MS });
         if (!outcome.response) {
           const failure = outcome.failure ?? { status: 503, message: "Upstream model unavailable." };
           return {
@@ -775,7 +831,7 @@ async function executeRouterChat(
           valid.stream,
         );
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 30_000);
+        const timer = setTimeout(() => controller.abort(), ROUTER_UPSTREAM_TIMEOUT_MS);
         try {
           const resp = await safeFetch(
             new URL(upstreamReq.url),
@@ -783,7 +839,7 @@ async function executeRouterChat(
               ...upstreamReq.init,
               signal: controller.signal,
             },
-            { timeoutMs: 30_000 },
+            { timeoutMs: ROUTER_UPSTREAM_TIMEOUT_MS },
           );
           clearTimeout(timer);
           if (!resp.ok) {
@@ -829,6 +885,21 @@ async function executeRouterChat(
     if (routerReservation) {
       await releaseCreditReservation(env, routerReservation);
     }
+    void logAdminAudit(env, {
+      scope: "router.failover_exhausted",
+      level: "error",
+      routerId: resolved.router.id,
+      userId: profile.id,
+      message: failover.error ?? "All router attempts failed.",
+      metadata: {
+        billingSource,
+        attempts: (failover.attempts ?? []).map((attempt) => ({
+          n: attempt.attempt,
+          status: attempt.status ?? null,
+          error: (attempt.error ?? "").slice(0, 200),
+        })),
+      },
+    });
     const firstMember = resolved.members[0];
     void recordUsage(env, {
       user_id: profile.id,
@@ -881,7 +952,10 @@ async function executeRouterChat(
       const tokensOut = stats.completionTokens ?? estimateTokensFromLength(stats.textChars);
       let charged = 0;
       if (routerReservation && shouldChargeCredits(billingSource)) {
-        if (tokensOut <= 0 && stats.textChars <= 0) {
+        // Zero-loss guarantee: a stream that is aborted (Stop button, client
+        // disconnect) or dies with an upstream error BEFORE the final byte is
+        // never charged. Only a clean, complete stream is settled.
+        if (stats.interrupted || stats.streamError || (tokensOut <= 0 && stats.textChars <= 0)) {
           await releaseCreditReservation(env, routerReservation);
         } else {
           const actualCredits = calculateTokenCredits({
@@ -893,7 +967,7 @@ async function executeRouterChat(
           });
           const committed = await commitCreditReservation(env, profile.id, routerReservation, {
             actualAmount: actualCredits,
-            reason: stats.interrupted || stats.streamError ? "chat_stream_partial" : "chat_usage",
+            reason: "chat_usage",
             modelId: member.modelId,
             tokensIn,
             tokensOut,
@@ -906,7 +980,7 @@ async function executeRouterChat(
         prompt_tokens: tokensIn,
         completion_tokens: tokensOut,
         credits_charged: charged,
-        status: stats.streamError ? "error" : stats.interrupted ? "aborted" : "ok",
+        status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
     });
@@ -986,6 +1060,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
   }
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
   if (request.method !== "POST") return jsonError(request, env, 405, "Method not allowed.");
+  const requestId = parseRequestId(request.headers);
 
   const ipLimit = rateLimit("server-chat", clientIp(request), 30, 60_000);
   if (!ipLimit.ok) {
@@ -1284,6 +1359,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
       estimatedReserve,
       creditPolicy.minCreditsPerRequest,
       auth.profile.credits,
+      requestId,
     );
     if (!reserved.ok) {
       return creditsExhaustedResponse(request, env, reserved.availableBalance);
@@ -1428,7 +1504,10 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
       const tokensOut = stats.completionTokens ?? estimateTokensFromLength(stats.textChars);
       let charged = 0;
       if (reservation && shouldChargeCredits(billingSource)) {
-        if (tokensOut <= 0 && stats.textChars <= 0) {
+        // Zero-loss guarantee: a stream that is aborted or dies with an
+        // upstream error BEFORE the final byte is never charged. Only a
+        // clean, complete stream is settled.
+        if (stats.interrupted || stats.streamError || (tokensOut <= 0 && stats.textChars <= 0)) {
           await releaseCreditReservation(env, reservation);
         } else {
           const actualCredits = calculateTokenCredits({
@@ -1440,7 +1519,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
           });
           const committed = await commitCreditReservation(env, auth.profile.id, reservation, {
             actualAmount: actualCredits,
-            reason: stats.interrupted || stats.streamError ? "chat_stream_partial" : "chat_usage",
+            reason: "chat_usage",
             modelId: catalog.id,
             tokensIn,
             tokensOut,
@@ -1453,7 +1532,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
         prompt_tokens: tokensIn,
         completion_tokens: tokensOut,
         credits_charged: charged,
-        status: stats.streamError ? "error" : stats.interrupted ? "aborted" : "ok",
+        status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
     });

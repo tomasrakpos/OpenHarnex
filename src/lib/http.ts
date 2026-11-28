@@ -135,10 +135,16 @@ export interface AuthHeaders {
 export function authHeaders(provider: Provider, apiKey: string): AuthHeaders {
   const out: AuthHeaders = {};
   const { header, prefix } = provider.auth;
-  if (header && apiKey) {
-    const rawPrefix = prefix ?? "";
+  if (apiKey) {
+    // An empty header with a stored key (e.g. a provider configured from the
+    // no-auth local preset) must not silently send NO credentials: the
+    // upstream then answers 401 "Missing key". Default to the de-facto
+    // OpenAI convention instead of nothing.
+    const effectiveHeader = header && header.trim() ? header.trim() : "Authorization";
+    const effectivePrefix = header && header.trim() ? (prefix ?? "") : "Bearer ";
+    const rawPrefix = effectivePrefix;
     const sep = rawPrefix && /[A-Za-z0-9]$/.test(rawPrefix) && !/^\s/.test(apiKey) ? " " : "";
-    out[header] = `${rawPrefix}${sep}${apiKey}`;
+    out[effectiveHeader] = `${rawPrefix}${sep}${apiKey}`;
   }
   return out;
 }

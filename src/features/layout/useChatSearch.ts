@@ -2,6 +2,8 @@
 import * as React from "react";
 import { db } from "@/db";
 import type { Chat, Message } from "@/lib/types";
+import { stripFollowUpSuggestions } from "@/lib/followUpSuggestions";
+import { FUZZY_MIN_SCORE, fuzzyScore } from "@/lib/fuzzy";
 import { useChatsStore } from "@/stores/chats";
 
 /**
@@ -13,6 +15,8 @@ import { useChatsStore } from "@/stores/chats";
 export interface SearchHit {
   message: Message;
   chat: Chat;
+  /** Higher is more relevant; hits are ranked by (score, recency). */
+  score: number;
 }
 
 export interface SearchGroup {
@@ -24,6 +28,7 @@ export function snippet(
   content: string,
   query: string,
 ): { before: string; match: string; after: string } {
+  content = stripFollowUpSuggestions(content);
   const index = content.toLowerCase().indexOf(query.toLowerCase());
   if (index === -1) {
     return { before: content.slice(0, 120), match: "", after: content.length > 120 ? "…" : "" };
@@ -65,18 +70,26 @@ export function useChatSearch(query: string, enabled: boolean, limit = 80) {
   const loading = enabled && !loaded;
 
   const results = React.useMemo<SearchHit[]>(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = query.trim();
     if (!needle) return [];
     const chatMap = new Map(chats.map((chat) => [chat.id, chat]));
     const hits: SearchHit[] = [];
     for (const message of allMessages) {
-      if (!message.content.toLowerCase().includes(needle)) continue;
+      const content = stripFollowUpSuggestions(message.content).trim();
+      if (!content) continue; // junk/empty rows never render
       const chat = chatMap.get(message.chatId);
       if (!chat) continue;
-      hits.push({ message, chat });
-      if (hits.length >= limit) break;
+      const contentScore = fuzzyScore(needle, content);
+      const titleScore = fuzzyScore(needle, chat.title || "");
+      // A title match promotes the whole chat's messages (weighted), so a
+      // search for "landing page" surfaces the "Landing page redesign" thread.
+      const score = Math.max(contentScore, titleScore > 0 ? Math.round(titleScore * 0.85) : 0);
+      if (score < FUZZY_MIN_SCORE) continue;
+      hits.push({ message, chat, score });
     }
-    return hits.sort((a, b) => b.message.createdAt - a.message.createdAt);
+    return hits
+      .sort((a, b) => b.score - a.score || b.message.createdAt - a.message.createdAt)
+      .slice(0, limit);
   }, [allMessages, chats, limit, query]);
 
   const groups = React.useMemo<SearchGroup[]>(() => {

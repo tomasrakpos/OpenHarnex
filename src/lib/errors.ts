@@ -18,11 +18,38 @@ export function redactSecrets(text: string): string {
   return out;
 }
 
+/**
+ * Raw technical/gateway failures must never reach the end user verbatim
+ * ("Connection refused", "502 Bad Gateway", "Provider unreachable", ...).
+ * Anything that is not an i18n key and not a short human-authored sentence is
+ * masked behind a calm, actionable message — the Retry affordance stays.
+ */
+const TECHNICAL_PATTERNS: RegExp[] = [
+  /(connection\s*(refused|reset|closed)|econnrefused|econnreset|etimedout|enotfound|eai_again|socket hang up|half-open)/i,
+  /\b(50[234]|52[0-9])\b/,
+  /bad gateway|gateway timeout|service unavailable|upstream|overloaded|too many requests|rate.?limit/i,
+  /failed to fetch|fetch failed|networkerror|load failed|network request failed/i,
+  /(model|provider).{0,30}(disconnected|unreachable|unavailable|down|error|timeout)/i,
+  /invalid (json|response|stream)|unexpected (token|end of)/i,
+];
+
+const TECHNICAL_KINDS = new Set(["network", "cors", "timeout", "server", "unknown"]);
+
+export function isTechnicalErrorMessage(kind: string | undefined, message: string | undefined): boolean {
+  if (!message) return false;
+  if (/^(error|attach|providers|settings|chat)\./.test(message)) return false;
+  if (TECHNICAL_PATTERNS.some((pattern) => pattern.test(message))) return true;
+  // Kind says the transport/provider failed but the message carries no i18n key.
+  return kind !== undefined && TECHNICAL_KINDS.has(kind) && !/^[A-Za-z0-9_.-]{1,40}$/.test(message.trim());
+}
+
 export function localizeError(
   message: string | undefined,
   t: (key: string) => string,
+  kind?: string,
 ): string {
   if (!message) return t("error.generic");
-  if (/^(error|attach|providers|settings|chat)\./.test(message)) return t(message);
+  if (/^(error|attach|providers|settings|chat|router)\./.test(message)) return t(message);
+  if (isTechnicalErrorMessage(kind, message)) return t("error.serverBusy");
   return redactSecrets(message);
 }

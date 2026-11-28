@@ -14,7 +14,7 @@
  */
 
 import { resolveAuth, type AuthEnv } from "./auth";
-import { encryptSecret } from "./crypto";
+import { decryptSecret, encryptSecret } from "./crypto";
 import type { ApiFormat, ProviderRow } from "./providerKeys";
 import { eq, sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
 import { validateProviderBaseUrl, type ProviderFormat } from "./urlGuard";
@@ -508,6 +508,34 @@ export async function handleUserProviders(request: Request, env: UserProviderEnv
     }
 
     return json(request, env, { provider: toPublicUserProvider(created, createdModels) }, 201);
+  }
+
+  // GET /api/user-providers/export-keys — plaintext API keys for the SIGNED-IN
+  // user's own vault entries. A fresh device re-hydrates its BYOK keys after
+  // sign-in; keys stay AES-256-GCM at rest and the endpoint is rate limited.
+  if (providerId === "export-keys" && !subResource && method === "GET") {
+    const exportLimit = rateLimit("user-providers-export", clientIp(request), 20, 10 * 60_000);
+    if (!exportLimit.ok) {
+      return jsonError(request, env, 429, "Too many export requests. Please wait a few minutes.", "rate_limited", {
+        "Retry-After": String(exportLimit.retryAfter),
+      });
+    }
+    const master = (env.MASTER_ENCRYPTION_KEY ?? "").trim();
+    if (!master) return jsonError(request, env, 503, "The server is missing MASTER_ENCRYPTION_KEY.");
+    const rows = await sbJson<Pick<UserProviderRow, "id" | "api_key_ciphertext">[]>(
+      env,
+      `user_providers?select=id,api_key_ciphertext&user_id=${eq(userId)}&api_key_ciphertext=not.is.null`,
+    ).catch(() => []);
+    const keys: Array<{ id: string; apiKey: string }> = [];
+    for (const row of rows) {
+      if (!row.api_key_ciphertext) continue;
+      try {
+        keys.push({ id: row.id, apiKey: await decryptSecret(master, row.api_key_ciphertext) });
+      } catch {
+        // Skip undecryptable rows instead of failing the whole export.
+      }
+    }
+    return json(request, env, { keys });
   }
 
   // PATCH /api/user-providers/:id

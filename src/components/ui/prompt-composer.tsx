@@ -8,6 +8,7 @@ import { MorphMenu, type MorphMenuItem } from "@/components/ui/morph-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJellyStretch } from "@/lib/useJellyStretch";
 import type { Tier } from "@/lib/types";
+import { SLASH_BUILTINS, filterSlashCommands, type SlashCommand } from "@/lib/slashCommands";
 
 /*
  * Prompt Composer: the liquid-glass prompt box of an AI app builder. The
@@ -111,6 +112,12 @@ export interface PromptComposerProps {
   /** Controlled prompt text. Omit to let the composer own it. */
   value?: string;
   onChange?: (text: string) => void;
+  /**
+   * Slash commands offered when the prompt starts with "/". Defaults to the
+   * built-in engineering shortcuts; pass your own list (e.g. presets-derived
+   * commands + builtins) or [] to disable the menu entirely.
+   */
+  slashCommands?: SlashCommand[];
   /** True while a response is streaming: the send button becomes Stop. */
   streaming?: boolean;
   onStop?: () => void;
@@ -333,6 +340,7 @@ export default function PromptComposer({
   focusSignal = 0,
   value,
   onChange,
+  slashCommands = SLASH_BUILTINS,
   streaming = false,
   onStop,
   stopLabel,
@@ -374,6 +382,37 @@ export default function PromptComposer({
   const [typed, setTyped] = React.useState("");
   const [focused, setFocused] = React.useState(false);
   const [nudge, setNudge] = React.useState(false);
+
+  const slashMatch = React.useMemo(() => /^\/([^\s/]*)$/.exec(prompt), [prompt]);
+  const slashQuery = slashMatch?.[1] ?? null;
+  const slashItems = React.useMemo(
+    () => (slashQuery === null ? [] : filterSlashCommands(slashCommands, slashQuery)),
+    [slashCommands, slashQuery],
+  );
+  const [slashIndex, setSlashIndex] = React.useState(0);
+  const [slashDismissed, setSlashDismissed] = React.useState(false);
+  React.useEffect(() => {
+    setSlashIndex(0);
+  }, [slashQuery]);
+  React.useEffect(() => {
+    if (slashQuery === null) setSlashDismissed(false);
+  }, [slashQuery]);
+  const slashOpen = !disabled && slashQuery !== null && !slashDismissed && slashItems.length > 0;
+  const slashFa =
+    typeof document !== "undefined" && document.documentElement.lang?.startsWith("fa");
+  const pickSlash = React.useCallback(
+    (cmd: SlashCommand) => {
+      updatePrompt(cmd.template);
+      setSlashDismissed(true);
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    },
+    [updatePrompt],
+  );
 
   const selectedModelId = modelId ?? internalModelId;
   const selectedIndex = Math.max(
@@ -715,6 +754,27 @@ export default function PromptComposer({
                 if (!disabled) inputRef.current?.focus();
               }}
             >
+              {slashOpen && (
+                <div className="ppc-slash" role="listbox" aria-label="Slash commands">
+                  {slashItems.slice(0, 8).map((cmd, i) => (
+                    <button
+                      key={(cmd.custom ? "custom:" : "") + cmd.name}
+                      type="button"
+                      role="option"
+                      aria-selected={i === slashIndex}
+                      className="ppc-slash-item"
+                      onMouseEnter={() => setSlashIndex(i)}
+                      onClick={() => pickSlash(cmd)}
+                    >
+                      <span className="ppc-slash-name" dir="auto">/{cmd.name}</span>
+                      <span className="ppc-slash-desc" dir="auto">
+                        {slashFa ? cmd.description.fa : cmd.description.en}
+                      </span>
+                      {cmd.custom && <span className="ppc-slash-badge">custom</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
               <label htmlFor={ids.input} className="ppc-sr">
                 {labels?.input ?? "Describe what you want to explore"}
               </label>
@@ -731,6 +791,29 @@ export default function PromptComposer({
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 onKeyDown={(e) => {
+                  if (slashOpen) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i + 1) % slashItems.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === "Tab") {
+                      e.preventDefault();
+                      const cmd = slashItems[Math.min(slashIndex, slashItems.length - 1)];
+                      if (cmd) pickSlash(cmd);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSlashDismissed(true);
+                      return;
+                    }
+                  }
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
                 }}
               />
@@ -1050,6 +1133,12 @@ const PPC_CSS = `
 }
 .ppc-input:disabled{opacity:.55}
 .ppc-root .ppc-input:focus-visible{outline:none}
+.ppc-slash{position:absolute;left:8px;right:8px;bottom:calc(100% - 6px);z-index:30;max-height:264px;overflow:auto;border-radius:14px;border:1px solid var(--ppc-line-strong);background:var(--ppc-surface);backdrop-filter:blur(14px);box-shadow:0 16px 48px rgba(0,0,0,.4);padding:6px;display:flex;flex-direction:column;gap:2px}
+.ppc-slash-item{display:flex;align-items:baseline;gap:10px;padding:7px 10px;border-radius:10px;text-align:start;background:transparent;transition:background .12s ease}
+.ppc-slash-item[aria-selected="true"]{background:var(--ppc-hover)}
+.ppc-slash-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--ppc-fg);white-space:nowrap}
+.ppc-slash-desc{flex:1;font-size:11px;color:var(--ppc-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ppc-slash-badge{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--ppc-faint);border:1px solid var(--ppc-line);border-radius:999px;padding:1px 6px}
 .ppc-ph{
   position:absolute;left:6px;right:6px;top:2px;font-size:15px;line-height:1.55;color:var(--ppc-faint);pointer-events:none;
   overflow:hidden;white-space:nowrap;text-overflow:ellipsis;

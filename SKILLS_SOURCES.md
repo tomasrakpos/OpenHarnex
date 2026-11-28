@@ -15,9 +15,35 @@ Non-commercial or non-redistributable skills, executable browser/host tools with
    - *Tooling / CLI commands referenced inside upstream SKILL.md*: `impeccable`, `taste-skill`, and `img2threejs` text files mention optional local CLI scripts (`impeccable shot`, `taste-skill/scripts/*`, `img2threejs/forge/*`). Resolution: only their markdown skill content is imported; executable host scripts are excluded and never executed.
    - *Three.js overlap*: Both `CloudAI-X/threejs-skills` (`threejs-*`) and `awesome-gamedev-agent-skills` (`gamedev-threejs-*`) plus `Hack23/game` (`react-threejs-game`) provide Three.js guidance. Resolution: namespaced cleanly without collisions and selected based on `website` vs `game` and React Three Fiber (`@react-three/fiber`) vs vanilla Three.js.
 
+
+## Native Skills (authored for OpenBeni, MIT)
+
+Originally authored for this project (no upstream repository). Content is dense,
+model-agnostic, and written against the exact libraries named in each skill.
+
+| Skill Name | Category | Engine / Group | Priority | Date Authored | Notes |
+| --- | --- | --- | ---: | --- | --- |
+| `natural-chat` | `chat` | `core` | 1 | 2026-11-20 | Human-like conversation without filler |
+| `deep-thinking` | `deep_thinking` | `core` | 1 | 2026-11-20 | First-principles analytical reasoning |
+| `shadcn-ui-patterns` | `website` | `core-adjacent add-on` | 6 | 2026-11-20 | Radix primitives, Dialog/Sheet/Menu patterns, a11y — new in skills v3 spec |
+| `sonner-feedback-and-loading` | `website` | `core-adjacent add-on` | 7 | 2026-11-20 | sonner toasts, skeleton loaders, empty states — new in skills v3 spec |
+| `framer-motion-delight` | `website` | `core-adjacent add-on` | 8 | 2026-11-20 | Spring physics, AnimatePresence, reduced-motion — new in skills v3 spec |
+| `arcade-game-loops` | `game` | `web` | 3 | 2026-11-20 | 60 FPS rAF loop, delta-time, touch D-Pad, localStorage high score — new in skills v3 spec |
+| `web-audio-procedural-sound` | `game` | `web` | 4 | 2026-11-20 | AudioContext/oscillator SFX, zero audio assets — new in skills v3 spec |
+| `import-safeguard-and-self-healing` | `chat` (+`website`,`game`,`deep_thinking`) | `core-adjacent add-on` | 5 | 2026-11-20 | Dependency whitelist, API verification, error-trace self-correction — new in skills v3 spec |
+
+Core selection rule: for `website` requests, `taste-skill` + `impeccable` load first,
+then at most one scored add-on fits the remaining slots; the three new website skills
+compete for that slot and win whenever their keywords/tags match the query (e.g. "shadcn",
+"toast", "framer-motion", "animation"). For web-stack `game` requests, `arcade-game-loops`
+(P3) and `web-audio-procedural-sound` (P4) rank ahead of other engine-web skills via
+priority tie-breaking; engine isolation still applies for Godot/Unity/Unreal/etc.
+`import-safeguard-and-self-healing` is eligible in `chat`, `website`, `game`, and
+`deep_thinking` via `extraCategories` and matches on code/error/build keywords.
+
 ## Imported Skills
 
-Total skills in `/skills`: **149** (66 website, 81 game, 1 chat, 1 deep_thinking).
+Total skills in `/skills`: **155** (69 website, 83 game, 2 chat, 1 deep_thinking).
 
 | Skill Name | Category | Engine / Group | Priority | License | Refs | Date Imported | Source URL |
 | --- | --- | --- | ---: | --- | ---: | --- | --- |

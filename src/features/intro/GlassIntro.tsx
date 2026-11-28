@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  * then flattens into the plain logo before the app fades in underneath.
  *
  * Ported from the standalone "HX Glass Reveal" prototype. The animation plays
- * once per page load, can be skipped by clicking or pressing any key, and
+ * on every full page load, can be skipped by clicking or pressing any key, and
  * honours `prefers-reduced-motion` by showing the settled logo instead.
  */
 
@@ -18,7 +18,7 @@ in vec2 aPos; void main(){gl_Position=vec4(aPos,0.,1.);}`;
 const FRAG = `#version 300 es
 precision highp float;
 out vec4 o;
-uniform vec2 uRes; uniform float uTile,uScale,uN,uL,uOptics,uAlpha,uSweep,uAng,uDrop,uBare,uDome,uFrost,uCorner,uLit,uHalo;
+uniform vec2 uRes; uniform float uTile,uScale,uN,uL,uOptics,uAlpha,uSweep,uAng,uDrop,uBare,uDome,uFrost,uCorner,uLit,uHalo,uLight;
 uniform sampler2D uTex;
 vec4 logo(vec2 q){return texture(uTex,vec2(.5+q.x*.5/uL,.5-q.y*.5/uL));}
 vec2 rot(vec2 v,float a){float c=cos(a),s=sin(a);return vec2(c*v.x-s*v.y,s*v.x+c*v.y);}
@@ -28,7 +28,7 @@ float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void main(){
   float px=2./uTile;
   vec2 p=(gl_FragCoord.xy-.5*uRes)*px;
-  vec3 bg=vec3(.02,.02,.04);
+  vec3 bg=mix(vec3(.02,.02,.04),vec3(.945,.95,.968),uLight);
   vec4 lb=logo(p);
   vec3 plain=bg*(1.-lb.a)+lb.rgb;
   plain=mix(bg,plain,uBare);
@@ -44,7 +44,7 @@ void main(){
   float cn=smoothstep(.1,.9,4.*nO.x*nO.x*nO.y*nO.y);
   vec2 dirOut=normalize(mix(nO,p/max(length(p),1e-4),.2));
   float off=.55*pow(e,2.2)*bw*(1.+.9*cn*uCorner)*uOptics;
-  vec3 backG=bg+vec3(.015);
+  vec3 backG=bg+mix(vec3(.015),vec3(-.028),uLight);
   vec3 acc=vec3(0.),ws=vec3(0.);
   for(int i=0;i<14;i++){
     float lam=(float(i)+.5)/14.;
@@ -80,15 +80,15 @@ void main(){
 }`;
 
 const PRESENT = 2.4;
-const TIME_SCALE = 4.6;
+const TIME_SCALE = 1.35;
 const LOGO_SCALE = 0.62;
 const FINAL_SCALE = 0.85;
 const START_ZOOM = 2.3;
 const GLIDE = 2.3;
 const TILE = 340;
-const HOLD_AFTER = 0;
-const FADE_MS = 180;
-const MAX_INTRO_MS = 850;
+const HOLD_AFTER = 350;
+const FADE_MS = 220;
+const MAX_INTRO_MS = 4000;
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -140,8 +140,18 @@ type Props = {
   onFinish: () => void;
 };
 
+function resolvedIsLight(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.theme === "light"
+  );
+}
+
 export function GlassIntro({ ready, onFinish }: Props) {
   const t = useT();
+  // Read once per mount: the scene palette matches the theme the visitor
+  // already saw during first paint — never a dark flash on a light site.
+  const lightScene = resolvedIsLight();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const fallbackRef = React.useRef<HTMLImageElement | null>(null);
   const [leaving, setLeaving] = React.useState(false);
@@ -243,6 +253,7 @@ export function GlassIntro({ ready, onFinish }: Props) {
         const name = gl.getActiveUniform(program, i)!.name;
         uniforms[name] = gl.getUniformLocation(program, name);
       }
+      if (uniforms.uLight) gl.uniform1f(uniforms.uLight, lightScene ? 1 : 0);
 
       const draw = () => {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -363,7 +374,8 @@ export function GlassIntro({ ready, onFinish }: Props) {
   return (
     <div
       className={cn(
-        "fixed inset-0 z-[200] overflow-hidden bg-[#05050a] transition-opacity duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        "fixed inset-0 z-[200] overflow-hidden transition-opacity duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        lightScene ? "bg-[#f2f3fa]" : "bg-[#05050a]",
         leaving ? "pointer-events-none opacity-0" : "opacity-100",
       )}
       onClick={() => finishRef.current()}
@@ -376,7 +388,7 @@ export function GlassIntro({ ready, onFinish }: Props) {
         alt=""
         aria-hidden
         draggable={false}
-        className="absolute inset-0 m-auto hidden w-[40%] max-w-[320px] select-none"
+        className={cn("absolute inset-0 m-auto hidden w-[40%] max-w-[320px] select-none", lightScene && "mix-blend-screen")}
       />
       <p className="pointer-events-none absolute inset-x-0 bottom-[calc(18px+env(safe-area-inset-bottom,0px))] text-center text-[11px] tracking-[0.08em] text-[var(--faint,#8b8aa5)]">
         {t("intro.skip")}

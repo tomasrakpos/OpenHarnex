@@ -28,11 +28,27 @@ function bigSite(size: number): string {
 }
 
 describe("buildApiInputs compaction", () => {
-  it("leaves normal threads untouched", async () => {
+  it("pins the latest project files before the user's message even in small threads (iterative building)", async () => {
     const thread = [
       msg({ role: "user", content: "build me a site" }),
       msg({ role: "assistant", content: "sure! ```html index.html\n<p>hi</p>\n```" }),
-      msg({ role: "user", content: "make it blue" }),
+      msg({ role: "user", content: "add a chatroom after the login form" }),
+    ];
+    const out = await buildApiInputs(thread, noAttachments, provider, model);
+    const finalUser = out[out.length - 1]!;
+    expect(finalUser.role).toBe("user");
+    expect(finalUser.content).toContain("add a chatroom after the login form");
+    expect(finalUser.content).toContain("=== CURRENT ACTIVE CODE STATE ===");
+    expect(finalUser.content).toContain("index.html");
+    expect(finalUser.content).toContain("<p>hi</p>");
+    expect(finalUser.content).toContain("DO NOT rewrite from scratch");
+  });
+
+  it("leaves plain chat threads (no project files in history) untouched", async () => {
+    const thread = [
+      msg({ role: "user", content: "hello" }),
+      msg({ role: "assistant", content: "hi! how can I help?" }),
+      msg({ role: "user", content: "tell me a joke" }),
     ];
     const out = await buildApiInputs(thread, noAttachments, provider, model);
     expect(out.map((m) => m.content)).toEqual(thread.map((m) => m.content));
@@ -51,7 +67,8 @@ describe("buildApiInputs compaction", () => {
     const finalUser = out[out.length - 1]!;
     expect(finalUser.role).toBe("user");
     expect(finalUser.content).toContain("change the hero headline to red"); // newest intent verbatim
-    expect(finalUser.content).toContain("Current project files (snapshot"); // latest site rides along
+    expect(finalUser.content).toContain("=== CURRENT ACTIVE CODE STATE ==="); // latest site rides along
+    expect(finalUser.content).toContain("DO NOT rewrite from scratch"); // incremental-edit instruction
     expect(finalUser.content).toContain("index.html");
     expect(finalUser.content.length).toBeLessThanOrEqual(30_000);
   });

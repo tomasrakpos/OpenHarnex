@@ -1,6 +1,6 @@
 // Tests for user-owned (BYOK) provider management API (/api/user-providers).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decryptSecret } from "../functions/api/_lib/crypto";
+import { decryptSecret, encryptSecret } from "../functions/api/_lib/crypto";
 import {
   handleUserProviders,
   maskKeyHint,
@@ -39,6 +39,65 @@ describe("maskKeyHint", () => {
     expect(maskKeyHint("sk-1234567890abcdef")).toBe("sk-1…cdef");
     expect(maskKeyHint("short")).toBe("••••");
     expect(maskKeyHint("")).toBe("");
+  });
+});
+
+describe("GET /api/user-providers/export-keys", () => {
+  function setupExportDbMock(rows: Array<Record<string, unknown>>) {
+    const requested: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/auth/v1/user")) {
+        return new Response(
+          JSON.stringify({ id: "user-1", email: "user@example.com", user_metadata: {} }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.startsWith(`${ENV.SUPABASE_URL}/rest/v1/`)) {
+        const restPath = url.slice(`${ENV.SUPABASE_URL}/rest/v1/`.length);
+        requested.push(restPath);
+        if (restPath.startsWith("profiles?")) {
+          return new Response(JSON.stringify([{ id: "user-1", role: "user", status: "active" }]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (restPath.startsWith("user_providers?")) {
+          return new Response(JSON.stringify(rows), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+    return { requested };
+  }
+
+  it("returns the signed-in user's own decrypted keys and skips undecryptable rows", async () => {
+    const ciphertext = await encryptSecret(MASTER_KEY, "sk-plain-key-123");
+    const db = setupExportDbMock([
+      { id: "up-1", api_key_ciphertext: ciphertext },
+      { id: "up-broken", api_key_ciphertext: "not-a-valid-ciphertext" },
+      { id: "up-empty", api_key_ciphertext: null },
+    ]);
+
+    const res = await handleUserProviders(apiRequest("/api/user-providers/export-keys", "GET"), ENV);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { keys: Array<{ id: string; apiKey: string }> } };
+    expect(body.data.keys).toEqual([{ id: "up-1", apiKey: "sk-plain-key-123" }]);
+    // The vault query must be scoped to the caller's own rows.
+    expect(db.requested.some((path) => path.includes("user_providers?") && path.includes("user_id=eq.user-1"))).toBe(true);
+  });
+
+  it("refuses to export when the server has no MASTER_ENCRYPTION_KEY", async () => {
+    setupExportDbMock([]);
+    const res = await handleUserProviders(apiRequest("/api/user-providers/export-keys", "GET"), {
+      ...ENV,
+      MASTER_ENCRYPTION_KEY: "",
+    });
+    expect(res.status).toBe(503);
   });
 });
 

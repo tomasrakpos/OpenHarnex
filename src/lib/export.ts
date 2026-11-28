@@ -1,5 +1,6 @@
 // Shared logic export; change this helper here and update callers if its contract changes.
 import type { AIModel, Chat, Message, Provider, Settings, VirtualFile } from "@/lib/types";
+import { stripFollowUpSuggestions } from "@/lib/followUpSuggestions";
 
 /**
  * `file-saver` and `jszip` are only needed when the user actually downloads
@@ -43,7 +44,7 @@ export function chatToMarkdown(chat: Chat, messages: Message[], modelLabel?: str
   }
   for (const message of messages) {
     lines.push(`## ${message.role === "user" ? "User" : "Assistant"}`, "");
-    lines.push(message.content || (message.error ? `_Error: ${message.error.message}_` : ""));
+    lines.push(stripFollowUpSuggestions(message.content || "") || (message.error ? `_Error: ${message.error.message}_` : ""));
     lines.push("");
     if (message.reasoning) {
       lines.push("<details><summary>Reasoning</summary>", "", message.reasoning, "", "</details>", "");
@@ -68,7 +69,7 @@ export function chatToJson(chat: Chat, messages: Message[]): unknown {
     },
     messages: messages.map((m) => ({
       role: m.role,
-      content: m.content,
+      content: stripFollowUpSuggestions(m.content),
       reasoning: m.reasoning,
       createdAt: m.createdAt,
       modelId: m.modelId,

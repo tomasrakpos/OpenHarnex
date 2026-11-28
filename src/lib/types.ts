@@ -59,6 +59,11 @@ export interface Provider {
   paths: { models?: string; chat?: string };
   custom?: CustomTemplate;
   hasKey: boolean;
+  /**
+   * Id of the mirrored entry in the server-side BYOK vault (/api/user-providers),
+   * used to re-hydrate this provider's API key on other devices. Never rendered.
+   */
+  serverVaultId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -217,6 +222,8 @@ export interface Message {
   error?: { kind: ErrorKind; message: string };
   stats?: MessageStats;
   createdAt: number;
+  /** Set by the local Dexie hook when rows are created/updated (edits, streaming flushes). */
+  updatedAt?: number;
 }
 
 export type AttachmentKind = "image" | "video" | "file" | "audio";
@@ -236,12 +243,18 @@ export interface Attachment {
   /** extracted video frames as data URLs */
   frames?: string[];
   createdAt: number;
+  /** Path inside the private `user-files` Storage bucket once uploaded. */
+  cloudPath?: string | null;
+  /** Set by the local Dexie hook when rows are created/updated. */
+  updatedAt?: number;
 }
 
 export interface Folder {
   id: string;
   name: string;
   order: number;
+  /** Set by the local Dexie hook when rows are created/updated. */
+  updatedAt?: number;
 }
 
 export interface ChatMessageInput {

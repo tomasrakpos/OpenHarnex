@@ -16,6 +16,38 @@ import type {
 
 export const SKILL_INJECTION_MARKER = "[OPENBENI_SKILLS_V2]";
 
+/**
+ * Conversation-continuity contract (fixes models answering as if every turn
+ * were a brand-new chat — re-greeting in Persian/English and rebuilding a
+ * project from scratch instead of extending it). Injected into EVERY request
+ * that flows through `injectSkillSystemPrompt`, with or without skills.
+ */
+export const CONTINUITY_MARKER = "[OPENBENI_CONTINUITY_V1]";
+
+export const CONTINUITY_RULES_BLOCK = [
+  CONTINUITY_MARKER,
+  "[CRITICAL CONVERSATION RULES]",
+  "1. CONTINUITY: This is an active, ongoing conversation. NEVER say greetings again (no \"سلام\", \"درود\", \"سلام داداش\", \"hello\", \"hi again\") and NEVER re-introduce yourself after the first turn of the conversation. Jump IMMEDIATELY into answering or executing the user's request.",
+  "2. ITERATIVE BUILDING: You are NOT starting from scratch. The earlier turns of this conversation contain the existing project and its files. When the user asks to add or change a feature (e.g. adding a chatroom after a login form), KEEP the existing components intact and integrate the new feature seamlessly into the current project codebase. Do not regenerate or redesign what already works unless the user explicitly asks for a rebuild.",
+].join("\n");
+
+
+/**
+ * Suggested follow-up actions ("Lovable feature").
+ * Code/design replies end with a machine-readable footer the frontend turns
+ * into one-click action chips. The footer is stripped from rendering and
+ * exports; the model learns the format from this instruction alone.
+ */
+export const FOLLOW_UP_SUGGESTIONS_BLOCK = [
+  "Follow-up suggestions (REQUIRED): After your complete final answer — as the LAST line of your reply — output exactly one line in this exact format:",
+  '<openbeni-suggestions>["suggestion one","suggestion two","suggestion three"]</openbeni-suggestions>',
+  "Rules: exactly 3 suggestions; each at most 8 words; concrete, actionable next steps for what you just produced (specific to this artifact, not generic advice); same language as the user's request; a valid JSON array of double-quoted strings; never inside a code block; nothing after the tag.",
+].join("\n");
+
+function shouldSuggestFollowUps(category: string): boolean {
+  return category === "website" || category === "game";
+}
+
 export interface SkillToolDefinition {
   name: "read_skill";
   description: string;
@@ -103,7 +135,11 @@ export function buildModeASystemPrompt(selection: SkillSelectionResult): string 
     ].join("\n");
   });
 
-  return `${headerLines.join("\n")}\n\n${blocks.join("\n\n")}`;
+  const followUp = shouldSuggestFollowUps(selection.category)
+    ? `\n\n${FOLLOW_UP_SUGGESTIONS_BLOCK}`
+    : "";
+
+  return `${headerLines.join("\n")}\n\n${blocks.join("\n\n")}${followUp}`;
 }
 
 /**
@@ -137,28 +173,44 @@ export function buildModeBSystemPrompt(selection: SkillSelectionResult): string 
     "Available skills:",
     list,
     brandHint,
+    shouldSuggestFollowUps(selection.category)
+      ? FOLLOW_UP_SUGGESTIONS_BLOCK
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
 }
 
 /**
- * Injects a skill system prompt block into a standard message array without
- * duplicating if already present, and without provider-specific formatting.
+ * Injects the conversation-continuity contract (always) plus a skill system
+ * prompt block (when provided) into a standard message array without
+ * duplicating either, and without provider-specific formatting.
  */
 export function injectSkillSystemPrompt<T extends SkillChatMessage>(
   messages: T[],
   systemBlock: string
 ): T[] {
-  if (!systemBlock.trim()) return messages;
-
+  const block = systemBlock.trim();
+  const hasContinuity = messages.some(
+    (m) =>
+      m.role === "system" &&
+      typeof m.content === "string" &&
+      m.content.includes(CONTINUITY_MARKER)
+  );
   const alreadyInjected = messages.some(
     (m) =>
       m.role === "system" &&
       typeof m.content === "string" &&
       m.content.includes(SKILL_INJECTION_MARKER)
   );
-  if (alreadyInjected) return messages;
+
+  const combined = [
+    hasContinuity ? "" : CONTINUITY_RULES_BLOCK,
+    block && !alreadyInjected ? block : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  if (!combined) return messages;
 
   const firstSystemIdx = messages.findIndex((m) => m.role === "system");
   if (firstSystemIdx !== -1 && typeof messages[firstSystemIdx].content === "string") {
@@ -166,13 +218,13 @@ export function injectSkillSystemPrompt<T extends SkillChatMessage>(
     const existing = String(copy[firstSystemIdx].content || "").trim();
     copy[firstSystemIdx] = {
       ...copy[firstSystemIdx],
-      content: existing ? `${existing}\n\n${systemBlock}` : systemBlock,
+      content: existing ? `${existing}\n\n${combined}` : combined,
     };
     return copy;
   }
 
   return [
-    { role: "system", content: systemBlock } as T,
+    { role: "system", content: combined } as T,
     ...messages,
   ];
 }

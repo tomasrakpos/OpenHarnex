@@ -171,6 +171,38 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
     "references": []
   },
   {
+    "id": "arcade-game-loops",
+    "name": "arcade-game-loops",
+    "description": "Standard 60 FPS requestAnimationFrame loop with delta-time, dual keyboard (WASD/arrows) + touch D-Pad controls, localStorage high-score persistence, pause/resume modal, instant replay, game-state machine.",
+    "license": "MIT",
+    "category": "game",
+    "priority": 3,
+    "core": true,
+    "engine": "web",
+    "tags": [
+      "game",
+      "arcade",
+      "loop",
+      "raf",
+      "requestanimationframe",
+      "canvas",
+      "fps",
+      "delta-time",
+      "keyboard",
+      "arrow",
+      "wasd",
+      "touch",
+      "d-pad",
+      "localstorage",
+      "highscore",
+      "pause",
+      "replay"
+    ],
+    "estimatedTokens": 1034,
+    "skillPath": "arcade-game-loops/SKILL.md",
+    "references": []
+  },
+  {
     "id": "audio-design",
     "name": "audio-design",
     "description": "> Engine-neutral game audio technique: bus layout, volume sliders in decibels, loudness, ducking music under dialogue, adaptive music and SFX variation, with Godot, Unity and FMOD/Wwise mappings. Use when mixing a game, making music react to combat, fixing repetitive footsteps or beat sync, or a mix that clips or pumps",
@@ -1133,6 +1165,31 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
     ]
   },
   {
+    "id": "framer-motion-delight",
+    "name": "framer-motion-delight",
+    "description": "Fluid React motion with framer-motion - page transitions, tab switches, accordions, hover/active micro-interactions, spring physics over linear easing, whileHover/whileTap scale, AnimatePresence exits, reduced-motion safety.",
+    "license": "MIT",
+    "category": "website",
+    "priority": 8,
+    "core": false,
+    "tags": [
+      "framer-motion",
+      "motion",
+      "animation",
+      "transition",
+      "spring",
+      "animate-presence",
+      "micro-interaction",
+      "hover",
+      "accordion",
+      "website",
+      "react"
+    ],
+    "estimatedTokens": 914,
+    "skillPath": "framer-motion-delight/SKILL.md",
+    "references": []
+  },
+  {
     "id": "frontend-ui-standards",
     "name": "frontend-ui-standards",
     "description": "Use when implementing, refactoring, or reviewing frontend UI across SwiftUI, React, React Native, Flutter, web, or mobile apps. Applies to Figma-to-code work, visual consistency fixes, design tokens, typography, spacing, layout, buttons, cards, navigation chrome, safe areas, responsive behavior, and component reuse. He",
@@ -1739,6 +1796,39 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "references/typeset.md",
       "references/visualize.md"
     ]
+  },
+  {
+    "id": "import-safeguard-and-self-healing",
+    "name": "import-safeguard-and-self-healing",
+    "description": "Never hallucinate dependencies - only use pre-installed or standard APIs, pin what exists, verify import paths, catch compile/runtime errors from the trace and run a self-correction pass before answering.",
+    "license": "MIT",
+    "category": "chat",
+    "extraCategories": [
+      "website",
+      "game",
+      "deep_thinking"
+    ],
+    "priority": 5,
+    "core": false,
+    "tags": [
+      "code",
+      "import",
+      "dependency",
+      "require",
+      "package",
+      "error",
+      "fix",
+      "repair",
+      "self-healing",
+      "safeguard",
+      "build",
+      "compile",
+      "bug",
+      "typescript"
+    ],
+    "estimatedTokens": 1026,
+    "skillPath": "import-safeguard-and-self-healing/SKILL.md",
+    "references": []
   },
   {
     "id": "input-systems",
@@ -2955,6 +3045,34 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
     ]
   },
   {
+    "id": "shadcn-ui-patterns",
+    "name": "shadcn-ui-patterns",
+    "description": "Best practices for building accessible React UIs with shadcn/ui (Radix primitives) - Dialog, Sheet, DropdownMenu, Tabs, Card, Button, Avatar; keyboard navigation, ARIA, composition patterns.",
+    "license": "MIT",
+    "category": "website",
+    "priority": 6,
+    "core": false,
+    "tags": [
+      "shadcn",
+      "ui",
+      "radix",
+      "dialog",
+      "sheet",
+      "dropdown",
+      "tabs",
+      "card",
+      "button",
+      "a11y",
+      "accessibility",
+      "component",
+      "react",
+      "website"
+    ],
+    "estimatedTokens": 1053,
+    "skillPath": "shadcn-ui-patterns/SKILL.md",
+    "references": []
+  },
+  {
     "id": "shader-programming",
     "name": "shader-programming",
     "description": "> Engine-neutral shader technique in GLSL with HLSL equivalents: how dissolve, outline, fresnel rim and post effects work, and porting GLSL to HLSL. Use when the math of an effect is the question, or for specks or mobile shimmer. To write a shader in one engine, its skill alone is enough (`godot-shaders`, `threejs-mate",
@@ -2973,6 +3091,32 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
     "references": [
       "references/effects.md"
     ]
+  },
+  {
+    "id": "sonner-feedback-and-loading",
+    "name": "sonner-feedback-and-loading",
+    "description": "Consistent user feedback with sonner toasts (saved/copied/error/deleted) plus skeleton loaders and empty states (Lucide icon + title + hint + action) instead of blank screens.",
+    "license": "MIT",
+    "category": "website",
+    "priority": 7,
+    "core": false,
+    "tags": [
+      "sonner",
+      "toast",
+      "notification",
+      "feedback",
+      "loading",
+      "skeleton",
+      "empty-state",
+      "spinner",
+      "shimmer",
+      "ux",
+      "website",
+      "react"
+    ],
+    "estimatedTokens": 869,
+    "skillPath": "sonner-feedback-and-loading/SKILL.md",
+    "references": []
   },
   {
     "id": "steam-publish",
@@ -3670,6 +3814,35 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
     "references": [
       "references/script-and-flow.md"
     ]
+  },
+  {
+    "id": "web-audio-procedural-sound",
+    "name": "web-audio-procedural-sound",
+    "description": "Procedural retro SFX with the browser AudioContext and oscillators - jump, hit, score, game-over, clicks; zero audio files, zero 404s, gain-envelope shapes, noise via buffer, unlock-on-gesture.",
+    "license": "MIT",
+    "category": "game",
+    "priority": 4,
+    "core": true,
+    "engine": "web",
+    "tags": [
+      "game",
+      "audio",
+      "sound",
+      "sfx",
+      "web-audio",
+      "audiocontext",
+      "oscillator",
+      "jump",
+      "hit",
+      "score",
+      "game-over",
+      "click",
+      "sound-effect",
+      "arcade"
+    ],
+    "estimatedTokens": 997,
+    "skillPath": "web-audio-procedural-sound/SKILL.md",
+    "references": []
   }
 ];
 

@@ -50,6 +50,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             Please reload the page to continue.
           </p>
 
+          {error?.message ? (
+            <details className="mt-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-left">
+              <summary className="cursor-pointer select-none text-[11px] font-medium text-[var(--muted-foreground)]">
+                Technical details
+              </summary>
+              <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[var(--foreground-soft)]">
+                {String(error.message)}
+                {info?.componentStack ? `\n\nComponent trace:${info.componentStack}` : ""}
+              </pre>
+            </details>
+          ) : null}
+
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Button onClick={() => window.location.reload()}>
               <RefreshCw className="size-3.5" /> Reload

@@ -1,7 +1,7 @@
 // Comprehensive Vitest suite for the token-based credit system:
 //   - Formula (short chat, medium/long message, project build, vision, deep research, model weights, caps)
 //   - Atomic reservation under concurrent requests (no overspend)
-//   - Mid-stream interruption (charges only produced tokens, releases remaining reservation)
+//   - Mid-stream interruption (client abort ⇒ reservation released in full, 0 credits charged)
 //   - One-time 5-credit signup grant (`reason = 'signup_grant'`, idempotent across logins)
 //   - Migration SQL invariants (tables, RLS, FOR UPDATE, unique user_id)
 
@@ -691,7 +691,7 @@ describe("atomic credit reservations under concurrent requests", () => {
 // 4. Mid-stream interruption
 // ===========================================================================
 describe("mid-stream interruption accounting", () => {
-  it("charges only for tokens generated before client abort and releases the rest of the reservation", async () => {
+  it("charges ZERO credits when the client aborts mid-stream and releases the reservation", async () => {
     const db = new MockCreditDb();
     db.ensureUserCredits("user-1", 5.0);
     db.profiles.set("user-1", {
@@ -765,15 +765,18 @@ describe("mid-stream interruption accounting", () => {
     const first = await reader.read();
     expect(first.done).toBe(false);
     await reader.cancel("user_stopped");
+    // Flush the async settlement callback (release/commit + usage record).
+    await new Promise((r) => setTimeout(r, 20));
 
-    // Only 0.5 credits deducted (NOT the 3.0 cap); remaining 4.5 credits free immediately
-    expect(db.userCredits.get("user-1")?.balance).toBe(4.5);
-    expect(activeRes?.status).toBe("committed");
+    // Spec: abort ⇒ exactly 0 credits. The reservation is released in full,
+    // never committed — the produced tokens cost the user nothing.
+    expect(db.userCredits.get("user-1")?.balance).toBe(5.0);
+    expect(activeRes?.status).toBe("released");
 
-    const usageEntry = db.ledger.find((e) => e.reason === "chat_stream_partial");
-    expect(usageEntry).toBeDefined();
-    expect(usageEntry?.delta).toBe(-0.5);
-    expect(usageEntry?.tokens_out).toBe(100);
+    const partialEntry = db.ledger.find((e) => e.reason === "chat_stream_partial");
+    expect(partialEntry).toBeUndefined();
+    const usageEntry = db.ledger.find((e) => e.reason === "chat_usage");
+    expect(usageEntry).toBeUndefined();
   });
 
   it("uses text-length / 4 fallback when non-streaming provider omits usage", async () => {

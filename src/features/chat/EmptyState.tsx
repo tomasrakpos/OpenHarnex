@@ -17,6 +17,7 @@ import { useAllModels, useAllProviders } from "@/stores/catalog";
 import { buildCombinedRouters, isRouterSelectionId, useRoutersStore } from "@/stores/routers";
 import { useUiStore } from "@/stores/ui";
 import { useSettingsStore } from "@/stores/settings";
+import { presetsToCommands, SLASH_BUILTINS } from "@/lib/slashCommands";
 import { Logo } from "@/components/Logo";
 import { PixelMascot } from "@/features/chat/PixelMascot";
 
@@ -52,6 +53,11 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
   const signedIn = useAuthStore((s) => s.signedIn);
   const authReady = useAuthStore((s) => s.ready);
   const lang = useSettingsStore((s) => s.settings.lang);
+  const systemPresets = useSettingsStore((s) => s.settings.systemPresets);
+  const slashCommands = React.useMemo(
+    () => [...presetsToCommands(systemPresets), ...SLASH_BUILTINS],
+    [systemPresets],
+  );
   const reduceMotion = useReducedMotion();
   const shouldAnimateHero = React.useRef(!heroRevealed && !docking && !reduceMotion).current;
 
@@ -340,6 +346,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
                 onModelChange={handleModelChange}
                 value={text}
                 onChange={setText}
+                slashCommands={slashCommands}
                 trailingActions={<SkillPicker value={skillMode} onChange={setSkillMode} />}
                 modelLeading={
                   reasoningCapable ? (

@@ -69,6 +69,7 @@ import { uid } from "@/lib/id";
 import { formatRelativeTime } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
 import type { Chat, ElementEditContext, Message, ProjectVersion, VirtualFile } from "@/lib/types";
+import { stripFollowUpSuggestions } from "@/lib/followUpSuggestions";
 
 interface ConsoleLine {
   type: "log" | "warn" | "error" | "info" | "debug";
@@ -84,8 +85,8 @@ interface RestoredVersion {
 
 const DEVICE_WIDTH: Record<PreviewDevice, string> = {
   desktop: "100%",
-  tablet: "820px",
-  mobile: "390px",
+  tablet: "768px",
+  mobile: "393px",
 };
 
 function PanelEmpty({
@@ -124,6 +125,8 @@ interface PanelFilesState {
   restoreVersion: (version: ProjectVersion) => void;
   saveManualHtml: (nextHtml: string) => Promise<void>;
   clearRestored: () => void;
+  /** True when the selected preview build came from the `game` skill pipeline. */
+  isGamePreview: boolean;
 }
 
 function usePanelFilesState(): PanelFilesState {
@@ -141,7 +144,7 @@ function usePanelFilesState(): PanelFilesState {
 
   const streamingArtifact = React.useMemo(() => {
     if (!isStreamingActive || !streaming) return null;
-    return splitChatAndArtifact(streaming.content, true, lang);
+    return splitChatAndArtifact(stripFollowUpSuggestions(streaming.content), true, lang);
   }, [isStreamingActive, streaming, lang]);
 
   const candidates = React.useMemo(() => {
@@ -151,7 +154,8 @@ function usePanelFilesState(): PanelFilesState {
       const isLive = Boolean(streaming && streaming.messageId === message.id);
       const raw = isLive ? streaming?.content ?? "" : message.content;
       if (!raw.trim()) continue;
-      const files = isLive ? extractStreamingProjectFiles(raw).files : extractProjectFiles(raw);
+      const cleanRaw = stripFollowUpSuggestions(raw);
+      const files = isLive ? extractStreamingProjectFiles(cleanRaw).files : extractProjectFiles(cleanRaw);
       if (files.length > 0) {
         out.push({ message, files, isStreaming: isLive });
       }
@@ -189,6 +193,7 @@ function usePanelFilesState(): PanelFilesState {
   }, [candidates, selectedId, isStreamingActive, streaming]);
 
   const selected = candidates.find((entry) => entry.message.id === selectedId) ?? candidates[0] ?? null;
+  const isGamePreview = selected?.message.skillId === "game";
   const files =
     restored && selected && restored.messageId === selected.message.id ? restored.files : selected?.files ?? [];
 
@@ -249,6 +254,7 @@ function usePanelFilesState(): PanelFilesState {
     restoreVersion,
     saveManualHtml,
     clearRestored,
+    isGamePreview,
   };
 }
 
@@ -286,6 +292,7 @@ function PreviewPane() {
     selectMessage,
     saveManualHtml,
     clearRestored,
+    isGamePreview,
   } = usePanelContext();
   const previewDevice = useUiStore((s) => s.previewDevice);
   const setPreviewDevice = useUiStore((s) => s.setPreviewDevice);
@@ -295,6 +302,14 @@ function PreviewPane() {
   const [consoleOpen, setConsoleOpen] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
   const [lines, setLines] = React.useState<ConsoleLine[]>([]);
+
+  // AI element-edit & manual visual-edit are website-only tools for now:
+  // reset them when the selected build is a game.
+  React.useEffect(() => {
+    if (isGamePreview && (studioMode === "ai-pick" || studioMode === "manual-edit")) {
+      setStudioMode("off");
+    }
+  }, [isGamePreview, studioMode]);
 
   // Preview Studio tools state (capture, AI element edit, manual visual edit)
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
@@ -1124,6 +1139,7 @@ function PreviewPane() {
         mode={studioMode}
         disabled={!built.runnable}
         onSelectMode={handleSelectStudioMode}
+        gamePreview={isGamePreview}
       />
     </div>
   );
@@ -1287,7 +1303,7 @@ function FilesPane() {
 function VersionsPane() {
   const t = useT();
   const lang = useSettingsStore((s) => s.settings.lang);
-  const { selected, files, chat, restoreVersion } = usePanelContext();
+  const { selected, files, chat, restoreVersion, restored } = usePanelContext();
   const [versions, setVersions] = React.useState<ProjectVersion[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [diffFor, setDiffFor] = React.useState<string | null>(null);
@@ -1346,14 +1362,48 @@ function VersionsPane() {
       .filter((entry) => entry.added || entry.stat.added > 0 || entry.stat.removed > 0);
   }, [diffVersion, previous]);
 
+  const ascending = React.useMemo(() => [...versions].sort((a, b) => a.createdAt - b.createdAt), [versions]);
+  const currentVersionId = restored?.versionId ?? ascending[ascending.length - 1]?.id ?? null;
+  const currentIndex = currentVersionId ? ascending.findIndex((version) => version.id === currentVersionId) : ascending.length - 1;
+  const undo = () => {
+    if (currentIndex > 0) restoreVersion(ascending[currentIndex - 1]!);
+  };
+  const redo = () => {
+    if (currentIndex >= 0 && currentIndex < ascending.length - 1) restoreVersion(ascending[currentIndex + 1]!);
+  };
+  const canUndo = ascending.length > 1 && currentIndex > 0;
+  const canRedo = ascending.length > 1 && currentIndex >= 0 && currentIndex < ascending.length - 1;
+
   const activeDiff = diffEntries.find((entry) => entry.file.path === diffPath) ?? diffEntries[0];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-2.5 py-1.5">
-        <span className="text-[10px] text-[var(--faint)]">
-          {versions.length} {t("preview.versions").toLowerCase()}
-        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={undo}
+            disabled={!canUndo}
+            aria-label={t("preview.undoVersion")}
+            title={t("preview.undoVersion")}
+            className="grid size-6 place-items-center rounded-[6px] text-[var(--faint)] transition-colors enabled:hover:bg-[var(--surface-2)] enabled:hover:text-foreground disabled:opacity-30"
+          >
+            <Undo2 className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={redo}
+            disabled={!canRedo}
+            aria-label={t("preview.redoVersion")}
+            title={t("preview.redoVersion")}
+            className="grid size-6 place-items-center rounded-[6px] text-[var(--faint)] transition-colors enabled:hover:bg-[var(--surface-2)] enabled:hover:text-foreground disabled:opacity-30"
+          >
+            <Redo2 className="size-3.5" />
+          </button>
+          <span className="text-[10px] text-[var(--faint)]">
+            {versions.length} {t("preview.versions").toLowerCase()}
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => void saveVersion()}

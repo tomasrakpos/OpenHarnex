@@ -5,10 +5,17 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const clearAllData = vi.fn<() => Promise<void>>(() => Promise.resolve());
 const clearAllProviders = vi.fn<() => Promise<void>>(() => Promise.resolve());
+const clearAllMeta = vi.fn<() => Promise<void>>(() => Promise.resolve());
 
 vi.mock("@/db", () => ({
   clearAllData: () => clearAllData(),
   clearAllProviders: () => clearAllProviders(),
+  clearAllMeta: () => clearAllMeta(),
+}));
+
+vi.mock("@/lib/accountSync", () => ({
+  suspendAccountSync: vi.fn(),
+  resumeAccountSync: vi.fn(),
 }));
 
 function makeLocalStorage() {
@@ -46,10 +53,19 @@ async function flushMicrotasks() {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
+async function flushUntilReload() {
+  // The wipe path suspends sync via a dynamic import; give it enough
+  // microtask rounds to finish before asserting on the marker.
+  for (let i = 0; i < 500 && reload.mock.calls.length === 0; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 beforeEach(() => {
   installWindow();
   clearAllData.mockClear();
   clearAllProviders.mockClear();
+  clearAllMeta.mockClear();
 });
 
 afterEach(() => {
@@ -75,9 +91,10 @@ describe("enforceLocalDataOwnership", () => {
     const { enforceLocalDataOwnership, readDataOwner } = await loadModule();
     enforceLocalDataOwnership("user-a");
     expect(enforceLocalDataOwnership("user-b")).toBe("wiped");
-    await flushMicrotasks();
+    await flushUntilReload();
     expect(clearAllData).toHaveBeenCalledTimes(1);
     expect(clearAllProviders).toHaveBeenCalledTimes(1);
+    expect(clearAllMeta).toHaveBeenCalledTimes(1);
     expect(readDataOwner()).toBe("user-b");
     expect(reload).toHaveBeenCalledTimes(1);
   });

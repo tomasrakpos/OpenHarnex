@@ -515,6 +515,11 @@ interface MockProvider {
   auth_header?: string;
   auth_prefix?: string;
   enabled: boolean;
+  is_public_selectable?: boolean;
+  is_active_for_router?: boolean;
+  last_health_status?: "online" | "degraded" | "offline" | null;
+  last_health_latency_ms?: number | null;
+  last_health_checked_at?: string | null;
   keyCount: number;
   healthyKeys: number;
   keys: MockKey[];
@@ -1058,6 +1063,112 @@ export async function devAdminMock<T>(
   }
 
   if (area === "providers") {
+    // Pre-save live verification: same probe as production (via /api/provider-inspect),
+    // mapped onto the 🟢/🟡/🔴 badge. Persists a health stamp when providerId is set.
+    if (id === "verify" && method === "POST") {
+      const providerId = typeof body.providerId === "string" && body.providerId.trim() ? body.providerId.trim() : null;
+      const target = providerId ? state.providers.find((row) => row.id === providerId) : undefined;
+      if (providerId && !target) fail(404, "Provider not found.");
+
+      const inlineKeys = Array.isArray(body.keys)
+        ? (body.keys as unknown[]).map((entry) => str(entry, 500).trim()).filter(Boolean).slice(0, 5)
+        : [];
+      const storedKey = target?.keys.find((key) => key.enabled)?.secret?.trim() ?? "";
+      const probeKey = inlineKeys[0] ?? storedKey;
+      if (!probeKey) fail(400, "Add at least one API key to verify the connection.");
+
+      const format = (str(body.apiFormat, 20) || target?.api_format || "openai") as string;
+      const baseUrl =
+        (str(body.baseUrl, 500).trim() || target?.base_url || "").replace(/\/+$/, "") ||
+        "https://example.com/v1";
+      const started = Date.now();
+      const inspectRes = await fetch("/api/provider-inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl,
+          apiKey: probeKey,
+          format,
+          authHeader: str(body.authHeader, 80) || target?.auth_header || undefined,
+          authPrefix: typeof body.authPrefix === "string" ? str(body.authPrefix, 40) : target?.auth_prefix ?? undefined,
+          verifyKeyLive: true,
+        }),
+        cache: "no-store",
+      }).catch(() => null);
+
+      let keyHealth: Record<string, unknown> = {
+        status: "unreachable",
+        ok: false,
+        latencyMs: null,
+        message: "The provider did not respond.",
+      };
+      let summary = {
+        totalModels: 0,
+        freeCount: 0,
+        paidCount: 0,
+        unknownCount: 0,
+        modelsLatencyMs: null as number | null,
+        chatLatencyMs: null as number | null,
+      };
+      let models: Array<{ id: string; displayName?: string; tier?: string }> = [];
+      if (inspectRes && inspectRes.ok) {
+        const data = (await inspectRes.json().catch(() => null)) as {
+          ok?: boolean;
+          keyHealth?: typeof keyHealth;
+          summary?: typeof summary;
+          models?: typeof models;
+          error?: string;
+        } | null;
+        if (data) {
+          keyHealth = data.keyHealth ?? keyHealth;
+          summary = data.summary ?? summary;
+          models = Array.isArray(data.models) ? data.models : [];
+        }
+      } else if (inspectRes) {
+        const data = (await inspectRes.json().catch(() => null)) as { error?: string; message?: string } | null;
+        keyHealth = {
+          ...keyHealth,
+          message: data?.error || data?.message || `The provider returned HTTP ${inspectRes.status}.`,
+        };
+      }
+
+      const khLatency = typeof keyHealth.latencyMs === "number" ? keyHealth.latencyMs : null;
+      const latency = khLatency ?? summary.chatLatencyMs ?? summary.modelsLatencyMs ?? null;
+      const khStatus = String(keyHealth.status ?? "");
+      const chatOk = Boolean(keyHealth.ok) || khStatus === "healthy" || khStatus === "free_only";
+      const status: "online" | "degraded" | "offline" = !chatOk
+        ? "offline"
+        : khStatus === "rate_limited" || (latency !== null && latency > 2000)
+          ? "degraded"
+          : "online";
+      const testedAt = new Date().toISOString();
+      if (target) {
+        target.last_health_status = status;
+        target.last_health_latency_ms = latency ?? Math.round(Date.now() - started);
+        target.last_health_checked_at = testedAt;
+        if (body.isPublicSelectable !== undefined && typeof body.isPublicSelectable === "boolean") {
+          target.is_public_selectable = body.isPublicSelectable;
+          target.enabled = body.isPublicSelectable;
+        }
+        if (body.isActiveForRouter !== undefined && typeof body.isActiveForRouter === "boolean") {
+          target.is_active_for_router = body.isActiveForRouter;
+        }
+        await save();
+      }
+      return {
+        status,
+        latencyMs: latency ?? Math.round(Date.now() - started),
+        testedAt,
+        message: typeof keyHealth.message === "string" ? keyHealth.message : "",
+        keyHealth,
+        summary,
+        models: models.slice(0, 20).map((model) => ({
+          id: model.id,
+          displayName: model.displayName ?? model.id,
+          tier: model.tier ?? "unknown",
+        })),
+      } as T;
+    }
     if (!id) {
       if (method === "GET") {
         return {
@@ -1085,6 +1196,11 @@ export async function devAdminMock<T>(
           auth_prefix:
             typeof body.authPrefix === "string" ? str(body.authPrefix, 40) : authConfig(format as ApiFormat).prefix,
           enabled: true,
+          is_public_selectable: true,
+          is_active_for_router: true,
+          last_health_status: null,
+          last_health_latency_ms: null,
+          last_health_checked_at: null,
           keyCount: 0,
           healthyKeys: 0,
           keys: [],
@@ -1115,7 +1231,17 @@ export async function devAdminMock<T>(
           const normalized = normalizeBaseUrl(rawBase, (provider.api_format as ApiFormat) || "openai");
           provider.base_url = normalized.valid ? normalized.baseUrl : rawBase.replace(/\/+$/, "");
         }
-        if (typeof body.enabled === "boolean") provider.enabled = body.enabled;
+        if (typeof body.enabled === "boolean") {
+          provider.enabled = body.enabled;
+          provider.is_public_selectable = body.enabled;
+        }
+        if (typeof body.isPublicSelectable === "boolean") {
+          provider.is_public_selectable = body.isPublicSelectable;
+          provider.enabled = body.isPublicSelectable;
+        }
+        if (typeof body.isActiveForRouter === "boolean") {
+          provider.is_active_for_router = body.isActiveForRouter;
+        }
         await save();
         return { provider: summarise(provider) } as T;
       }

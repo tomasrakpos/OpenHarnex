@@ -17,6 +17,7 @@
  *   POST   /api/admin/providers/:id/keys
  *   DELETE /api/admin/providers/:id/keys/:keyId
  *   POST   /api/admin/providers/:id/test
+ *   POST   /api/admin/providers/verify
  *   PATCH  /api/admin/models/:id
  *   GET    /api/admin/users
  *   PATCH  /api/admin/users/:id
@@ -38,6 +39,7 @@ import {
   getProvider,
   listProviderKeys,
   summarizeProvider,
+  type ApiFormat,
   type ProviderRow,
   type RotationEnv,
 } from "./providerKeys";
@@ -58,6 +60,61 @@ export type AdminEnv = AuthEnv &
   RotationEnv & {
     MASTER_ENCRYPTION_KEY?: string;
   };
+
+/** True when PostgREST reports a missing column (pre-0011 schema cache). */
+function mentionsMissingPoolColumn(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  return /is_public_selectable|is_active_for_router|last_health_|admin_audit_logs|schema cache|PGRST20[34]/i.test(text);
+}
+
+/** Best-effort admin audit trail; never throws. */
+async function logAdminAudit(
+  env: AdminEnv,
+  entry: {
+    scope: string;
+    level?: "info" | "warn" | "error";
+    providerId?: string | null;
+    userId?: string | null;
+    message: string;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<void> {
+  try {
+    await sbJson(env, "admin_audit_logs", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify([
+        {
+          scope: entry.scope,
+          level: entry.level ?? "warn",
+          provider_id: entry.providerId ?? null,
+          router_id: null,
+          user_id: entry.userId ?? null,
+          message: entry.message.slice(0, 500),
+          metadata: entry.metadata ?? {},
+        },
+      ]),
+    });
+  } catch {
+    // Table arrives with migration 0011; stay silent pre-migration.
+  }
+}
+
+type PoolHealth = "online" | "degraded" | "offline";
+
+/** Map a live inspection probe onto the 🟢/🟡/🔴 badge the admin panel shows. */
+export function healthFromInspection(result: ProviderInspectResult): { status: PoolHealth; latencyMs: number | null } {
+  const keyHealth = result.keyHealth;
+  const latency =
+    (typeof keyHealth.latencyMs === "number" ? keyHealth.latencyMs : null) ??
+    (typeof result.summary.chatLatencyMs === "number" ? result.summary.chatLatencyMs : null) ??
+    (typeof result.summary.modelsLatencyMs === "number" ? result.summary.modelsLatencyMs : null);
+  const chatOk = keyHealth.ok || keyHealth.status === "healthy" || keyHealth.status === "free_only";
+  if (!chatOk) return { status: "offline", latencyMs: latency };
+  if (keyHealth.status === "rate_limited") return { status: "degraded", latencyMs: latency };
+  if (latency !== null && latency > 2_000) return { status: "degraded", latencyMs: latency }; // slow upstream
+  return { status: "online", latencyMs: latency };
+}
 
 type Json = Record<string, unknown>;
 
@@ -195,24 +252,40 @@ async function createProvider(request: Request, env: AdminEnv): Promise<Response
     return jsonError(request, env, 503, "The server is missing MASTER_ENCRYPTION_KEY.");
   }
 
-  const rows = await sbJson<ProviderRow[]>(env, "providers", {
-    method: "POST",
-    headers: { Prefer: "return=representation" },
-    body: JSON.stringify([
-      {
-        name,
-        base_url: baseCheck.url.toString().replace(/\/+$/, ""),
-        api_format: format,
-        auth_header: authHeader,
-        auth_prefix: authPrefix,
-        extra_headers: isObject(body.extraHeaders) ? body.extraHeaders : {},
-        icon: str(body.icon, 60) || null,
-        color: str(body.color, 20) || null,
-        notes: str(body.notes, 500) || null,
-        enabled: bool(body.enabled) ?? true,
-      },
-    ]),
-  });
+  const requestedPublic = bool(body.isPublicSelectable);
+  const requestedRouter = bool(body.isActiveForRouter);
+  const legacyEnabled = bool(body.enabled);
+  const poolRow = {
+    name,
+    base_url: baseCheck.url.toString().replace(/\/+$/, ""),
+    api_format: format,
+    auth_header: authHeader,
+    auth_prefix: authPrefix,
+    extra_headers: isObject(body.extraHeaders) ? body.extraHeaders : {},
+    icon: str(body.icon, 60) || null,
+    color: str(body.color, 20) || null,
+    notes: str(body.notes, 500) || null,
+    enabled: requestedPublic ?? legacyEnabled ?? true,
+    is_public_selectable: requestedPublic ?? legacyEnabled ?? true,
+    is_active_for_router: requestedRouter ?? true,
+  };
+  let rows: ProviderRow[] = [];
+  try {
+    rows = await sbJson<ProviderRow[]>(env, "providers", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify([poolRow]),
+    });
+  } catch (error) {
+    // Pre-0011 deployments without the pool columns: fall back to the legacy shape.
+    if (!mentionsMissingPoolColumn(error)) throw error;
+    const { is_public_selectable: _pub, is_active_for_router: _router, ...legacyRow } = poolRow;
+    rows = await sbJson<ProviderRow[]>(env, "providers", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify([legacyRow]),
+    });
+  }
   const provider = rows[0];
   if (!provider) return jsonError(request, env, 500, "Could not create the provider.");
 
@@ -286,13 +359,34 @@ async function updateProvider(request: Request, env: AdminEnv, id: string): Prom
   if (typeof body.color === "string") patch.color = str(body.color, 20) || null;
   if (typeof body.notes === "string") patch.notes = str(body.notes, 500) || null;
   const enabled = bool(body.enabled);
-  if (enabled !== undefined) patch.enabled = enabled;
+  if (enabled !== undefined) {
+    patch.enabled = enabled;
+    patch.is_public_selectable = enabled; // keep legacy flag mirrored
+  }
+  const isPublicSelectable = bool(body.isPublicSelectable);
+  if (isPublicSelectable !== undefined) {
+    patch.is_public_selectable = isPublicSelectable;
+    patch.enabled = isPublicSelectable; // every legacy reader follows the same flag
+  }
+  const isActiveForRouter = bool(body.isActiveForRouter);
+  if (isActiveForRouter !== undefined) patch.is_active_for_router = isActiveForRouter;
 
-  const rows = await sbJson<ProviderRow[]>(env, `providers?id=${eq(id)}`, {
-    method: "PATCH",
-    headers: { Prefer: "return=representation" },
-    body: JSON.stringify(patch),
-  });
+  let rows: ProviderRow[] = [];
+  try {
+    rows = await sbJson<ProviderRow[]>(env, `providers?id=${eq(id)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(patch),
+    });
+  } catch (error) {
+    if (!mentionsMissingPoolColumn(error)) throw error;
+    const { is_public_selectable: _pub, is_active_for_router: _router, last_health_status: _s, last_health_latency_ms: _l, last_health_checked_at: _c, ...legacyPatch } = patch as Record<string, unknown>;
+    rows = await sbJson<ProviderRow[]>(env, `providers?id=${eq(id)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(legacyPatch),
+    });
+  }
   const provider = rows[0];
   if (!provider) return jsonError(request, env, 500, "Could not update the provider.");
   await broadcastCatalogChange(env);
@@ -352,6 +446,155 @@ async function removeKey(request: Request, env: AdminEnv, providerId: string, ke
   await broadcastCatalogChange(env);
   const rows = await listProviderKeys(env, providerId);
   return json(request, env, { provider: summarizeProvider(provider, rows) });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pre-save live verification (POST /api/admin/providers/verify)              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Ultra-light live check the admin panel runs BEFORE persisting a provider:
+ * a 1-token probe against the provider with the would-be credentials. Returns
+ * 🟢/🟡/🔴 plus the upstream key-health detail; nothing is written to the
+ * catalog. When `providerId` refers to an existing provider the health stamp
+ * is persisted (best-effort) and an `admin_audit_logs` row is recorded.
+ */
+async function verifyProvider(request: Request, env: AdminEnv): Promise<Response> {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok || !isObject(parsed.value)) return jsonError(request, env, 400, "Invalid request body.");
+  const body = parsed.value;
+
+  const providerId = str(body.providerId, 80).trim() || null;
+  const existing = providerId ? await getProvider(env, providerId) : null;
+  if (providerId && !existing) return jsonError(request, env, 404, "Provider not found.");
+
+  const format = str(body.apiFormat, 20) || existing?.api_format || "openai";
+  if (!["openai", "anthropic", "gemini", "custom"].includes(format)) {
+    return jsonError(request, env, 400, "Unsupported API format.");
+  }
+  const baseInput = str(body.baseUrl, 500).trim() || existing?.base_url || "";
+  const baseCheck = validateProviderBaseUrl(baseInput, format as ProviderFormat);
+  if (!baseCheck.ok) return jsonError(request, env, 400, baseCheck.message);
+  const baseUrl = baseCheck.url.toString().replace(/\/+$/, "");
+
+  const authHeader =
+    str(body.authHeader, 80).trim() ||
+    existing?.auth_header ||
+    (format === "anthropic" ? "x-api-key" : format === "gemini" ? "x-goog-api-key" : "Authorization");
+  const authPrefix =
+    body.authPrefix === undefined || body.authPrefix === null
+      ? existing?.auth_prefix ?? (format === "anthropic" || format === "gemini" ? "" : "Bearer ")
+      : str(body.authPrefix, 40);
+  const extraHeaders = isObject(body.extraHeaders)
+    ? body.extraHeaders
+    : (existing?.extra_headers ?? {});
+
+  // Inline (pre-save) keys win; otherwise probe the stored keys of the provider.
+  const inlineKeys = Array.isArray(body.keys)
+    ? body.keys.map((entry) => str(entry, 500).trim()).filter(Boolean).slice(0, 5)
+    : [];
+  const plainKeys = [...inlineKeys];
+  if (plainKeys.length === 0 && existing) {
+    const rows = (await listProviderKeys(env, existing.id)).filter((key) => key.enabled).slice(0, 5);
+    const master = (env.MASTER_ENCRYPTION_KEY ?? "").trim();
+    if (master) {
+      for (const row of rows) {
+        try {
+          plainKeys.push(await decryptSecret(master, row.ciphertext));
+        } catch {
+          // Skip unreadable keys; the remaining ones decide the badge.
+        }
+      }
+    }
+  }
+  if (plainKeys.length === 0) {
+    return jsonError(request, env, 400, "Add at least one API key to verify the connection.", "no_key");
+  }
+
+  const started = Date.now();
+  let best: ProviderInspectResult | null = null;
+  for (const key of plainKeys) {
+    let res: ProviderInspectResult | null = null;
+    try {
+      res = await inspectProvider({
+        baseUrl,
+        apiKey: key,
+        format: format as ApiFormat,
+        authHeader: authHeader || undefined,
+        authPrefix: authPrefix ?? undefined,
+        extraHeaders: extraHeaders as Record<string, string>,
+        maxModels: 20,
+        verifyKeyLive: true,
+      });
+    } catch {
+      res = null;
+    }
+    if (!res) continue;
+    if (!best || (res.keyHealth.ok && !best.keyHealth.ok)) best = res;
+    if (res.keyHealth.ok && res.models.length > 0) break;
+  }
+
+  const testedAt = new Date().toISOString();
+  const keyHealth: ProviderInspectResult["keyHealth"] = best?.keyHealth ?? {
+    status: "unreachable",
+    ok: false,
+    latencyMs: null,
+    message: "The provider did not respond.",
+  };
+  const health = best
+    ? healthFromInspection(best)
+    : { status: "offline" as PoolHealth, latencyMs: Date.now() - started };
+
+  if (existing) {
+    try {
+      await sbJson(env, `providers?id=${eq(existing.id)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          last_health_status: health.status,
+          last_health_latency_ms: health.latencyMs,
+          last_health_checked_at: testedAt,
+        }),
+      });
+    } catch {
+      // Pre-0011 schema without the health columns — badge just won't persist.
+    }
+    void logAdminAudit(env, {
+      scope: "provider.verify",
+      level: health.status === "offline" ? "error" : health.status === "degraded" ? "warn" : "info",
+      providerId: existing.id,
+      message: keyHealth.message || "Provider verification finished.",
+      metadata: {
+        status: health.status,
+        latencyMs: health.latencyMs,
+        format,
+        baseUrl,
+        keyStatus: keyHealth.status,
+        httpStatus: keyHealth.httpStatus ?? null,
+      },
+    });
+  }
+
+  return json(request, env, {
+    status: health.status,
+    latencyMs: health.latencyMs,
+    testedAt,
+    message: keyHealth.message,
+    keyHealth,
+    summary: best?.summary ?? {
+      totalModels: 0,
+      freeCount: 0,
+      paidCount: 0,
+      unknownCount: 0,
+      modelsLatencyMs: null,
+      chatLatencyMs: null,
+    },
+    models: (best?.models ?? []).slice(0, 20).map((model) => ({
+      id: model.id,
+      displayName: model.displayName,
+      tier: model.tier,
+    })),
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1160,6 +1403,10 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise
 
   try {
     const [first, id, third, fourth] = parts;
+
+    if (first === "providers" && id === "verify" && !third && method === "POST") {
+      return await verifyProvider(request, env);
+    }
 
     if (first === "diagnostics" && method === "GET") {
       return await diagnostics(request, env, gate.authMode);

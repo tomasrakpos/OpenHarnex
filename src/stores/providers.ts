@@ -10,6 +10,13 @@ import { uid } from "@/lib/id";
 import { useRoutersStore } from "@/stores/routers";
 import type { AIModel, ApiFormat, ErrorKind, PingResult, PricingClass, Provider } from "@/lib/types";
 
+/** Best-effort: mirror a freshly saved API key into the account's server vault (no-op for guests). */
+function mirrorKeyInBackground(provider: Provider, apiKey: string): void {
+  void import("@/lib/accountSync")
+    .then(({ mirrorProviderKeyToServer }) => mirrorProviderKeyToServer(provider, apiKey))
+    .catch(() => undefined);
+}
+
 export interface ProviderDraft {
   name: string;
   baseUrl: string;
@@ -131,6 +138,7 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
       provider.hasKey = true;
     }
     await db.providers.put(provider);
+    if (apiKey) mirrorKeyInBackground(provider, apiKey);
     set((state) => ({ providers: [...state.providers, provider] }));
     return provider;
   },
@@ -156,6 +164,7 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
       next.hasKey = true;
     }
     await db.providers.put(next);
+    if (apiKey) mirrorKeyInBackground(next, apiKey);
     set((state) => ({ providers: state.providers.map((p) => (p.id === id ? next : p)) }));
   },
 
@@ -192,6 +201,7 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
       if (key) {
         await saveProviderKey(copy.id, key);
         copy.hasKey = true;
+        mirrorKeyInBackground(copy, key);
       }
     } catch {
       // vault locked — duplicate config only

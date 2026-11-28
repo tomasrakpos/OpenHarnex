@@ -13,7 +13,7 @@ interface CatalogRow {
   pricing?: string | null;
   upstream_verified: boolean;
   site_paid?: boolean;
-  providers: { enabled: boolean } | null;
+  providers: { enabled?: boolean; is_public_selectable?: boolean | null } | null;
 }
 
 export interface PublicModel {
@@ -56,22 +56,36 @@ export async function handleModels(request: Request, env: ModelsEnv = {}): Promi
       }),
     });
   }
+  // Public picker visibility: `providers.is_public_selectable` (migration 0011).
+  // Router availability is intentionally NOT consulted here — a provider can be
+  // hidden from users while remaining active for the router failover chain.
+  // Any failure (e.g. pre-0011 schema without the column) falls back to the
+  // legacy `enabled` flag so the catalog never breaks.
+  const baseSelect =
+    "catalog_models?select=id,display_name,context_window,capabilities,tier,pricing,upstream_verified,site_paid,providers!inner";
   try {
     rows = await sbJson<CatalogRow[]>(
       env,
-      "catalog_models?select=id,display_name,context_window,capabilities,tier,pricing,upstream_verified,site_paid,providers!inner(enabled)&enabled=eq.true&upstream_verified=eq.true&providers.enabled=eq.true&order=display_name.asc",
+      `${baseSelect}(is_public_selectable)&enabled=eq.true&upstream_verified=eq.true&providers.is_public_selectable=eq.true&order=display_name.asc`,
     );
   } catch {
     try {
       rows = await sbJson<CatalogRow[]>(
         env,
-        "catalog_models?select=id,display_name,context_window,capabilities,tier,upstream_verified,site_paid,providers!inner(enabled)&enabled=eq.true&upstream_verified=eq.true&providers.enabled=eq.true&order=display_name.asc",
+        `${baseSelect}(enabled)&enabled=eq.true&upstream_verified=eq.true&providers.enabled=eq.true&order=display_name.asc`,
       );
     } catch {
-      rows = await sbJson<CatalogRow[]>(
-        env,
-        "catalog_models?select=id,display_name,context_window,capabilities,tier,upstream_verified,providers!inner(enabled)&enabled=eq.true&upstream_verified=eq.true&providers.enabled=eq.true&order=display_name.asc",
-      );
+      try {
+        rows = await sbJson<CatalogRow[]>(
+          env,
+          "catalog_models?select=id,display_name,context_window,capabilities,tier,upstream_verified,site_paid,providers!inner(enabled)&enabled=eq.true&upstream_verified=eq.true&providers.enabled=eq.true&order=display_name.asc",
+        );
+      } catch {
+        rows = await sbJson<CatalogRow[]>(
+          env,
+          "catalog_models?select=id,display_name,context_window,capabilities,tier,upstream_verified,providers!inner(enabled)&enabled=eq.true&upstream_verified=eq.true&providers.enabled=eq.true&order=display_name.asc",
+        );
+      }
     }
   }
 

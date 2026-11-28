@@ -19,6 +19,13 @@ export interface ProviderRow {
   color: string | null;
   notes: string | null;
   enabled: boolean;
+  /** 0011: independent visibility controls (undefined on pre-0011 schemas). */
+  is_public_selectable?: boolean | null;
+  is_active_for_router?: boolean | null;
+  /** 0011: persisted live-health stamp from the admin verify probe. */
+  last_health_status?: "online" | "degraded" | "offline" | null;
+  last_health_latency_ms?: number | null;
+  last_health_checked_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -169,7 +176,12 @@ export async function callWithRotation(
   keys: ProviderKeyRow[],
   build: (apiKey: string) => Promise<{ url: string; init: RequestInit }>,
   log: (line: string) => void = () => undefined,
+  options?: { timeoutMs?: number },
 ): Promise<RotationOutcome> {
+  const timeoutMs =
+    options && Number.isFinite(options.timeoutMs) && (options.timeoutMs as number) > 0
+      ? Math.floor(options.timeoutMs as number)
+      : 45_000;
   const healthy = keys
     .filter((key) => key.enabled && keyStatus(key) === "ok")
     .sort((a, b) => a.fail_count - b.fail_count || a.created_at.localeCompare(b.created_at));
@@ -209,7 +221,7 @@ export async function callWithRotation(
 
     let response: Response;
     try {
-      response = await safeFetch(new URL(request.url), request.init, { timeoutMs: 45_000 });
+      response = await safeFetch(new URL(request.url), request.init, { timeoutMs });
     } catch (err) {
       const isTimeout =
         err instanceof Error &&
@@ -236,7 +248,7 @@ export async function callWithRotation(
         if (/stream_options|extra_forbidden|unrecognized|unknown field|additional properties/i.test(preview)) {
           try {
             await response.body?.cancel().catch(() => undefined);
-            response = await safeFetch(new URL(request.url), stripped, { timeoutMs: 45_000 });
+            response = await safeFetch(new URL(request.url), stripped, { timeoutMs });
           } catch {
             // Fall through to standard error handling below.
           }

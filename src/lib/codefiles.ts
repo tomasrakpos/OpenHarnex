@@ -138,7 +138,11 @@ function blocksToVirtualFiles(blocks: CodeBlock[]): VirtualFile[] {
   const used = new Map<string, number>();
   const files: VirtualFile[] = [];
   blocks.forEach((block, index) => {
-    let path = (block.filename ?? DEFAULT_NAMES[block.language] ?? `snippet-${index + 1}.txt`).replace(/^\.?\//, "");
+    // A fence with no language info (or `text`) that is plainly an HTML document
+    // is HTML — the preview must be able to mount it as index.html.
+    const htmlish = block.language === "text" && /<!doctype html|<html[\s>]/i.test(block.content);
+    const effective = htmlish ? { ...block, language: "html" } : block;
+    let path = (effective.filename ?? DEFAULT_NAMES[effective.language] ?? `snippet-${index + 1}.txt`).replace(/^\.?\//, "");
     if (used.has(path)) {
       const next = (used.get(path) ?? 1) + 1;
       used.set(path, next);
@@ -147,13 +151,39 @@ function blocksToVirtualFiles(blocks: CodeBlock[]): VirtualFile[] {
     } else {
       used.set(path, 1);
     }
-    files.push({ path, language: block.language, content: block.content });
+    files.push({ path, language: effective.language, content: effective.content });
   });
   return files;
 }
 
+/**
+ * Salvages a raw HTML document that the model emitted WITHOUT fences:
+ * from the first `<!doctype html`/`<html` to the last `</html>` (or end of
+ * the message when the reply was truncated). Returns null when no document
+ * marker exists.
+ */
+function extractRawHtmlDocument(markdown: string): string | null {
+  const lower = markdown.toLowerCase();
+  const doctype = lower.indexOf("<!doctype html");
+  const htmlTag = lower.indexOf("<html");
+  let start = -1;
+  if (doctype >= 0 && (htmlTag < 0 || doctype <= htmlTag)) start = doctype;
+  else if (htmlTag >= 0) start = htmlTag;
+  if (start < 0) return null;
+  const end = lower.lastIndexOf("</html>");
+  const doc = end > start ? markdown.slice(start, end + 7) : markdown.slice(start);
+  return doc.trim().length >= 80 ? doc : null;
+}
+
 export function extractProjectFiles(markdown: string): VirtualFile[] {
-  return blocksToVirtualFiles(extractCodeBlocks(markdown));
+  // A reply that was truncated mid-build (e.g. output token limit) ends inside
+  // an unterminated fence: salvage the in-progress file so the preview still
+  // mounts the latest project state instead of showing "nothing to preview".
+  const files = extractStreamingProjectFiles(markdown).files;
+  if (files.length > 0) return files;
+  // The model emitted a bare HTML document without any fences at all.
+  const raw = extractRawHtmlDocument(markdown);
+  return raw ? [{ path: "index.html", language: "html", content: raw }] : [];
 }
 
 /**

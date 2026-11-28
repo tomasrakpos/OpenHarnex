@@ -641,9 +641,38 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       set({ signedIn: false, devMockSession: false, user: null, profile: null, tokens: [], guest: false });
       return;
     }
+    // Flush pending local work to the account, then wipe the browser copy —
+    // the account's data lives on the server and comes back on next sign-in.
+    // If anything is still unsynced (offline, server unreachable, push
+    // rejected — or we simply cannot tell), the wipe below would destroy it
+    // silently: ask the user first.
+    let unsynced: number | null = 0;
+    try {
+      const { flushAccountSyncBeforeWipe, getSyncEngine } = await import("@/lib/accountSync");
+      await flushAccountSyncBeforeWipe();
+      const pending = getSyncEngine().pendingCounts();
+      unsynced = pending.dirty + pending.tombstones + pending.queuedBlobs;
+    } catch {
+      unsynced = null; // cannot tell whether everything made it — assume not
+    }
+    if (unsynced === null || unsynced > 0) {
+      const { translate } = await import("@/lib/i18n");
+      const { useSettingsStore } = await import("@/stores/settings");
+      const lang = useSettingsStore.getState().settings.lang;
+      if (typeof window !== "undefined" && !window.confirm(translate(lang, "auth.unsyncedConfirm"))) {
+        return; // stay signed in; the user chose not to lose data
+      }
+    }
+    try {
+      const { wipeBrowserWorkspace } = await import("@/lib/ownerData");
+      await wipeBrowserWorkspace();
+    } catch {
+      // Continue with sign-out regardless.
+    }
     const supabase = await getSupabaseAsync();
     await supabase?.auth.signOut();
     setGuestFlag(false);
     set({ signedIn: false, devMockSession: false, user: null, profile: null, tokens: [], guest: false });
+    window.location.assign("/");
   },
 }));

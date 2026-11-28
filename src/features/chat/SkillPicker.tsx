@@ -8,7 +8,7 @@ import {
   Gamepad2,
   Globe,
   MessageCircle,
-  Sparkles,
+  Shapes,
 } from "lucide-react";
 import * as React from "react";
 import { GlassButton } from "@/components/ui/glass-button";
@@ -41,7 +41,7 @@ export function SkillIcon({
     case "deep_thinking":
       return <Brain size={size} strokeWidth={1.75} aria-hidden="true" />;
     case "other":
-      return <Sparkles size={size} strokeWidth={1.75} aria-hidden="true" />;
+      return <Shapes size={size} strokeWidth={1.75} aria-hidden="true" />;
     case "auto":
     default:
       return <Compass size={size} strokeWidth={1.75} aria-hidden="true" />;

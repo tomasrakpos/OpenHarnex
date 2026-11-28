@@ -154,6 +154,13 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   const started = performance.now();
   let firstTokenMs: number | undefined;
 
+  // Idempotency key for this send: the server reuses the reservation when the
+  // exact same request is retried, so credits can never be held/charged twice.
+  const requestId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : undefined;
+
   const requestBody = JSON.stringify({
     model: options.modelId,
     ...(options.routerId ? { routerId: options.routerId } : {}),
@@ -176,6 +183,7 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
         "Content-Type": "application/json",
         Accept: "text/event-stream",
         Authorization: `Bearer ${accessToken}`,
+        ...(requestId ? { "x-request-id": requestId } : {}),
       },
       body: requestBody,
       signal: controller.signal,
@@ -206,7 +214,14 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     options.signal.removeEventListener("abort", onAbort);
     const payload = (await response.json().catch(() => null)) as ErrorPayload | null;
     const kind = classifyHttpStatus(response.status);
-    const err = makeApiError(kind, payload?.error?.message || messageFor(response.status), response.status) as ApiError & {
+    const code = payload?.error?.code;
+    // Failover-exhaustion / model-gone codes surface as one calm localized
+    // sentence — never the raw upstream/gateway wording.
+    const localized =
+      code === "model_unavailable" || code === "router_failover_exhausted"
+        ? "error.modelUnavailable"
+        : payload?.error?.message || messageFor(response.status);
+    const err = makeApiError(kind, localized, response.status) as ApiError & {
       code?: string;
     };
     err.code = payload?.error?.code;

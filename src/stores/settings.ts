@@ -31,6 +31,11 @@ export function applyDocumentTheme(settings: Settings): void {
   root.dir = "ltr";
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0716" : "#f6f7fb");
+  try {
+    window.localStorage.setItem("oh-theme", theme);
+  } catch {
+    // private mode etc. — pre-paint simply falls back to the default.
+  }
 }
 
 interface SettingsState {
@@ -51,10 +56,11 @@ interface SettingsState {
 }
 
 let mediaListenerAttached = false;
+let vaultSubscribed = false;
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   settings: {
-    theme: "dark",
+    theme: "light",
     lang: "en",
     showBackground: true,
     proxyUrl: "",
@@ -79,10 +85,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ settings, ready: true });
     const status = await initVault(settings.encryption);
     set({ locked: status.locked, vaultMode: status.mode });
-    subscribeVault(() => {
-      const next = vaultStatus();
-      set({ locked: next.locked, vaultMode: next.mode });
-    });
+    // load() may be called repeatedly (e.g. after every sync pull); only
+    // subscribe once or the Set of vault listeners grows without bound.
+    if (!vaultSubscribed) {
+      vaultSubscribed = true;
+      subscribeVault(() => {
+        const next = vaultStatus();
+        set({ locked: next.locked, vaultMode: next.mode });
+      });
+    }
     if (!mediaListenerAttached && typeof window !== "undefined") {
       mediaListenerAttached = true;
       window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {

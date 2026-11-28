@@ -270,6 +270,37 @@ export default function HalftoneFlowHero({
     const U = { res: u("uRes"), time: u("uTime"), mouse: u("uMouse"), hover: u("uHover"), intro: u("uIntro"), cell: u("uCell"), ground: u("uGround"), flow: u("uFlow"), hot: u("uHot") }
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
+    // Adaptive tier: on the Low tier, any open drawer/dialog pauses the canvas.
+    const lowTier = () => document.documentElement.dataset.perfTier === "low"
+    let overlayOpen = false
+    const overlaySelectors = [
+      "[role='dialog'][data-state='open']",
+      "[role='alertdialog'][data-state='open']",
+      "[data-state='open'].sheet",
+      ".ppc-slash",
+    ]
+    const checkOverlay = () => {
+      if (!lowTier()) return false
+      try {
+        return overlaySelectors.some((sel) => document.querySelector(sel))
+      } catch {
+        return false
+      }
+    }
+    const overlayObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            const next = checkOverlay()
+            if (next !== overlayOpen) {
+              overlayOpen = next
+              sync()
+            }
+          })
+        : null
+    if (overlayObserver) {
+      overlayObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state"] })
+      overlayOpen = checkOverlay()
+    }
     // Measured on init and resize only; the frame loop reads these numbers.
     const size = { w: 1, h: 1, left: 0, top: 0, dpr: 1 }
     const pointer = { x: 0, y: 0, tx: 0, ty: 0, hover: 0, thover: 0 }
@@ -321,7 +352,7 @@ export default function HalftoneFlowHero({
       raf = running ? requestAnimationFrame(loop) : 0
     }
     const sync = () => {
-      const want = onScreen && !document.hidden && !reduce.matches
+      const want = onScreen && !document.hidden && !reduce.matches && !overlayOpen
       if (want && !running) {
         running = true
         last = performance.now()
@@ -366,6 +397,7 @@ export default function HalftoneFlowHero({
     return () => {
       running = false
       cancelAnimationFrame(raf)
+      overlayObserver?.disconnect()
       ro.disconnect()
       io.disconnect()
       document.removeEventListener("visibilitychange", sync)

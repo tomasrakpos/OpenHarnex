@@ -1790,6 +1790,133 @@
         "strategy",
         "tradeoffs"
       ]
+    },
+    "shadcn-ui-patterns": {
+      "category": "website",
+      "priority": 6,
+      "tags": [
+        "shadcn",
+        "ui",
+        "radix",
+        "dialog",
+        "sheet",
+        "dropdown",
+        "tabs",
+        "card",
+        "button",
+        "a11y",
+        "accessibility",
+        "component",
+        "react",
+        "website"
+      ]
+    },
+    "sonner-feedback-and-loading": {
+      "category": "website",
+      "priority": 7,
+      "tags": [
+        "sonner",
+        "toast",
+        "notification",
+        "feedback",
+        "loading",
+        "skeleton",
+        "empty-state",
+        "spinner",
+        "shimmer",
+        "ux",
+        "website",
+        "react"
+      ]
+    },
+    "framer-motion-delight": {
+      "category": "website",
+      "priority": 8,
+      "tags": [
+        "framer-motion",
+        "motion",
+        "animation",
+        "transition",
+        "spring",
+        "animate-presence",
+        "micro-interaction",
+        "hover",
+        "accordion",
+        "website",
+        "react"
+      ]
+    },
+    "arcade-game-loops": {
+      "category": "game",
+      "priority": 3,
+      "engine": "web",
+      "core": true,
+      "tags": [
+        "game",
+        "arcade",
+        "loop",
+        "raf",
+        "requestanimationframe",
+        "canvas",
+        "fps",
+        "delta-time",
+        "keyboard",
+        "arrow",
+        "wasd",
+        "touch",
+        "d-pad",
+        "localstorage",
+        "highscore",
+        "pause",
+        "replay"
+      ]
+    },
+    "web-audio-procedural-sound": {
+      "category": "game",
+      "priority": 4,
+      "engine": "web",
+      "core": true,
+      "tags": [
+        "game",
+        "audio",
+        "sound",
+        "sfx",
+        "web-audio",
+        "audiocontext",
+        "oscillator",
+        "jump",
+        "hit",
+        "score",
+        "game-over",
+        "click",
+        "sound-effect",
+        "arcade"
+      ]
+    },
+    "import-safeguard-and-self-healing": {
+      "category": "chat",
+      "priority": 5,
+      "extraCategories": [
+        "website",
+        "game",
+        "deep_thinking"
+      ],
+      "tags": [
+        "code",
+        "import",
+        "dependency",
+        "require",
+        "package",
+        "error",
+        "fix",
+        "repair",
+        "self-healing",
+        "safeguard",
+        "build",
+        "compile",
+        "bug",
+        "typescript"
+      ]
     }
   }
 }

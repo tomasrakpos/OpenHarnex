@@ -137,7 +137,9 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
     ];
 
     const eligible = filterFreeEligibleModels(candidates);
-    expect(eligible.map((m) => m.id)).toEqual(["m-free-2", "m-free-1"]);
+    // Spec 4.2: hiding the provider from the picker must NOT remove it from
+    // routers — the router keeps drawing the connection from it.
+    expect(eligible.map((m) => m.id)).toEqual(["m-free-2", "m-free-1", "m-prov-off"]);
     expect(eligible.some((m) => m.pricing === "paid" || m.pricing === "unknown")).toBe(false);
   });
 

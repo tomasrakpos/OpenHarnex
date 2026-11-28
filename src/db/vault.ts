@@ -40,13 +40,20 @@ function requireKey(): CryptoKey {
 
 /** Prepare encryption for the session. Device mode auto-unlocks with a non-extractable key. */
 export async function initVault(mode: VaultMode): Promise<{ locked: boolean; mode: VaultMode }> {
-  state.mode = mode;
-  state.initialized = true;
   if (mode === "passphrase") {
+    // Idempotent: a repeated init (e.g. settings reload after a sync pull)
+    // must not re-lock a vault the user already unlocked this session.
+    if (state.initialized && state.mode === "passphrase") {
+      return { locked: state.key === null, mode };
+    }
+    state.mode = mode;
+    state.initialized = true;
     state.key = null;
     notify();
     return { locked: true, mode };
   }
+  state.mode = mode;
+  state.initialized = true;
   const row = await db.meta.get("deviceKey");
   let key = row?.v as CryptoKey | undefined;
   if (!key || !(key instanceof CryptoKey)) {
