@@ -29,7 +29,10 @@ describe("BYOK vs Admin Panel credit drain guard", () => {
   });
 
   it("sets consumesCredits across all 4 streaming branches in src/stores/chats.ts", () => {
-    const chatsSrc = fs.readFileSync(path.join(ROOT, "src/stores/chats.ts"), "utf8");
+    const chatsSrc = fs
+      .readFileSync(path.join(ROOT, "src/stores/chats.ts"), "utf8")
+      // Normalise CRLF so the multi-line assertions below work on Windows too.
+      .replace(/\r\n/g, "\n");
     // 1) SERVER_PROVIDER_ID & DEMO_PROVIDER_ID -> consumesCredits: true
     const trueMatches = chatsSrc.match(/consumesCredits:\s*true/g) ?? [];
     expect(trueMatches.length).toBe(2);
