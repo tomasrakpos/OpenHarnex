@@ -10,12 +10,13 @@ import {
 import { PROVIDER_PRESETS, presetById } from "@/data/presets";
 import { listModels } from "@/lib/chatClient";
 import { detectFormat } from "@/lib/detect";
+import { isOpenRouterHost, isServerOnlyCorsHost, sanitizeApiKey } from "@/lib/http";
 import { normalizeBaseUrl } from "@/lib/normalize";
 import {
   inspectProviderEndpoint,
   type InspectedModelInfo,
 } from "@/lib/providerInspectClient";
-import { suggestedMeta } from "@/lib/registry";
+import { resolveTier, suggestedMeta } from "@/lib/registry";
 import {
   prettyModelName,
   useProvidersStore,
@@ -71,7 +72,8 @@ export function ProviderWizard() {
 
   const resolveKey = React.useCallback(
     async (apiKey: string): Promise<string> => {
-      if (apiKey) return apiKey;
+      const cleaned = sanitizeApiKey(apiKey);
+      if (cleaned) return cleaned;
       if (editing?.id) {
         try {
           return (await getKey(editing.id)) ?? "";
@@ -96,7 +98,7 @@ export function ProviderWizard() {
         auth,
         extraHeaders: preset?.extraHeaders ?? {},
         timeoutMs: Math.max(5, draft.timeout || 45) * 1000,
-        useProxy: preset?.useProxy ?? false,
+        useProxy: preset?.useProxy ?? isServerOnlyCorsHost(baseUrl),
         enabled: true,
         favorite: false,
         order: 0,
@@ -179,10 +181,42 @@ export function ProviderWizard() {
       const provider = tempProvider(draft, draft.format, normalizedUrl, key);
       const list = await listModels(provider, key, proxyUrl);
       setDetected({ format: draft.format, baseUrl: normalizedUrl });
-      return list.map((model) => {
+      const openRouter = isOpenRouterHost(normalizedUrl);
+      const fallbackMap = new Map<string, InspectedModelInfo>();
+      const mapped = list.map((model) => {
         const meta = suggestedMeta(model.id, { baseUrl: normalizedUrl });
-        return { id: model.id, tier: isLocal ? "free" : meta.tier };
+        const explicitFreeTag = /(?::free|\/free|-free)$/i.test(model.id) || model.id.toLowerCase().includes(":free");
+        const tier = isLocal
+          ? ("free" as const)
+          : openRouter
+            ? (explicitFreeTag ? ("free" as const) : ("paid" as const))
+            : resolveTier({
+                modelId: model.id,
+                pricing: model.pricing ?? meta.pricing,
+                provider: { baseUrl: normalizedUrl },
+              });
+        const info: InspectedModelInfo = {
+          id: model.id,
+          displayName: model.name || prettyModelName(model.id),
+          contextWindow: model.contextWindow ?? meta.contextWindow,
+          capabilities: meta.capabilities,
+          tier,
+          tierSource: model.pricing ? "pricing_metadata" : explicitFreeTag ? "model_tag" : "provider_policy",
+          pricingClass: tier,
+          ...(model.pricing ? { pricing: model.pricing } : {}),
+        };
+        fallbackMap.set(model.id, info);
+        return {
+          id: model.id,
+          displayName: info.displayName,
+          tier,
+          tierSource: info.tierSource,
+          contextWindow: info.contextWindow,
+          capabilities: info.capabilities,
+        };
       });
+      inspectedModelsRef.current = fallbackMap;
+      return mapped;
     },
     [editing?.apiFormat, editing?.id, models, proxyUrl, resolveKey, tempProvider],
   );
@@ -207,7 +241,9 @@ export function ProviderWizard() {
         auth,
         extraHeaders: keepCustom ? editing?.extraHeaders ?? {} : preset?.extraHeaders ?? {},
         timeoutMs: Math.max(5, draft.timeout || 45) * 1000,
-        useProxy: keepCustom ? editing?.useProxy ?? false : preset?.useProxy ?? false,
+        useProxy: keepCustom
+          ? editing?.useProxy ?? isServerOnlyCorsHost(baseUrl)
+          : preset?.useProxy ?? isServerOnlyCorsHost(baseUrl),
         icon: keepCustom ? editing?.icon : preset?.icon,
         color: keepCustom ? editing?.color : preset?.color,
         notes: undefined,

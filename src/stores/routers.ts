@@ -271,6 +271,7 @@ interface RoutersState {
   toggleLocalRouter: (id: string, enabled: boolean) => Promise<void>;
   deleteLocalRouter: (id: string) => Promise<void>;
   syncProviderDeleted: (providerId: string) => Promise<void>;
+  reset: () => void;
 }
 
 let pollTimer: number | null = null;
@@ -517,6 +518,10 @@ export const useRoutersStore = create<RoutersState>((set, get) => ({
       set({ localRouters: next });
       await saveLocalRouters(next);
     }
+  },
+
+  reset: () => {
+    set({ publicRouters: [], localRouters: [], loaded: false, loading: false });
   },
 }));
 

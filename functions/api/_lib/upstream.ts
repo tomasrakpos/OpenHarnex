@@ -58,26 +58,69 @@ export function authHeadersFor(provider: ProviderRow, key: string): Record<strin
   return headerValue(provider, key);
 }
 
+const INVISIBLE_KEY_CHARS = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+export function sanitizeUpstreamApiKey(rawKey: string, prefix?: string | null): string {
+  if (!rawKey) return "";
+  let cleaned = rawKey.replace(INVISIBLE_KEY_CHARS, "").trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  const scheme = (prefix ?? "").trim();
+  if (scheme && /^[A-Za-z0-9_-]+$/.test(scheme)) {
+    const dupRe = new RegExp(`^${scheme}\\s+`, "i");
+    while (dupRe.test(cleaned)) {
+      cleaned = cleaned.replace(dupRe, "").trim();
+    }
+  } else if (/^bearer\s+/i.test(cleaned) && (!prefix || /bearer/i.test(prefix))) {
+    cleaned = cleaned.replace(/^bearer\s+/i, "").trim();
+  }
+  return cleaned;
+}
+
+function isOpenRouterBaseUrl(baseUrl?: string | null): boolean {
+  if (!baseUrl) return false;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return /(?:^|\/\/)(?:[\w-]+\.)?openrouter\.ai(?:\/|$)/i.test(baseUrl);
+  }
+}
+
 export function formatAuthHeaderValue(prefix: string | null | undefined, key: string): string {
+  const cleanKey = sanitizeUpstreamApiKey(key, prefix);
   const rawPrefix = prefix ?? "";
-  if (!rawPrefix) return key;
+  if (!rawPrefix) return cleanKey;
   // Ensure a space after word-style schemes like "Bearer" or "Token" when the
   // trailing space was accidentally omitted (e.g. "Bearer" -> "Bearer sk-...").
-  if (/[A-Za-z0-9]$/.test(rawPrefix) && !/^\s/.test(key)) {
-    return `${rawPrefix} ${key}`;
+  if (/[A-Za-z0-9]$/.test(rawPrefix) && cleanKey && !/^\s/.test(cleanKey)) {
+    return `${rawPrefix} ${cleanKey}`;
   }
-  return `${rawPrefix}${key}`;
+  return `${rawPrefix}${cleanKey}`;
 }
 
 function headerValue(provider: ProviderRow, key: string, stream = false): Record<string, string> {
+  const openRouterHeaders: Record<string, string> = {};
+  if (isOpenRouterBaseUrl(provider.base_url)) {
+    const existingKeys = Object.keys(provider.extra_headers ?? {}).map((k) => k.toLowerCase());
+    if (!existingKeys.includes("http-referer")) openRouterHeaders["HTTP-Referer"] = "https://openharnex.app";
+    if (!existingKeys.includes("x-title")) openRouterHeaders["X-Title"] = "OpenHarnex";
+  }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: stream ? "text/event-stream, application/json" : "application/json",
     ...(stream ? { "Accept-Encoding": "identity" } : {}),
+    ...openRouterHeaders,
     ...(provider.extra_headers ?? {}),
   };
-  if (provider.auth_header) {
-    headers[provider.auth_header] = formatAuthHeaderValue(provider.auth_prefix, key);
+  const cleanKey = sanitizeUpstreamApiKey(key, provider.auth_prefix);
+  if (provider.auth_header && cleanKey) {
+    headers[provider.auth_header] = formatAuthHeaderValue(provider.auth_prefix, cleanKey);
   }
   return headers;
 }
@@ -354,9 +397,12 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
     const first = (candidates[0] ?? {}) as { content?: { parts?: unknown[] }; finishReason?: string };
     const parts = first.content?.parts ?? [];
     const text = parts
-      .map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
-        ? ((part as { text: string }).text)
-        : ""))
+      .map((part) => {
+        if (!part || typeof part !== "object") return "";
+        const p = part as { text?: unknown; thought?: unknown };
+        if (p.thought === true) return "";
+        return typeof p.text === "string" ? p.text : "";
+      })
       .join("");
     const toolCalls: NormalizedToolCall[] = [];
     for (const part of parts) {

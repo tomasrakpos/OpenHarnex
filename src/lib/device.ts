@@ -43,11 +43,22 @@ export function isLowEndDevice(): boolean {
       return cachedLowEnd;
     }
     const cores = typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : 8;
+    const memory = nav.deviceMemory;
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent ?? "");
+
+    // Phase 10: Weak mobile hardware (< 4 GB RAM or < 4 CPU cores)
+    if (
+      isMobile &&
+      ((typeof memory === "number" && memory > 0 && memory < 4) || (cores > 0 && cores < 4))
+    ) {
+      cachedLowEnd = true;
+      return cachedLowEnd;
+    }
+
     if (cores > 0 && cores <= 4) {
       cachedLowEnd = true;
       return cachedLowEnd;
     }
-    const memory = nav.deviceMemory;
     if (typeof memory === "number" && memory > 0 && memory <= 2) {
       cachedLowEnd = true;
       return cachedLowEnd;

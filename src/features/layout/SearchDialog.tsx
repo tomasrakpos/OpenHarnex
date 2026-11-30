@@ -60,7 +60,10 @@ export function SearchDialog() {
           ) : !query.trim() ? (
             <p className="py-8 text-center text-[12px] text-[var(--faint)]">{t("chat.searchPlaceholder")}</p>
           ) : groups.length === 0 ? (
-            <p className="py-8 text-center text-[12px] text-[var(--faint)]">{t("chat.searchEmpty")}</p>
+            <div className="mx-auto my-6 flex max-w-xs flex-col items-center justify-center gap-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface-2)]/40 px-4 py-7 text-center">
+              <Search className="size-5 text-[var(--faint)]" />
+              <p className="text-[12.5px] font-medium text-foreground">{t("chat.searchEmpty")}</p>
+            </div>
           ) : (
             groups.map((group) => {
               const chat = group.chat;

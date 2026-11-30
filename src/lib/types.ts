@@ -201,6 +201,8 @@ export interface ElementEditContext {
   projectFiles?: ElementEditFileSnapshot[];
 }
 
+export type MessageStatus = "streaming" | "completed" | "error" | "interrupted";
+
 export interface Message {
   id: string;
   chatId: string;
@@ -209,6 +211,8 @@ export interface Message {
   reasoning?: string;
   parentId: string | null;
   attachments: string[];
+  /** Cloud/runtime lifecycle status (`streaming` | `completed` | `error` | `interrupted`). */
+  status?: MessageStatus;
   /** Hidden structured context for AI preview element edits (rendered only as a compact tag in chat). */
   editContext?: ElementEditContext;
   providerId?: string;
@@ -302,6 +306,24 @@ export interface ProjectVersion {
   messageId: string;
   label: string;
   files: VirtualFile[];
+  version?: number;
+  filePath?: string;
+  codeContent?: string;
+  previewType?: "react" | "html" | "game";
+  isCurrent?: boolean;
+  createdAt: number;
+}
+
+export interface ProjectArtifact {
+  id: string;
+  conversationId: string;
+  messageId: string | null;
+  version: number;
+  filePath: string;
+  codeContent: string;
+  files: VirtualFile[];
+  previewType: "react" | "html" | "game";
+  isCurrent: boolean;
   createdAt: number;
 }
 

@@ -1,5 +1,12 @@
 // Shared logic detect; change this helper here and update callers if its contract changes.
-import { classifyException, makeApiError, proxiedUrl, readJsonSafe, resolveProxyUrl } from "@/lib/http";
+import {
+  classifyException,
+  makeApiError,
+  proxiedUrl,
+  readJsonSafe,
+  resolveProxyUrl,
+  withSameOriginProxyInit,
+} from "@/lib/http";
 import { joinUrl, normalizeBaseUrl } from "@/lib/normalize";
 import { parseModelList } from "@/lib/chatClient";
 import type { ApiFormat, DetectionResult, ProbeStep } from "@/lib/types";
@@ -60,15 +67,16 @@ async function probe(
       cache: "no-store",
     };
     const proxy = resolveProxyUrl(opts.proxyUrl);
+    const pUrl = proxiedUrl(url, proxy);
     let response: Response;
     if (opts.useProxy) {
-      response = await fetch(proxiedUrl(url, proxy), init);
+      response = await fetch(pUrl, withSameOriginProxyInit(pUrl, init));
     } else {
       try {
         response = await fetch(url, init);
       } catch (err) {
         if (controller.signal.aborted || classifyException(err, false) !== "cors") throw err;
-        response = await fetch(proxiedUrl(url, proxy), init);
+        response = await fetch(pUrl, withSameOriginProxyInit(pUrl, init));
       }
     }
     step.status = response.status;

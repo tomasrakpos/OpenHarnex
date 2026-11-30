@@ -30,7 +30,6 @@ import {
   Redo2,
   RotateCcw,
   Droplets,
-  SquarePen,
   Strikethrough,
   Trash2,
   Underline,
@@ -38,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import * as React from "react";
+import { Logo } from "@/components/Logo";
 import { GlassButton } from "@/components/ui/glass-button";
 import { MenuFrame } from "@/components/ui/menu-frame";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -63,6 +63,7 @@ import type {
 } from "@/features/preview/previewBridge";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useSettingsStore } from "@/stores/settings";
 
 const GRADIENT_PRESETS: { name: string; from: string; to: string; angle: number }[] = [
   { name: "Violet", from: "#9b72ff", to: "#7c4dff", angle: 135 },
@@ -347,6 +348,226 @@ const ColorTriggerButton = React.memo(function ColorTriggerButton({
  * Docked AI Element Prompt Card inside <MenuFrame> — matches corner menu frame
  * and sits below the live preview so the selected element stays 100% visible.
  */
+const UTILITY_CLASS_RE =
+  /^(flex|inline-flex|grid|block|inline|hidden|relative|absolute|fixed|sticky|w-|h-|min-|max-|p-|px-|py-|pt-|pb-|pl-|pr-|m-|mx-|my-|mt-|mb-|ml-|mr-|gap-|space-|text-|font-|leading-|tracking-|bg-|from-|via-|to-|border|rounded|shadow|ring|items-|justify-|content-|self-|overflow-|z-|opacity-|transition|duration-|ease-|cursor-|select-|pointer-|shrink|grow|basis-|col-|row-|aspect-|object-|backdrop-|blur|translate-|scale-|rotate-|animate-)/;
+
+function resolveStudioTargetMeta(element: SelectedElementInfo): {
+  tag: string;
+  qualifier: string | null;
+  dims: string | null;
+  snippet: string | null;
+} {
+  const tag = (element.tag || "div").toLowerCase();
+  let qualifier: string | null = null;
+  if (element.id) {
+    qualifier = `#${element.id}`;
+  } else if (Array.isArray(element.classes)) {
+    const semantic = element.classes.find(
+      (c) =>
+        Boolean(c) &&
+        !c.includes("[") &&
+        !c.includes(":") &&
+        !c.includes("/") &&
+        !UTILITY_CLASS_RE.test(c),
+    );
+    if (semantic) qualifier = `.${semantic}`;
+  }
+  const rawW = Math.round(element.rect?.width || element.styles?.widthPx || 0);
+  const rawH = Math.round(element.rect?.height || element.styles?.heightPx || 0);
+  const dims = rawW > 0 && rawH > 0 ? `${rawW}×${rawH}` : null;
+  const cleanText = (element.text || "").replace(/\s+/g, " ").trim();
+  const snippet = cleanText ? cleanText.slice(0, 56) : null;
+  return { tag, qualifier, dims, snippet };
+}
+
+function StudioElementKindIcon({
+  tag,
+  className,
+}: {
+  tag: string;
+  className?: string;
+}) {
+  const normalized = tag.toLowerCase();
+  if (
+    normalized === "img" ||
+    normalized === "picture" ||
+    normalized === "svg" ||
+    normalized === "video" ||
+    normalized === "canvas"
+  ) {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={className}
+      >
+        <rect x="2" y="2.75" width="12" height="10.5" rx="2.25" />
+        <circle cx="5.65" cy="6.15" r="1.1" />
+        <path d="M2.6 11.4 6.15 8.3a1 1 0 0 1 1.32.03l2.2 1.97 1.62-1.32a.9.9 0 0 1 1.16.04L13.65 10" />
+      </svg>
+    );
+  }
+  if (normalized === "a") {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={className}
+      >
+        <path d="M6.25 9.75 9.75 6.25" />
+        <path d="M6.9 5.35 8.3 3.95a2.4 2.4 0 0 1 3.4 3.4l-1.4 1.4" />
+        <path d="M9.1 10.65 7.7 12.05a2.4 2.4 0 0 1-3.4-3.4l1.4-1.4" />
+      </svg>
+    );
+  }
+  if (
+    normalized === "button" ||
+    normalized === "input" ||
+    normalized === "select" ||
+    normalized === "textarea" ||
+    normalized === "form"
+  ) {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={className}
+      >
+        <rect x="1.75" y="4.25" width="12.5" height="7.5" rx="3.75" />
+        <circle cx="5.5" cy="8" r="1.35" fill="currentColor" stroke="none" />
+        <path d="M8.5 8h3" />
+      </svg>
+    );
+  }
+  if (
+    normalized === "h1" ||
+    normalized === "h2" ||
+    normalized === "h3" ||
+    normalized === "h4" ||
+    normalized === "h5" ||
+    normalized === "h6" ||
+    normalized === "p" ||
+    normalized === "span" ||
+    normalized === "label" ||
+    normalized === "blockquote" ||
+    normalized === "li" ||
+    normalized === "strong" ||
+    normalized === "em"
+  ) {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={className}
+      >
+        <path d="M3.25 4.35V3h9.5v1.35" />
+        <path d="M8 3v10" />
+        <path d="M5.85 13h4.3" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.4" />
+      <path d="M2.25 6.25h11.5" />
+      <path d="M6.4 6.25v7.5" />
+    </svg>
+  );
+}
+
+function StudioParentLayerIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M12.75 9.25v1.5a2 2 0 0 1-2 2h-5.5a2 2 0 0 1-2-2v-5.5a2 2 0 0 1 2-2h1.5"
+        strokeOpacity="0.55"
+      />
+      <path d="M7.5 8.5 12.25 3.75" />
+      <path d="M8.75 3.75h3.5v3.5" />
+    </svg>
+  );
+}
+
+function StudioTuneSlidersIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M2.25 5.25h3.2M8.75 5.25h5M2.25 10.75h6.45M12 10.75h1.75" />
+      <circle cx="7.05" cy="5.25" r="1.6" />
+      <circle cx="10.35" cy="10.75" r="1.6" />
+    </svg>
+  );
+}
+
+function StudioCloseIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.55"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M4.35 4.35 11.65 11.65M11.65 4.35 4.35 11.65" />
+    </svg>
+  );
+}
+
+/**
+ * Unified Studio Element Prompt Sheet — single-surface frosted composer
+ * anchored beneath the live preview so the selected element remains visible,
+ * pairing OpenHarnex's authentic mark and bespoke studio glyphs with the
+ * signature liquid <GlassButton>.
+ */
 export const AiElementPromptPopover = React.memo(function AiElementPromptPopover({
   element,
   submitting,
@@ -364,11 +585,27 @@ export const AiElementPromptPopover = React.memo(function AiElementPromptPopover
   onClose: () => void;
 }) {
   const t = useT();
+  const lang = useSettingsStore((s) => s.settings.lang);
+  const isFa = lang === "fa";
   const [prompt, setPrompt] = React.useState("");
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
 
+  const targetMeta = React.useMemo(() => resolveStudioTargetMeta(element), [element]);
+
+  const syncTextareaHeight = React.useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "0px";
+    const next = Math.min(Math.max(el.scrollHeight, 40), 128);
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > 128 ? "auto" : "hidden";
+  }, []);
+
   React.useEffect(() => {
     setPrompt("");
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "40px";
+      textareaRef.current.style.overflowY = "hidden";
+    }
     // Auto-focus on pointer/desktop devices only so mobile virtual keyboards do not
     // immediately cover the preview before the user confirms the tapped element.
     const finePointer =
@@ -390,69 +627,130 @@ export const AiElementPromptPopover = React.memo(function AiElementPromptPopover
     <motion.div
       key={`ai-dock-${element.selectionKey}`}
       dir="ltr"
-      initial={{ opacity: 0, height: 0, y: 8 }}
-      animate={{ opacity: 1, height: "auto", y: 0 }}
-      exit={{ opacity: 0, height: 0, y: 8 }}
-      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-      className="shrink-0 overflow-hidden px-2 pb-2"
+      initial={{ opacity: 0, y: 10, scale: 0.985 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+      }}
+      exit={{
+        opacity: 0,
+        y: 6,
+        scale: 0.99,
+        transition: { duration: 0.15, ease: [0.32, 0, 0.15, 1] },
+      }}
+      className="relative z-30 shrink-0 px-2.5 pb-2.5 pt-1"
     >
-      <MenuFrame style={{ "--hl": 0.9 } as React.CSSProperties}>
-        <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
-          <span className="grid size-6 shrink-0 place-items-center rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
-            <SquarePen className="size-3.5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <span className="block truncate font-mono text-[10.5px] font-semibold text-foreground">
-              {element.label}
+      <div
+        className={cn(
+          "group/studio-card relative overflow-hidden rounded-[20px]",
+          "border border-[color-mix(in_oklab,var(--foreground)_11%,transparent)]",
+          "bg-[color-mix(in_oklab,var(--surface-1)_88%,transparent)] backdrop-blur-2xl backdrop-saturate-150",
+          "shadow-[0_14px_34px_-12px_rgba(15,23,42,0.16),0_2px_6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.65)]",
+          "dark:border-[color-mix(in_oklab,var(--foreground)_12%,transparent)]",
+          "dark:bg-[color-mix(in_oklab,var(--surface-1)_90%,var(--background))]",
+          "dark:shadow-[0_18px_42px_-14px_rgba(0,0,0,0.62),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.07)]",
+          "transition-[border-color,box-shadow] duration-200",
+          "focus-within:border-[color-mix(in_oklab,var(--foreground)_22%,transparent)]",
+        )}
+      >
+        {/* Studio Context Strip */}
+        <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Logo size={17} className="shrink-0 opacity-95" />
+            <span
+              aria-hidden="true"
+              className="h-3.5 w-px shrink-0 bg-[color-mix(in_oklab,var(--foreground)_12%,transparent)]"
+            />
+            <span
+              dir="ltr"
+              className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--foreground)_9%,transparent)] bg-[color-mix(in_oklab,var(--foreground)_4.5%,transparent)] px-2.5 py-[3px]"
+            >
+              <StudioElementKindIcon
+                tag={targetMeta.tag}
+                className="size-3 shrink-0 text-[var(--muted-foreground)]"
+              />
+              <span className="font-mono text-[11px] font-medium tracking-tight text-foreground">
+                {targetMeta.tag}
+              </span>
+              {targetMeta.qualifier ? (
+                <span className="max-w-[112px] truncate font-mono text-[10.5px] text-[var(--muted-foreground)]">
+                  {targetMeta.qualifier}
+                </span>
+              ) : null}
+              {targetMeta.dims ? (
+                <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[var(--faint)]">
+                  {targetMeta.dims}
+                </span>
+              ) : null}
             </span>
-            {element.text ? (
-              <span dir="auto" className="block truncate text-[10px] text-[var(--muted-foreground)]">
-                “{element.text.slice(0, 48)}”
+
+            {targetMeta.snippet ? (
+              <span
+                dir="auto"
+                className="hidden min-w-0 truncate text-[11px] text-[var(--muted-foreground)]/80 sm:inline"
+              >
+                {targetMeta.snippet}
               </span>
             ) : null}
           </div>
-          {element.styles.hasParent && onSelectParent ? (
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {element.styles.hasParent && onSelectParent ? (
+              <button
+                type="button"
+                onClick={onSelectParent}
+                aria-label={t("preview.studio.selectParent")}
+                title={t("preview.studio.selectParent")}
+                className="grid size-7 shrink-0 place-items-center rounded-[8px] text-[var(--muted-foreground)] transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_7%,transparent)] hover:text-foreground"
+              >
+                <StudioParentLayerIcon className="size-3.5" />
+              </button>
+            ) : null}
+            {onSwitchToManual ? (
+              <button
+                type="button"
+                onClick={onSwitchToManual}
+                aria-label={t("preview.studio.manualEdit")}
+                title={t("preview.studio.manualEdit")}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_7%,transparent)] hover:text-foreground"
+              >
+                <StudioTuneSlidersIcon className="size-3.5 shrink-0" />
+                <span>{t("preview.studio.manualEdit")}</span>
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={onSelectParent}
-              aria-label={t("preview.studio.selectParent")}
-              title={t("preview.studio.selectParent")}
-              className="grid size-7 shrink-0 place-items-center rounded-[7px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
+              onClick={onClose}
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              className="grid size-7 shrink-0 place-items-center rounded-[8px] text-[var(--muted-foreground)] transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_7%,transparent)] hover:text-foreground"
             >
-              <CornerLeftUp className="size-3.5" />
+              <StudioCloseIcon className="size-3.5" />
             </button>
-          ) : null}
-          {onSwitchToManual ? (
-            <button
-              type="button"
-              onClick={onSwitchToManual}
-              aria-label={t("preview.studio.manualEdit")}
-              title={t("preview.studio.manualEdit")}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] border border-[var(--border)] bg-[var(--surface-2)]/70 px-2 text-[10px] font-medium text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)]/40 hover:text-foreground"
-            >
-              <PencilRuler className="size-3" />
-              <span>{t("preview.studio.manualEdit")}</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("common.close")}
-            className="grid size-7 shrink-0 place-items-center rounded-[7px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
+          </div>
         </div>
 
-        <div className="p-2.5">
+        {/* Seamless Open Writing Canvas */}
+        <div
+          className="cursor-text px-3.5 pt-2 pb-1"
+          onClick={() => {
+            if (!submitting) textareaRef.current?.focus();
+          }}
+        >
           <textarea
             ref={textareaRef}
             dir="auto"
-            rows={2}
+            rows={1}
+            disabled={submitting}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              syncTextareaHeight(e.currentTarget);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 handleSend();
               } else if (e.key === "Escape") {
@@ -461,24 +759,41 @@ export const AiElementPromptPopover = React.memo(function AiElementPromptPopover
               }
             }}
             placeholder={t("preview.studio.aiPlaceholder")}
-            className="w-full resize-none rounded-[12px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--foreground)_4.5%,transparent)] px-2.5 py-2 text-[12px] leading-relaxed text-foreground outline-none placeholder:text-[var(--faint)] focus:border-[var(--primary)]"
+            className="block min-h-[40px] max-h-[128px] w-full resize-none border-0 bg-transparent p-0 text-[13.5px] leading-[1.6] text-foreground outline-none placeholder:text-[var(--faint)] disabled:opacity-55"
           />
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="truncate text-[10px] text-[var(--faint)]">
-              {t("preview.studio.aiHint")}
-            </span>
-            <GlassButton
-              variant="pill"
-              active={prompt.trim().length > 0}
-              disabled={!prompt.trim() || submitting}
-              onClick={handleSend}
-            >
-              <span>{t("preview.studio.aiApply")}</span>
-              <ArrowUp className="size-3.5" />
-            </GlassButton>
-          </div>
         </div>
-      </MenuFrame>
+
+        {/* Grounded Studio Footer Bar */}
+        <div className="flex items-center justify-between gap-3 px-3.5 pt-1.5 pb-3">
+          <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--faint)] select-none">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color-mix(in_oklab,var(--foreground)_4%,transparent)] px-1.5 py-[1px] font-mono text-[10px] leading-tight text-[var(--muted-foreground)]">
+                ↵
+              </kbd>
+              <span className="truncate">{isFa ? "ارسال" : "Send"}</span>
+            </span>
+            <span aria-hidden="true" className="opacity-40">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color-mix(in_oklab,var(--foreground)_4%,transparent)] px-1.5 py-[1px] font-mono text-[10px] leading-tight text-[var(--muted-foreground)]">
+                Esc
+              </kbd>
+              <span className="truncate">{isFa ? "بستن" : "Close"}</span>
+            </span>
+          </div>
+
+          <GlassButton
+            variant="pill"
+            active={prompt.trim().length > 0}
+            disabled={!prompt.trim() || submitting}
+            onClick={handleSend}
+          >
+            <span>{t("preview.studio.aiApply")}</span>
+            <ArrowUp className="size-3.5" />
+          </GlassButton>
+        </div>
+      </div>
     </motion.div>
   );
 });
@@ -828,10 +1143,28 @@ export const ManualElementInspectorPopover = React.memo(function ManualElementIn
     <motion.div
       key="manual-dock"
       dir="ltr"
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: expanded ? "54%" : "42%" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+      initial={{ opacity: 0, height: 0, scaleX: 0.72 }}
+      animate={{
+        opacity: 1,
+        height: expanded ? "54%" : "42%",
+        scaleX: 1,
+        transition: {
+          height: { duration: 0.21, ease: [0.22, 1, 0.36, 1] },
+          scaleX: { duration: 0.3, ease: [0.22, 1, 0.36, 1] },
+          opacity: { duration: 0.065, ease: "easeOut" },
+        },
+      }}
+      exit={{
+        opacity: 0,
+        height: 0,
+        scaleX: 0.72,
+        transition: {
+          scaleX: { duration: 0.18, ease: [0.32, 0, 0.15, 1] },
+          height: { duration: 0.155, delay: 0.02, ease: [0.32, 0, 0.15, 1] },
+          opacity: { duration: 0.065, delay: 0.115, ease: "easeOut" },
+        },
+      }}
+      style={{ transformOrigin: "bottom center" }}
       className="flex min-h-[225px] max-h-[60%] shrink-0 flex-col px-2 pb-2"
     >
       <MenuFrame
@@ -943,9 +1276,9 @@ export const ManualElementInspectorPopover = React.memo(function ManualElementIn
                     onClick={onSwitchToAi}
                     aria-label={t("preview.studio.aiEdit")}
                     title={t("preview.studio.aiEdit")}
-                    className="grid size-6 shrink-0 place-items-center rounded-[7px] text-[var(--primary)] transition-colors hover:bg-[var(--primary-soft)]"
+                    className="grid size-6 shrink-0 place-items-center rounded-[7px] transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_7%,transparent)]"
                   >
-                    <SquarePen className="size-3.5" />
+                    <Logo size={14} />
                   </button>
                 ) : null}
                 <button

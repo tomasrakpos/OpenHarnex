@@ -1,3 +1,5 @@
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   ELEMENT_EDIT_MARKER,
@@ -6,6 +8,8 @@ import {
   SURGICAL_ELEMENT_EDIT_SYSTEM_PROMPT,
 } from "../functions/api/_lib/skills";
 import { handlePreviewIntent } from "../functions/api/preview-intent";
+import { AiElementPromptPopover } from "../src/features/preview/PreviewElementPopovers";
+import type { SelectedElementInfo } from "../src/features/preview/previewBridge";
 import {
   buildApiInputs,
   formatElementEditApiContent,
@@ -190,5 +194,101 @@ describe("AI Preview Element Edit — clean chat + full in-place context", () =>
     expect(json.needsPreview).toBe(true);
     expect(json.selectedSkills).toEqual([]);
     expect(json.systemPrompt).toContain("SURGICAL IN-PLACE ELEMENT EDIT");
+  });
+
+  it("renders the redesigned studio AiElementPromptPopover with authentic Logo, clean target pill, bespoke icons, and untouched GlassButton", () => {
+    const sampleElement: SelectedElementInfo = {
+      selectionKey: "el-1",
+      tag: "button",
+      id: "signin-btn",
+      classes: ["flex", "items-center", "cta-primary"],
+      label: "button#signin-btn.flex.items-center",
+      selector: "main > form > button#signin-btn",
+      text: "ورود به حساب",
+      hasEditableText: true,
+      outerHtml: `<button id="signin-btn" class="flex items-center cta-primary">ورود به حساب</button>`,
+      rect: { top: 120, left: 64, width: 164, height: 44 },
+      styles: {
+        width: "164px",
+        height: "44px",
+        widthPx: 164,
+        heightPx: 44,
+        fillMode: "solid",
+        backgroundColor: "#7c3aed",
+        gradientFrom: "#9b72ff",
+        gradientTo: "#7c4dff",
+        gradientAngle: 135,
+        color: "#ffffff",
+        align: "center",
+        dir: "rtl",
+        displayMode: "flex",
+        flexDirection: "row",
+        justifyContent: "center",
+        alignItems: "center",
+        overflow: "visible",
+        cursor: "pointer",
+        gapPx: 8,
+        fontSizePx: 14,
+        fontWeight: 600,
+        lineHeight: 1.4,
+        letterSpacingPx: 0,
+        italic: false,
+        underline: false,
+        strikethrough: false,
+        textTransform: "none",
+        textShadow: "none",
+        borderRadiusPx: 12,
+        borderWidthPx: 0,
+        borderStyle: "none",
+        borderColor: "transparent",
+        paddingX: 16,
+        paddingY: 10,
+        marginTop: 0,
+        marginBottom: 0,
+        marginLeft: 0,
+        marginRight: 0,
+        opacityPct: 100,
+        offsetX: 0,
+        offsetY: 0,
+        rotateDeg: 0,
+        scalePct: 100,
+        skewXDeg: 0,
+        zIndex: 0,
+        shadowPreset: "none",
+        backdropBlurPx: 0,
+        brightnessPct: 100,
+        contrastPct: 100,
+        saturatePct: 100,
+        hueRotateDeg: 0,
+        grayscalePct: 0,
+        hidden: false,
+        hasParent: true,
+        objectFit: "cover",
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(AiElementPromptPopover, {
+        element: sampleElement,
+        submitting: false,
+        onSubmit: () => {},
+        onSelectParent: () => {},
+        onSwitchToManual: () => {},
+        onClose: () => {},
+      }),
+    );
+
+    // Authentic OpenHarnex brand mark instead of generic purple icon square
+    expect(html).toContain("/brand/openharnex-mark.webp");
+    // Clean target chip with tag, semantic id, and dimensions (no raw utility-class soup)
+    expect(html).toContain("button");
+    expect(html).toContain("#signin-btn");
+    expect(html).toContain("164×44");
+    expect(html).not.toContain("button#signin-btn.flex.items-center");
+    // Single-surface composer (no nested MenuFrame chrome)
+    expect(html).not.toContain("oh-menu-frame");
+    // Preserves the signature liquid GlassButton untouched
+    expect(html).toContain("ogb-btn");
+    expect(html).toContain("textarea");
   });
 });

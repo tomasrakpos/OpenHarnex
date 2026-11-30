@@ -289,6 +289,9 @@ export function LiquidNavbar({
   const dark = tone === "dark" ? 1 : 0;
   const darkRef = React.useRef(dark);
   darkRef.current = dark;
+  const blobsBufRef = React.useRef(new Float32Array(24));
+  const syBufRef = React.useRef(new Float32Array(6));
+  const ripsBufRef = React.useRef(new Float32Array(24));
 
   /* ---- drawing ---- */
   const draw = React.useCallback(() => {
@@ -305,8 +308,10 @@ export function LiquidNavbar({
       g.uniform1f(u.uDpr, dpr);
       g.uniform1f(u.uTime, s.time);
       g.uniform4f(u.uPill, PAD, PAD, s.w, s.h);
-      const blobs = new Float32Array(24);
-      const sy = new Float32Array(6).fill(1);
+      const blobs = blobsBufRef.current;
+      blobs.fill(0);
+      const sy = syBufRef.current;
+      sy.fill(1);
       const head = s.lead === 0 ? s.a : s.b;
       const tail = s.lead === 0 ? s.b : s.a;
       blobs.set([head.x, T.cy, s.q * (1 - 0.25 * thin), s.rad * (1 - 0.12 * thin), tail.x, T.cy, s.q * (1 - 0.8 * thin), s.rad * (1 - 0.5 * thin)], 0);
@@ -314,7 +319,8 @@ export function LiquidNavbar({
       s.sats.slice(0, 4).forEach((d, i) => blobs.set([d.x, d.y, 0, d.r], 8 + i * 4));
       g.uniform4fv(u.uBlob, blobs);
       g.uniform1fv(u.uSy, sy);
-      const rips = new Float32Array(24);
+      const rips = ripsBufRef.current;
+      rips.fill(0);
       s.rips.slice(-6).forEach((p, i) => rips.set([p.x, p.y, p.age, p.amp], i * 4));
       g.uniform4fv(u.uRip, rips);
       g.uniform3f(u.uMouse, s.mouse.x, s.mouse.y, s.mouse.s);
@@ -419,8 +425,8 @@ export function LiquidNavbar({
       step(dt, now);
       draw();
       const busy = s.moving || s.rips.length > 0 || s.sats.length > 0 || s.mouse.s > 0.01;
-      // ambient water keeps moving while visible; reduced-motion only animates on change
-      if (s.visible && (!s.reduce || busy)) s.raf = requestAnimationFrame(tick);
+      // Sleep at 0 FPS once droplets/ripples/pointer settle; wakes instantly on hover/click/switch.
+      if (s.visible && busy) s.raf = requestAnimationFrame(tick);
       else s.raf = 0;
     };
     s.raf = requestAnimationFrame(tick);

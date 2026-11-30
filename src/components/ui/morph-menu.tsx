@@ -1,65 +1,17 @@
-// Reusable UI primitive morph-menu; adjust its default appearance and behavior here.
+// Reusable UI primitive morph-menu; powered by shared SortMenu GPU open/close physics.
 import { Check } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
+import {
+  SORT_CLOSE_MS,
+  SORT_OPEN_MS,
+  sampleSortMenuClose,
+  sampleSortMenuOpen,
+  type SortMenuFrameSample,
+} from "@/lib/sortMenuMotion";
 import { cn } from "@/lib/utils";
 
-/*
- * MorphMenu — a menu that grows out of its trigger instead of popping in from
- * an arbitrary corner.
- *
- * The frame tables below are copied unchanged from the reference recording
- * (30fps). Only the geometry is mapped onto the real trigger/card rectangle, so
- * the same overshoot, corner split and content blur play at any position and in
- * either text direction. Motion is driven with requestAnimationFrame (the same
- * approach as the reference) so no dependency is added.
- *
- * Frame columns:
- * [frame, left, top, right, bottom, radius, bottomRadius, contentScale,
- *  contentBlur, contentOpacity, itemBlur, cardOpacity, ring, plusOpacity,
- *  plusBlur, plusX, plusY, plusScale]
- */
-const REF_START = [97, 692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0];
-const REF_FINAL = [313, 73, 869, 668, 75, 75, 1, 0, 1, 0, 1];
-const BT = [1, 1, 0, 0, 0, 1];
-const Z = [0, 0, 0, 0, 0, 1];
-const K = (frame: number, a: number[], b: number[]) => [frame, ...a, ...b];
-
-const OPEN: number[][] = [
-  K(97, [692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0], BT),
-  K(98, [692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0], [0, 0.85, 1.5, 0, 0, 1.2]),
-  K(99, [581, 361, 805, 604, 112, 14, 0.69, 8, 0.5, 0, 1], [0, 0, 2, 0, 0, 1.2]),
-  K(100, [474, 196, 833, 580, 180, 30, 1.06, 7, 0.6, 0, 1], Z),
-  K(101, [394, 87, 852, 560, 230, 70, 1.19, 6, 0.75, 0, 1], Z),
-  K(102, [337, 41, 862, 588, 250, 110, 1.21, 5, 0.85, 9, 1], Z),
-  K(103, [314, 31, 869, 620, 170, 125, 1.19, 3.2, 0.95, 7, 1], Z),
-  K(104, [302, 39, 872, 646, 115, 110, 1.12, 0.9, 1, 2.5, 1], Z),
-  K(105, [299, 50, 872, 661, 95, 95, 1.06, 0, 1, 0, 1], Z),
-  K(106, [301, 60, 872, 669, 85, 85, 1.03, 0, 1, 0, 1], Z),
-  K(107, [304, 67, 871, 672, 80, 80, 1.01, 0, 1, 0, 1], Z),
-  K(108, [308, 73, 870, 671, 76, 76, 1, 0, 1, 0, 1], Z),
-  K(110, [311, 74, 870, 671, 75, 75, 1, 0, 1, 0, 1], Z),
-  K(112, [312, 74, 870, 669, 75, 75, 1, 0, 1, 0, 1], Z),
-  K(114, [313, 73, 869, 668, 75, 75, 1, 0, 1, 0, 1], Z),
-];
-
-const CLOSE: number[][] = [
-  K(132, [313, 73, 869, 668, 75, 75, 1, 0, 1, 0, 1], Z),
-  K(133, [319, 65, 868, 648, 75, 75, 1.02, 0, 1, 0, 1], Z),
-  K(134, [369, 67, 857, 580, 100, 75, 1.08, 4, 0.75, 0, 1], Z),
-  K(135, [441, 145, 845, 590, 115, 40, 1, 5, 0.38, 0, 1], Z),
-  K(136, [518, 255, 831, 621, 120, 25, 0.75, 6, 0.18, 0, 1], [0, 0.25, 3, -20, 6, 1.1]),
-  K(137, [585, 360, 818, 663, 116, 18, 0.5, 6, 0.06, 0, 1], [0, 0.5, 2.5, -16, 10, 1.1]),
-  K(138, [640, 447, 808, 675, 85, 20, 0.35, 6, 0, 0, 1], [0, 0.8, 1.5, -11, 18, 1.05]),
-  K(139, [679, 509, 802, 688, 70, 30, 0.3, 0, 0, 0, 1], [0, 1, 0.8, -6, 10, 1.03]),
-  K(140, [692, 548, 836, 692, 72, 72, 0.3, 0, 0, 0, 1], [0.6, 1, 0.4, 0, 0, 1]),
-  K(141, [692, 545, 836, 689, 72, 72, 0.3, 0, 0, 0, 0], BT),
-  K(144, [692, 545, 836, 689, 72, 72, 0.3, 0, 0, 0, 0], BT),
-];
-
-const OPEN_MS = ((OPEN[OPEN.length - 1][0] - OPEN[0][0]) / 30) * 1000;
-const CLOSE_MS = ((CLOSE[CLOSE.length - 1][0] - CLOSE[0][0]) / 30) * 1000;
 const FINAL_RADIUS = 28;
 
 export type MorphMenuItem = {
@@ -84,7 +36,14 @@ export type MorphMenuTriggerProps = {
   "data-morph-trigger": string;
 };
 
-type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+type Rect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
 
 export type MorphMenuProps = {
   items: MorphMenuItem[];
@@ -106,26 +65,6 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
-/** Map a reference track value onto the real start/end geometry. */
-function track(value: number, fromA: number, fromB: number, toA: number, toB: number) {
-  if (fromB === fromA) return toB;
-  return toA + ((value - fromA) / (fromB - fromA)) * (toB - toA);
-}
-
-/** Linear sample between the two keyframes that surround the frame. */
-function sample(frames: number[][], frame: number) {
-  let i = 0;
-  while (i < frames.length - 2 && frame >= frames[i + 1][0]) i++;
-  const a = frames[i];
-  const b = frames[i + 1];
-  const t = clamp((frame - a[0]) / (b[0] - a[0]), 0, 1);
-  return a.map((value, index) => value + (b[index] - value) * t);
-}
-
-function pressTransition(pressed: boolean) {
-  return pressed ? "none" : "opacity 420ms cubic-bezier(.22,1,.36,1)";
-}
-
 const MorphMenuRow = React.memo(function MorphMenuRow({
   item,
   onSelect,
@@ -134,20 +73,11 @@ const MorphMenuRow = React.memo(function MorphMenuRow({
   onSelect: (item: MorphMenuItem) => void;
 }) {
   const [pressed, setPressed] = React.useState(false);
-  const timer = React.useRef<number>(0);
 
-  React.useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const select = (event: React.MouseEvent<HTMLButtonElement>) => {
+  const select = () => {
     if (item.disabled) return;
-    setPressed(true);
-    // A pointer click keeps the row dim long enough to read as a press; a
-    // keyboard activation (detail === 0) stays immediate.
-    const delay = event.detail === 0 ? 0 : 140;
-    timer.current = window.setTimeout(() => {
-      onSelect(item);
-      setPressed(false);
-    }, delay);
+    setPressed(false);
+    onSelect(item);
   };
 
   const radio = item.checked !== undefined;
@@ -175,8 +105,8 @@ const MorphMenuRow = React.memo(function MorphMenuRow({
         item.disabled && "pointer-events-none opacity-40",
       )}
       style={{
-        opacity: pressed ? 0.18 : 1,
-        transition: pressTransition(pressed),
+        opacity: pressed ? 0.55 : 1,
+        transition: pressed ? "none" : "opacity 180ms cubic-bezier(.22,1,.36,1)",
         contentVisibility: "auto",
         containIntrinsicSize: "auto 44px",
       }}
@@ -221,9 +151,7 @@ export function MorphMenu({
   const rectsRef = React.useRef<{ start: Rect; end: Rect } | null>(null);
   const phaseRef = React.useRef<"closed" | "opening" | "open" | "closing">("closed");
   const animRef = React.useRef<number | null>(null);
-  const queuedRef = React.useRef<boolean | null>(null);
-  const lastBlurRef = React.useRef<number>(-1);
-  const lastTriggerHiddenRef = React.useRef<boolean | null>(null);
+  const progressRef = React.useRef<number>(0);
 
   const reduced = React.useMemo(
     () =>
@@ -231,95 +159,74 @@ export function MorphMenu({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     [],
   );
-  const startRef = React.useRef<(kind: "open" | "close") => void>(() => {});
 
-  const applyFrame = React.useCallback((value: number[]) => {
+  /** Pure GPU-composited SortMenu frame: zero layout/width/height/blur reflows per frame. */
+  const applySortFrame = React.useCallback((sample: SortMenuFrameSample) => {
     const card = cardRef.current;
     const content = contentRef.current;
-    const list = listRef.current;
     const rects = rectsRef.current;
-    if (!card || !content || !list || !rects) return;
+    if (!card || !content || !rects) return;
 
-    // Position and size are tracked independently. Mapping the reference's
-    // absolute right/bottom edges directly onto the card makes the height go
-    // negative during the overshoot frames (the reference bottom edge moves up
-    // before settling), which used to collapse the card to a 2px line. Tracking
-    // the reference *span* instead keeps width/height positive while preserving
-    // the same overshoot.
-    const left = track(value[1], REF_START[1], REF_FINAL[0], rects.start.left, rects.end.left);
-    const top = track(value[2], REF_START[2], REF_FINAL[1], rects.start.top, rects.end.top);
-    const widthPx = Math.max(
-      2,
-      track(
-        value[3] - value[1],
-        REF_START[3] - REF_START[1],
-        REF_FINAL[2] - REF_FINAL[0],
-        rects.start.width,
-        rects.end.width,
-      ),
-    );
-    const heightPx = Math.max(
-      2,
-      track(
-        value[4] - value[2],
-        REF_START[4] - REF_START[2],
-        REF_FINAL[3] - REF_FINAL[1],
-        rects.start.height,
-        rects.end.height,
-      ),
-    );
-    const half = Math.min(widthPx, heightPx) / 2;
+    const { start, end } = rects;
+    const w = Math.max(4, start.width + (end.width - start.width) * sample.progW);
+    const h = Math.max(4, start.height + (end.height - start.height) * sample.progH);
+    const x = start.left + (end.left - start.left) * sample.progW;
+    const y = start.top + (end.top - start.top) * sample.progH;
+    const sx = Math.max(0.04, w / Math.max(1, end.width));
+    const sy = Math.max(0.04, h / Math.max(1, end.height));
 
-    // Start from the trigger's real shape: a 30px pill begins as a 15px pill,
-    // a round button begins as a circle. From there the reference overshoot
-    // track drives the corners toward the card radius.
-    const startRadius = Math.min(rects.start.width, rects.start.height) / 2;
-    const topNorm = (value[5] - REF_START[5]) / (REF_FINAL[4] - REF_START[5]);
-    const bottomNorm = (value[6] - REF_START[6]) / (REF_FINAL[5] - REF_START[6]);
-    const radiusTop = clamp(startRadius + topNorm * (FINAL_RADIUS - startRadius), 0, half);
-    const radiusBottom = clamp(startRadius + bottomNorm * (FINAL_RADIUS - startRadius), 0, half);
+    progressRef.current = (sample.progW + sample.progH) * 0.5;
+    card.style.visibility = sample.shellOpacity > 0.004 ? "visible" : "hidden";
+    card.style.opacity = sample.shellOpacity.toFixed(4);
+    card.style.pointerEvents = sample.shellOpacity >= 0.45 ? "auto" : "none";
+    card.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
 
-    card.style.visibility = "visible";
-    card.style.opacity = String(value[11]);
-    card.style.pointerEvents = value[11] >= 0.5 ? "auto" : "none";
-    card.style.transform = `translate3d(${left.toFixed(2)}px, ${top.toFixed(2)}px, 0)`;
-    card.style.width = `${widthPx.toFixed(2)}px`;
-    card.style.height = `${heightPx.toFixed(2)}px`;
-    card.style.borderRadius = `${radiusTop.toFixed(2)}px ${radiusTop.toFixed(2)}px ${radiusBottom.toFixed(2)}px ${radiusBottom.toFixed(2)}px`;
+    content.style.opacity = sample.contentOpacity.toFixed(4);
+    content.style.transform = `scale(${sample.contentScale.toFixed(4)})`;
 
-    // The reference fades the card itself in over the trigger. Until the card
-    // is actually opaque, leave the trigger's label visible underneath so the
-    // user never sees an empty dark box.
-    const hideTrigger = value[11] >= 0.5;
-    if (triggerRef.current && lastTriggerHiddenRef.current !== hideTrigger) {
-      lastTriggerHiddenRef.current = hideTrigger;
-      triggerRef.current.style.opacity = hideTrigger ? "0" : "";
+    if (triggerRef.current) {
+      triggerRef.current.style.opacity =
+        sample.triggerOpacity >= 0.995 ? "" : sample.triggerOpacity.toFixed(4);
     }
+  }, []);
 
-    // Keep content pinned to the final menu dimensions and center via GPU
-    // translate3d + scale so morphing card width/height triggers ZERO inner
-    // row layout reflows even with hundreds of models.
-    const cx = (widthPx - rects.end.width) / 2;
-    const cy = (heightPx - rects.end.height) / 2;
-    content.style.opacity = String(value[9]);
-    content.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0) scale(${value[7].toFixed(4)})`;
-
-    // Single quantized blur pass on content only (avoids double Gaussian passes
-    // and avoids rasterizing the full offscreen scroll list).
-    const rawBlur = Math.max(value[8], value[10] * 0.6);
-    const nextBlur = rawBlur > 0.08 ? Math.round(rawBlur * 2) / 2 : 0;
-    if (nextBlur !== lastBlurRef.current) {
-      lastBlurRef.current = nextBlur;
-      content.style.filter = nextBlur > 0 ? `blur(${nextBlur}px)` : "none";
+  const settleVisuals = React.useCallback((isOpen: boolean) => {
+    const card = cardRef.current;
+    const content = contentRef.current;
+    const rects = rectsRef.current;
+    if (card) {
+      card.style.willChange = "";
+    }
+    if (content) {
+      content.style.willChange = "";
+    }
+    if (isOpen && card && content && rects) {
+      progressRef.current = 1;
+      card.style.visibility = "visible";
+      card.style.opacity = "1";
+      card.style.pointerEvents = "auto";
+      card.style.transform = `translate3d(${rects.end.left.toFixed(2)}px, ${rects.end.top.toFixed(2)}px, 0)`;
+      content.style.opacity = "1";
+      content.style.transform = "scale(1)";
+      if (triggerRef.current) {
+        triggerRef.current.style.opacity = "0";
+      }
+    } else {
+      progressRef.current = 0;
+      if (triggerRef.current) {
+        triggerRef.current.style.opacity = "";
+      }
     }
   }, []);
 
   const finish = React.useCallback(
     (kind: "open" | "close") => {
       animRef.current = null;
-      phaseRef.current = kind === "open" ? "open" : "closed";
+      const isOpen = kind === "open";
+      phaseRef.current = isOpen ? "open" : "closed";
+      settleVisuals(isOpen);
 
-      if (kind === "open") {
+      if (isOpen) {
         const first =
           cardRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
           cardRef.current?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemradio"]');
@@ -329,82 +236,73 @@ export function MorphMenu({
           triggerRef.current?.focus({ preventScroll: true });
         }
         rectsRef.current = null;
+        setMounted(false);
       }
-
-      const queued = queuedRef.current;
-      queuedRef.current = null;
-      if (queued !== null && (queued ? "open" : "close") !== kind) {
-        if (kind === "close" && queued) {
-          // Keep the card mounted for the queued re-open.
-          startRef.current("open");
-          return;
-        }
-        if (kind === "open" && !queued) {
-          startRef.current("close");
-          return;
-        }
-      }
-
-      if (kind === "close") setMounted(false);
     },
-    [],
+    [settleVisuals],
   );
 
   const start = React.useCallback(
     (kind: "open" | "close") => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = null;
+      }
       if (kind === "open") setMounted(true);
       if (!rectsRef.current) return;
 
       if (reduced) {
-        applyFrame(kind === "open" ? OPEN[OPEN.length - 1] : CLOSE[CLOSE.length - 1]);
-        phaseRef.current = kind === "open" ? "open" : "closed";
-        queuedRef.current = null;
-        if (kind === "close") {
-          setMounted(false);
-          rectsRef.current = null;
-          triggerRef.current?.focus({ preventScroll: true });
-        } else {
-          finish("open");
-        }
+        finish(kind);
         return;
       }
 
-      const frames = kind === "open" ? OPEN : CLOSE;
-      const started = performance.now();
-      const duration = kind === "open" ? OPEN_MS : CLOSE_MS;
+      const card = cardRef.current;
+      const content = contentRef.current;
+      if (card) card.style.willChange = "transform, opacity";
+      if (content) content.style.willChange = "transform, opacity";
+
+      const curP = progressRef.current;
+      const offsetMs =
+        kind === "open"
+          ? curP > 0.01 && curP < 0.99
+            ? curP * SORT_OPEN_MS * 0.55
+            : 0
+          : curP > 0.01 && curP < 0.99
+            ? (1 - curP) * SORT_CLOSE_MS * 0.65
+            : 0;
+
+      const duration = kind === "open" ? SORT_OPEN_MS : SORT_CLOSE_MS;
+      const t0 = performance.now();
       phaseRef.current = kind === "open" ? "opening" : "closing";
 
-      // Paint the first frame synchronously so the trigger is covered in the
-      // same layout pass that hides its label.
-      applyFrame(frames[0]);
+      // Paint frame 0 synchronously so the trigger morph begins on the very same paint.
+      applySortFrame(kind === "open" ? sampleSortMenuOpen(offsetMs) : sampleSortMenuClose(offsetMs));
 
       const tick = (now: number) => {
-        const progress = Math.min(1, (now - started) / duration);
-        const frame = frames[0][0] + progress * (frames[frames.length - 1][0] - frames[0][0]);
-        if (progress >= 1) {
-          applyFrame(frames[frames.length - 1]);
+        const elapsed = Math.max(0, now - t0) + offsetMs;
+        if (elapsed >= duration) {
           animRef.current = null;
           finish(kind);
           return;
         }
-        applyFrame(sample(frames, frame));
+        applySortFrame(kind === "open" ? sampleSortMenuOpen(elapsed) : sampleSortMenuClose(elapsed));
         animRef.current = requestAnimationFrame(tick);
       };
 
-      if (animRef.current) cancelAnimationFrame(animRef.current);
       animRef.current = requestAnimationFrame(tick);
     },
-    [applyFrame, finish, reduced],
+    [applySortFrame, finish, reduced],
   );
-  startRef.current = start;
 
-  // The reference owns the trigger's visibility frame by frame (see
-  // applyFrame), so this effect only sets touch behaviour and cleans up.
   React.useEffect(() => {
     const el = triggerRef.current;
     if (!el) return;
     el.style.touchAction = "manipulation";
     return () => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = null;
+      }
       el.style.opacity = "";
       el.style.touchAction = "";
     };
@@ -423,10 +321,11 @@ export function MorphMenu({
     const margin = 12;
     const widthPx = Math.max(180, Math.min(width, viewportWidth - margin * 2));
 
-    // Reset any leftover close frame before measuring the natural height.
+    card.style.transformOrigin = "0px 0px";
     card.style.transform = "translate3d(0px, 0px, 0)";
     card.style.height = "auto";
     card.style.width = `${widthPx}px`;
+    card.style.borderRadius = `${FINAL_RADIUS}px`;
     if (contentRef.current) {
       contentRef.current.style.position = "relative";
       contentRef.current.style.width = "100%";
@@ -436,11 +335,10 @@ export function MorphMenu({
       contentRef.current.style.filter = "none";
     }
     if (listRef.current) listRef.current.style.filter = "none";
-    lastBlurRef.current = 0;
 
     const naturalHeight = card.offsetHeight;
     const maxHeight = Math.max(48, Math.round(viewportHeight * 0.72));
-    const start: Rect = {
+    const startRect: Rect = {
       left: trigger.left,
       top: trigger.top,
       right: trigger.right,
@@ -457,9 +355,6 @@ export function MorphMenu({
           : trigger.left + trigger.width / 2 - widthPx / 2;
     left = clamp(left, offsetX + margin, Math.max(offsetX + margin, offsetX + viewportWidth - widthPx - margin));
 
-    // Pick a side that leaves the trigger clickable. The card is capped to the
-    // space on that side and scrolls internally, so it never covers the button
-    // that toggles it (a second click must always be able to close it).
     const above = trigger.top - sideOffset - (offsetY + margin);
     const below = offsetY + viewportHeight - margin - (trigger.bottom + sideOffset);
     let heightPx = Math.min(naturalHeight, maxHeight);
@@ -477,18 +372,21 @@ export function MorphMenu({
     }
     top = clamp(top, offsetY + margin, Math.max(offsetY + margin, offsetY + viewportHeight - heightPx - margin));
 
+    card.style.width = `${widthPx}px`;
+    card.style.height = `${heightPx}px`;
+
     rectsRef.current = {
-      start,
+      start: startRect,
       end: { left, top, right: left + widthPx, bottom: top + heightPx, width: widthPx, height: heightPx },
     };
-    // Lock content to the final card size so morphing card width/height never
-    // triggers inner layout reflows across all menu items.
+
     if (contentRef.current) {
       contentRef.current.style.position = "absolute";
       contentRef.current.style.left = "0px";
       contentRef.current.style.top = "0px";
       contentRef.current.style.width = `${widthPx}px`;
       contentRef.current.style.height = `${heightPx}px`;
+      contentRef.current.style.transformOrigin = "center center";
     }
     return true;
   }, [align, sideOffset, width]);
@@ -499,7 +397,7 @@ export function MorphMenu({
     const update = () => {
       if (phaseRef.current !== "open") return;
       rectsRef.current = null;
-      if (measure()) applyFrame(OPEN[OPEN.length - 1]);
+      if (measure()) settleVisuals(true);
     };
     const vv = window.visualViewport;
     window.addEventListener("resize", update);
@@ -512,9 +410,9 @@ export function MorphMenu({
       vv?.removeEventListener("resize", update);
       vv?.removeEventListener("scroll", update);
     };
-  }, [open, measure, applyFrame]);
+  }, [open, measure, settleVisuals]);
 
-  // Drive the controlled `open` prop into the animation state machine.
+  // Drive the controlled `open` prop into the animation state machine with instant reversal.
   React.useLayoutEffect(() => {
     if (!open && !mounted) return;
     if (open && !cardRef.current) return;
@@ -523,37 +421,17 @@ export function MorphMenu({
     const target = open ? "open" : "close";
     const phase = phaseRef.current;
 
-    if (phase === target) return;
-    if (phase === "opening" && target === "close") {
-      queuedRef.current = false;
-      return;
-    }
-    if (phase === "closing" && target === "open") {
-      queuedRef.current = true;
-      return;
-    }
-    if (phase === "closed" && target === "close") {
-      setMounted(false);
+    if (target === "open" && (phase === "open" || phase === "opening")) return;
+    if (target === "close" && (phase === "closed" || phase === "closing")) {
+      if (phase === "closed") setMounted(false);
       return;
     }
     start(target);
   }, [open, mounted, measure, start]);
 
-  // Open from the trigger: announce the state immediately, then animate.
+  // Open/close immediately without waiting for mid-flight frames to drain.
   const toggle = React.useCallback(() => {
-    if (open) {
-      if (phaseRef.current === "opening") {
-        queuedRef.current = false;
-        return;
-      }
-      onOpenChange(false);
-      return;
-    }
-    if (phaseRef.current === "closing") {
-      queuedRef.current = true;
-      return;
-    }
-    onOpenChange(true);
+    onOpenChange(!open);
   }, [onOpenChange, open]);
 
   // Outside click / tap closes reliably across mobile and desktop (including iframe taps).
@@ -615,7 +493,6 @@ export function MorphMenu({
   const hidden = !open && !mounted;
   if (hidden && typeof document === "undefined") return null;
 
-
   const panel = (
     <div
       ref={cardRef}
@@ -632,13 +509,10 @@ export function MorphMenu({
       )}
       style={{
         visibility: "hidden",
-        borderTopLeftRadius: FINAL_RADIUS,
-        borderTopRightRadius: FINAL_RADIUS,
-        borderBottomRightRadius: FINAL_RADIUS,
-        borderBottomLeftRadius: FINAL_RADIUS,
+        borderRadius: FINAL_RADIUS,
+        transformOrigin: "0px 0px",
         touchAction: "manipulation",
-        contain: "layout style",
-        willChange: "transform, width, height, border-radius, opacity",
+        contain: "layout style paint",
       }}
     >
       <div
@@ -647,7 +521,6 @@ export function MorphMenu({
         style={{
           transformOrigin: "center center",
           contain: "layout style paint",
-          willChange: "transform, opacity, filter",
         }}
       >
         {heading ? (
@@ -702,4 +575,4 @@ export function MorphMenu({
   );
 }
 
-export { OPEN_MS as MORPH_MENU_OPEN_MS, CLOSE_MS as MORPH_MENU_CLOSE_MS };
+export { SORT_OPEN_MS as MORPH_MENU_OPEN_MS, SORT_CLOSE_MS as MORPH_MENU_CLOSE_MS };

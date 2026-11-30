@@ -363,7 +363,7 @@ async function updateProvider(request: Request, env: AdminEnv, id: string): Prom
     patch.enabled = enabled;
     patch.is_public_selectable = enabled; // keep legacy flag mirrored
   }
-  const isPublicSelectable = bool(body.isPublicSelectable);
+  const isPublicSelectable = bool(body.isPublicSelectable) ?? bool((body as Record<string, unknown>).isPublic);
   if (isPublicSelectable !== undefined) {
     patch.is_public_selectable = isPublicSelectable;
     patch.enabled = isPublicSelectable; // every legacy reader follows the same flag

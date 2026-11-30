@@ -17,8 +17,7 @@ const PopoverContent = React.forwardRef<
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 w-72 rounded-[16px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_82%,transparent)] p-4 text-foreground shadow-lg outline-none backdrop-blur-xl backdrop-saturate-150",
-        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95",
+        "oh-sort-menu-radix z-50 w-72 rounded-[16px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_82%,transparent)] p-4 text-foreground shadow-lg outline-none backdrop-blur-xl backdrop-saturate-150",
         className,
       )}
       {...props}

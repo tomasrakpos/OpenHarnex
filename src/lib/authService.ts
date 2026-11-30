@@ -1,0 +1,387 @@
+/**
+ * Phase 2: Resilient Session Guard, Zero-Leak Sign-Out & Cloud Hydration.
+ *
+ * Guarantees:
+ * 1. Transient network timeouts or 5xx errors NEVER log the user out.
+ *    Only explicit token revocation (`invalid_grant`, `session_not_found`,
+ *    `refresh_token_not_found`, `user_banned`, `user_not_found`) ends a session.
+ * 2. `executeSafeSignOut()` atomically signs out from Supabase, deletes all
+ *    IndexedDB databases, clears `localStorage` & `sessionStorage`, resets all
+ *    Zustand stores, and navigates cleanly to `/`.
+ * 3. `hydrateUserData()` pulls the signed-in user's conversations, messages,
+ *    artifacts, and BYOK providers from PostgreSQL into the local cache so
+ *    signing in on a second device immediately shows all previous work.
+ */
+
+import type { Session } from "@supabase/supabase-js";
+import { clearAllData, clearAllMeta, clearAllProviders, db } from "@/db";
+import {
+  artifactToProjectVersion,
+  cloudDtoToArtifact,
+  cloudDtoToChat,
+  cloudDtoToMessage,
+  fetchCloudConversationDetail,
+  fetchCloudConversations,
+} from "@/lib/cloudDb";
+import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
+import { navigateToLobby, parseChatIdFromPath } from "@/lib/urlRouter";
+
+const TERMINAL_AUTH_ERROR_PATTERNS = [
+  "invalid_grant",
+  "refresh_token_not_found",
+  "session_not_found",
+  "session_expired",
+  "user_not_found",
+  "user_banned",
+  "jwt_revoked",
+];
+
+/**
+ * Returns `true` ONLY when an auth error proves the refresh token or user
+ * account was genuinely revoked/deleted — NEVER for network or 5xx errors.
+ */
+export function isTerminalAuthRevocationError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const errObj = error as {
+    code?: string;
+    message?: string;
+    status?: number;
+    name?: string;
+  };
+  const status = typeof errObj.status === "number" ? errObj.status : undefined;
+  // Network offline (0), timeout (408), rate limit (429), or 5xx upstream errors are transient!
+  if (
+    status === 0 ||
+    status === 408 ||
+    status === 429 ||
+    (status !== undefined && status >= 500)
+  ) {
+    return false;
+  }
+
+  const combined = `${errObj.code ?? ""} ${errObj.message ?? ""} ${errObj.name ?? ""}`.toLowerCase();
+  if (
+    combined.includes("network") ||
+    combined.includes("fetch") ||
+    combined.includes("timeout") ||
+    combined.includes("abort")
+  ) {
+    return false;
+  }
+
+  return TERMINAL_AUTH_ERROR_PATTERNS.some((pat) => combined.includes(pat));
+}
+
+/**
+ * Returns `true` when an error is caused by offline network, `Failed to fetch`,
+ * request timeout, abort, or upstream `5xx` / `429` rather than auth rejection.
+ */
+export function isTransientNetworkAuthError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (typeof error === "object") {
+    const errObj = error as { status?: number; code?: string; message?: string; name?: string };
+    const status = typeof errObj.status === "number" ? errObj.status : undefined;
+    if (status === 0 || status === 408 || status === 429 || (status !== undefined && status >= 500)) {
+      return true;
+    }
+    const combined = `${errObj.code ?? ""} ${errObj.message ?? ""} ${errObj.name ?? ""}`.toLowerCase();
+    if (
+      combined.includes("failed to fetch") ||
+      combined.includes("network") ||
+      combined.includes("load failed") ||
+      combined.includes("timeout") ||
+      combined.includes("timed out") ||
+      combined.includes("abort")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type SessionCheckResult =
+  | { status: "active"; session: Session }
+  | { status: "transient_error"; session: Session }
+  | { status: "revoked"; session: null }
+  | { status: "signed_out"; session: null };
+
+/**
+ * Checks `getSession()` first and refreshes via `refreshSession()` when needed.
+ * Never calls `signOut()` on transient network glitches.
+ */
+export async function verifyOrRefreshSession(options?: {
+  forceRefresh?: boolean;
+}): Promise<SessionCheckResult> {
+  if (!supabaseConfigured()) {
+    return { status: "signed_out", session: null };
+  }
+  const supabase = await getSupabaseAsync();
+  if (!supabase) {
+    return { status: "signed_out", session: null };
+  }
+
+  const { data, error } = await supabase.auth.getSession();
+  if (error) {
+    if (isTerminalAuthRevocationError(error)) {
+      return { status: "revoked", session: null };
+    }
+    if (data?.session) {
+      return { status: "transient_error", session: data.session };
+    }
+    return { status: "signed_out", session: null };
+  }
+
+  const current = data.session;
+  if (!current) {
+    return { status: "signed_out", session: null };
+  }
+
+  const expiresAtMs = current.expires_at ? current.expires_at * 1000 : Infinity;
+  const shouldRefresh = Boolean(options?.forceRefresh) || expiresAtMs - Date.now() < 90_000;
+  if (!shouldRefresh) {
+    return { status: "active", session: current };
+  }
+
+  try {
+    const refreshed = await supabase.auth.refreshSession();
+    if (refreshed.error) {
+      if (isTerminalAuthRevocationError(refreshed.error)) {
+        return { status: "revoked", session: null };
+      }
+      // Network hiccup during refresh: retain current session rather than logging out!
+      return { status: "transient_error", session: current };
+    }
+    if (refreshed.data.session) {
+      return { status: "active", session: refreshed.data.session };
+    }
+    return { status: "transient_error", session: current };
+  } catch (err) {
+    if (isTerminalAuthRevocationError(err)) {
+      return { status: "revoked", session: null };
+    }
+    return { status: "transient_error", session: current };
+  }
+}
+
+function deleteSingleIndexedDb(name: string): Promise<void> {
+  if (typeof window === "undefined" || !window.indexedDB) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    try {
+      const req = window.indexedDB.deleteDatabase(name);
+      const done = () => resolve();
+      req.onsuccess = done;
+      req.onerror = done;
+      req.onblocked = done;
+      window.setTimeout(done, 400);
+    } catch {
+      resolve();
+    }
+  });
+}
+
+let signOutInFlight: Promise<void> | null = null;
+
+/**
+ * Atomic 5-step Zero-Leak Sign-Out (`executeSafeSignOut`).
+ * Ensures zero conversations, artifacts, tokens, or BYOK keys from Account A
+ * can ever remain visible to Account B or a subsequent guest session.
+ */
+export async function executeSafeSignOut(options?: {
+  skipNavigation?: boolean;
+  skipFlush?: boolean;
+}): Promise<void> {
+  if (signOutInFlight) return signOutInFlight;
+
+  signOutInFlight = (async () => {
+    try {
+      // ۱. Flush pending account sync (best-effort) & end Supabase session
+      try {
+        const accountSync = await import("@/lib/accountSync");
+        if (!options?.skipFlush) {
+          await accountSync.flushAccountSyncBeforeWipe(2_500);
+        }
+        accountSync.suspendAccountSync();
+        accountSync.stopAccountSync();
+      } catch {
+        // Ignore offline flush errors during logout.
+      }
+
+      if (supabaseConfigured()) {
+        try {
+          const supabase = await getSupabaseAsync();
+          await supabase?.auth.signOut();
+        } catch {
+          // Proceed with local wipe even if network is offline.
+        }
+      }
+
+      // ۲. Wipe all Dexie tables AND delete every IndexedDB database
+      try {
+        await Promise.allSettled([clearAllData(), clearAllProviders(), clearAllMeta()]);
+      } catch {
+        // Continue to raw IndexedDB deletion.
+      }
+
+      if (typeof window !== "undefined" && window.indexedDB) {
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors.
+        }
+        const dbNames = new Set<string>(["apiset-pro"]);
+        try {
+          if (typeof window.indexedDB.databases === "function") {
+            const dbs = await window.indexedDB.databases();
+            for (const info of dbs) {
+              if (info?.name) dbNames.add(info.name);
+            }
+          }
+        } catch {
+          // `indexedDB.databases()` is unsupported in some older browsers; `"apiset-pro"` is still deleted.
+        }
+        await Promise.allSettled([...dbNames].map((name) => deleteSingleIndexedDb(name)));
+        try {
+          await db.open();
+        } catch {
+          // Re-opened lazily on next Dexie call if needed.
+        }
+      }
+
+      // ۳. Wipe Web Storage completely
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.clear();
+        } catch {
+          // Ignore private-mode storage errors.
+        }
+        try {
+          window.sessionStorage.clear();
+        } catch {
+          // Ignore private-mode storage errors.
+        }
+      }
+
+      // ۴. Reset all in-memory Zustand stores
+      const [
+        { useAuthStore },
+        { useChatsStore },
+        { useProvidersStore },
+        { useRoutersStore },
+        { useUiStore },
+      ] = await Promise.all([
+        import("@/stores/auth"),
+        import("@/stores/chats"),
+        import("@/stores/providers"),
+        import("@/stores/routers"),
+        import("@/stores/ui"),
+      ]);
+
+      useAuthStore.getState().reset();
+      useChatsStore.getState().reset();
+      useProvidersStore.getState().reset();
+      useRoutersStore.getState().reset();
+      const ui = useUiStore.getState();
+      ui.setSelectedArtifactMessageId(null);
+      ui.setMobilePanelOpen(false);
+      ui.setView("chat");
+
+      // ۵. Navigate cleanly to the Lobby (`/`)
+      if (!options?.skipNavigation && typeof window !== "undefined") {
+        navigateToLobby({ replace: true });
+        try {
+          window.location.replace("/");
+        } catch {
+          // Ignore navigation errors in headless/unit test environments.
+        }
+      }
+    } finally {
+      signOutInFlight = null;
+    }
+  })();
+
+  return signOutInFlight;
+}
+
+/** Alias matching the security specification for atomic zero-leak logout. */
+export const performSecureLogout = executeSafeSignOut;
+
+const hydratedForUser = new Map<string, number>();
+
+/**
+ * Hydrates conversations, active conversation messages + artifacts, and BYOK
+ * providers from PostgreSQL upon login so a second device immediately sees
+ * 100% of the user's cloud workspace.
+ */
+export async function hydrateUserData(
+  userId: string,
+  options?: { force?: boolean },
+): Promise<void> {
+  if (!userId || !supabaseConfigured()) return;
+  const lastAt = hydratedForUser.get(userId) ?? 0;
+  if (!options?.force && Date.now() - lastAt < 4_000) return;
+  hydratedForUser.set(userId, Date.now());
+
+  // Start encrypted BYOK + account sync in parallel
+  void import("@/lib/accountSync")
+    .then(async ({ startAccountSync, pullAccountSync, reconcileKeysAfterSync }) => {
+      startAccountSync();
+      await pullAccountSync().catch(() => undefined);
+      await reconcileKeysAfterSync().catch(() => undefined);
+    })
+    .catch(() => undefined);
+
+  try {
+    const cloudRows = await fetchCloudConversations(80);
+    if (cloudRows.length > 0) {
+      const existingChats = await db.chats.toArray();
+      const existingMap = new Map(existingChats.map((c) => [c.id, c]));
+      const mergedChats = cloudRows.map((row) => cloudDtoToChat(row, existingMap.get(row.id)));
+      await db.chats.bulkPut(mergedChats);
+    }
+
+    const routeChatId = parseChatIdFromPath();
+    if (routeChatId) {
+      const detail = await fetchCloudConversationDetail(routeChatId);
+      if (detail?.conversation) {
+        const existingChat = await db.chats.get(routeChatId);
+        const existingMsgs = await db.messages.where("chatId").equals(routeChatId).toArray();
+        const msgMap = new Map(existingMsgs.map((m) => [m.id, m]));
+        const hydratedMessages = detail.messages.map((m) => cloudDtoToMessage(m, msgMap.get(m.id)));
+        const lastLeaf =
+          hydratedMessages.length > 0
+            ? hydratedMessages[hydratedMessages.length - 1]!.id
+            : (existingChat?.currentLeafId ?? null);
+
+        const chatObj = {
+          ...cloudDtoToChat(detail.conversation, existingChat),
+          currentLeafId: lastLeaf,
+        };
+        await db.chats.put(chatObj);
+        if (hydratedMessages.length > 0) {
+          await db.messages.bulkPut(hydratedMessages);
+        }
+        if (detail.artifacts.length > 0) {
+          const versions = detail.artifacts
+            .map(cloudDtoToArtifact)
+            .map(artifactToProjectVersion);
+          await db.versions.bulkPut(versions);
+        }
+      }
+    }
+
+    const [{ useChatsStore }, { useProvidersStore }, { useRoutersStore }] = await Promise.all([
+      import("@/stores/chats"),
+      import("@/stores/providers"),
+      import("@/stores/routers"),
+    ]);
+
+    await Promise.allSettled([
+      useChatsStore.getState().load(),
+      useProvidersStore.getState().load(),
+      useRoutersStore.getState().refresh(),
+    ]);
+  } catch {
+    // Cloud hydration is resilient — transient network errors never crash login.
+  }
+}

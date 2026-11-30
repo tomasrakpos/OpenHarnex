@@ -53,7 +53,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     auth: { header: "Authorization", prefix: "Bearer " },
     icon: "openrouter",
     color: "#8b5cf6",
-    useProxy: true,
   },
   {
     id: "pollinations",

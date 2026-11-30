@@ -35,8 +35,11 @@ import { ArtifactCard } from "@/features/chat/ArtifactCard";
 import { Markdown } from "@/features/chat/Markdown";
 import { SkillIcon } from "@/features/chat/SkillPicker";
 import { branchInfo } from "@/lib/branching";
-import { extractFollowUpSuggestions } from "@/lib/followUpSuggestions";
-import { generateActionStatus } from "@/lib/actionStatus";
+import {
+  deriveFallbackFollowUpSuggestions,
+  extractFollowUpSuggestions,
+} from "@/lib/followUpSuggestions";
+import { getDynamicStatus } from "@/lib/statusManager";
 import { splitChatAndArtifact } from "@/lib/codefiles";
 import { isTechnicalErrorMessage, localizeError } from "@/lib/errors";
 import { errorHint } from "@/lib/http";
@@ -292,20 +295,47 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
 
   const content = isStreaming ? streaming?.content ?? "" : message.content;
   const messagesForStatus = useChatsStore((s) => s.messages);
+  const storeStatusMessage = useChatsStore((s) => s.statusMessage);
   const userPrompt = React.useMemo(() => {
-    const idx = messagesForStatus.findIndex((m) => m.id === message.id);
-    for (let i = (idx === -1 ? messagesForStatus.length : idx) - 1; i >= 0; i -= 1) {
-      const m = messagesForStatus[i];
-      if (m && m.role === "user") return m.content;
+    // Walk parentId links (NEVER raw array indices, since IndexedDB arrays can be sorted by id!)
+    const byId = new Map(messagesForStatus.map((m) => [m.id, m]));
+    let cursor = message.parentId ? byId.get(message.parentId) : undefined;
+    let hops = 0;
+    while (cursor && hops < 32) {
+      if (cursor.role === "user") return cursor.content;
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+      hops += 1;
     }
-    return "";
-  }, [messagesForStatus, message.id]);
+    // Chronological fallback when parentId is null
+    const earlier = messagesForStatus
+      .filter((m) => m.role === "user" && m.createdAt <= message.createdAt)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return earlier[0]?.content ?? "";
+  }, [messagesForStatus, message.parentId, message.createdAt]);
   const skillMode = useUiStore((s) => s.skillMode);
   const statusMode = skillMode === "website" || skillMode === "game" ? skillMode : "chat";
-  const actionStatus = React.useMemo(
-    () => generateActionStatus(userPrompt, lang === "fa" ? "fa" : "en", statusMode),
-    [userPrompt, lang, statusMode],
-  );
+  const actionStatus = React.useMemo(() => {
+    const liveReasoning = isStreaming ? streaming?.reasoning : undefined;
+    const liveStreamText = isStreaming ? streaming?.content : undefined;
+    if (isStreaming && (liveReasoning || liveStreamText)) {
+      return getDynamicStatus(userPrompt, lang === "fa" ? "fa" : "en", statusMode, {
+        reasoning: liveReasoning,
+        streamText: liveStreamText,
+      });
+    }
+    if (isStreaming && storeStatusMessage.trim()) {
+      return storeStatusMessage;
+    }
+    return getDynamicStatus(userPrompt, lang === "fa" ? "fa" : "en", statusMode);
+  }, [
+    isStreaming,
+    streaming?.reasoning,
+    streaming?.content,
+    storeStatusMessage,
+    userPrompt,
+    lang,
+    statusMode,
+  ]);
   // BYOK transparency chip (spec 8.3): tokens in/out + estimated $ cost.
   const costChip = React.useMemo(() => {
     if (isStreaming) return null;
@@ -321,10 +351,20 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
   }, [isStreaming, model?.pricing, message.stats?.tokensOut, message.stats?.tokensIn, userPrompt]);
   // Hide the machine-readable suggestions footer (complete or in-flight) from
   // every human-facing surface: markdown, artifact splitter, clipboard, editor.
-  const { text: displayText, suggestions: followUpSuggestions } = React.useMemo(
-    () => extractFollowUpSuggestions(content),
-    [content],
-  );
+  const { text: displayText, suggestions: followUpSuggestions } = React.useMemo(() => {
+    const extracted = extractFollowUpSuggestions(content);
+    if (extracted.suggestions.length > 0 || isStreaming || !extracted.text.trim()) {
+      return extracted;
+    }
+    return {
+      text: extracted.text,
+      suggestions: deriveFallbackFollowUpSuggestions(
+        extracted.text,
+        userPrompt,
+        lang === "fa" ? "fa" : "en",
+      ),
+    };
+  }, [content, isStreaming, userPrompt, lang]);
   const reasoning = isStreaming ? streaming?.reasoning ?? "" : message.reasoning ?? "";
   const activeSkillId = isStreaming ? streaming?.skillId ?? message.skillId : message.skillId;
   const activeSkillSources = isStreaming
@@ -615,7 +655,9 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
                   >
                     <RefreshCw className="size-3" /> {t("chat.retry")}
                   </button>
-                  {message.content.trim() ? (
+                  {message.status === "interrupted" ||
+                  message.error?.message === "error.interrupted" ||
+                  message.content.trim() ? (
                     <button
                       type="button"
                       onClick={() => void continueMessage(message.id)}

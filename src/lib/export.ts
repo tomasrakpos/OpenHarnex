@@ -78,10 +78,77 @@ export function chatToJson(chat: Chat, messages: Message[]): unknown {
   };
 }
 
+export function buildExportProjectFiles(files: VirtualFile[], projectName = "openharnex-project"): VirtualFile[] {
+  if (files.length === 0) return [];
+  const out = [...files];
+  const hasPkgJson = out.some((f) => f.path.replace(/^\.?\//, "") === "package.json");
+  const slug =
+    safeFilename(projectName, "openharnex-project")
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "openharnex-project";
+
+  const hasReact = out.some(
+    (f) =>
+      f.language === "tsx" ||
+      f.language === "jsx" ||
+      /\.(tsx|jsx)$/i.test(f.path),
+  );
+
+  if (!hasPkgJson) {
+    const pkg = hasReact
+      ? {
+          name: slug,
+          private: true,
+          version: "1.0.0",
+          type: "module",
+          scripts: {
+            dev: "vite",
+            build: "vite build",
+            preview: "vite preview",
+          },
+          dependencies: {
+            react: "^18.3.1",
+            "react-dom": "^18.3.1",
+            "lucide-react": "^0.468.0",
+            "framer-motion": "^11.15.0",
+            clsx: "^2.1.1",
+            "tailwind-merge": "^2.6.0",
+          },
+          devDependencies: {
+            "@types/react": "^18.3.12",
+            "@types/react-dom": "^18.3.1",
+            "@vitejs/plugin-react": "^4.3.4",
+            typescript: "^5.7.2",
+            vite: "^6.0.5",
+          },
+        }
+      : {
+          name: slug,
+          private: true,
+          version: "1.0.0",
+          scripts: {
+            start: "npx serve .",
+          },
+        };
+
+    out.push({
+      path: "package.json",
+      language: "json",
+      content: JSON.stringify(pkg, null, 2) + "\n",
+    });
+  }
+
+  return out;
+}
+
 export async function downloadZip(files: VirtualFile[], name: string): Promise<void> {
   const [{ default: JSZip }, { saveAs }] = await Promise.all([import("jszip"), import("file-saver")]);
   const zip = new JSZip();
-  for (const file of files) zip.file(file.path, file.content);
+  const exportFiles = buildExportProjectFiles(files, name);
+  for (const file of exportFiles) {
+    zip.file(file.path.replace(/^\.?\//, ""), file.content);
+  }
   const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
   saveAs(blob, `${safeFilename(name, "project")}.zip`);
 }

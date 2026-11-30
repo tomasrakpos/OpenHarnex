@@ -8,66 +8,36 @@ import { WaterRippleFill } from "@/components/ui/water-ripple-image";
 import { useT } from "@/lib/i18n";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
 import { loadAuthPanel } from "@/lib/preload";
+import {
+  SORT_CLOSE_MS,
+  SORT_OPEN_MS,
+  sampleSortMenuClose,
+  sampleSortMenuOpen,
+  type SortMenuFrameSample,
+} from "@/lib/sortMenuMotion";
 import { JellyStretchEngine, useJellyStretch } from "@/lib/useJellyStretch";
 import { cn } from "@/lib/utils";
 import { DEFAULT_SIGNUP_CREDITS, useAuthStore } from "@/stores/auth";
-import { useChatsStore } from "@/stores/chats";
+import { type StreamingState, useChatsStore } from "@/stores/chats";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
-const JELLY_CSS_ID = "credit-jelly-gauge-css";
-
-/* Exact CornerMenu morph keyframe tables so the credit drawer opens/closes
-   with the same elastic feel, unfolded symmetrically from the center. */
-const Z = [0, 0, 0, 0, 0, 1];
-const BT = [1, 1, 0, 0, 0, 1];
-const F = [313, 73, 869, 668, 75, 75, 1, 0, 1, 0, 1];
-const K = (f: number, a: number[], b: number[]) => [f, ...a, ...b];
-
-const OPEN: number[][] = [
-  K(97.5, [692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0], BT),
-  K(98, [692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0], [0, 0.85, 1.5, 0, 0, 1.2]),
-  K(99, [581, 361, 805, 604, 112, 14, 0.69, 8, 0.5, 0, 1], [0, 0, 2, 0, 0, 1.2]),
-  K(100, [474, 196, 833, 580, 180, 30, 1.06, 7, 0.6, 0, 1], Z),
-  K(101, [394, 87, 852, 560, 230, 70, 1.19, 6, 0.75, 0, 1], Z),
-  K(102, [337, 41, 862, 588, 250, 110, 1.21, 5, 0.85, 9, 1], Z),
-  K(103, [314, 31, 869, 620, 170, 125, 1.19, 3.2, 0.95, 7, 1], Z),
-  K(104, [302, 39, 872, 646, 115, 110, 1.12, 0.9, 1, 2.5, 1], Z),
-  K(105, [299, 50, 872, 661, 95, 95, 1.06, 0, 1, 0, 1], Z),
-  K(106, [301, 60, 872, 669, 85, 85, 1.03, 0, 1, 0, 1], Z),
-  K(107, [304, 67, 871, 672, 80, 80, 1.01, 0, 1, 0, 1], Z),
-  K(108, [308, 73, 870, 671, 76, 76, 1, 0, 1, 0, 1], Z),
-  K(109.5, F, Z),
-];
-
-const CLOSE: number[][] = [
-  K(132, F, Z),
-  K(133, [319, 65, 868, 648, 75, 75, 1.02, 0, 1, 0, 1], Z),
-  K(134, [369, 67, 857, 580, 100, 75, 1.08, 4, 0.75, 0, 1], Z),
-  K(135, [441, 145, 845, 590, 115, 40, 1, 5, 0.38, 0, 1], Z),
-  K(136, [518, 255, 831, 621, 120, 25, 0.75, 6, 0.18, 0, 1], [0, 0.25, 3, -20, 6, 1.1]),
-  K(137, [585, 360, 818, 663, 116, 18, 0.5, 6, 0.06, 0, 1], [0, 0.5, 2.5, -16, 10, 1.1]),
-  K(138, [640, 447, 808, 675, 85, 20, 0.35, 6, 0, 0, 1], [0, 0.8, 1.5, -11, 18, 1.05]),
-  K(139, [679, 509, 802, 688, 70, 30, 0.3, 0, 0, 0, 1], [0, 1, 0.8, -6, 10, 1.03]),
-  K(140, [692, 548, 836, 692, 72, 72, 0.3, 0, 0, 0, 1], [0.6, 1, 0.4, 0, 0, 1]),
-  K(141, [692, 545, 836, 689, 72, 72, 0.3, 0, 0, 0, 0], BT),
-];
-
-const FRAME_MS = 21;
-const FINAL_CARD_RADIUS = 22;
-const SAMPLE_BUF = new Array<number>(18).fill(0);
-
-function sample(k: number[][], f: number) {
-  let i = 0;
-  while (i < k.length - 2 && f >= k[i + 1][0]) i += 1;
-  const a = k[i];
-  const b = k[i + 1];
-  const t = Math.max(0, Math.min(1, (f - a[0]) / (b[0] - a[0])));
-  for (let j = 0; j < a.length; j += 1) {
-    SAMPLE_BUF[j] = a[j] + (b[j] - a[j]) * t;
-  }
-  return SAMPLE_BUF;
+/**
+ * Credits only drain during streaming when the active model/router is billed
+ * against site signup credits (`consumesCredits === true`, i.e. admin-panel
+ * catalog models or admin public routers). User-added BYOK providers and user
+ * BYOK routers NEVER trigger live credit drain.
+ */
+export function shouldDrainCreditsForStream(
+  streaming: Pick<StreamingState, "consumesCredits"> | null | undefined,
+  baseCredits: number,
+): boolean {
+  return Boolean(streaming?.consumesCredits === true && baseCredits > 0);
 }
+
+const JELLY_CSS_ID = "credit-jelly-gauge-css";
+const SETTLED_F_B = 668;
+const FINAL_CARD_RADIUS = 22;
 
 /**
  * Cuts a rounded-rect cutout out of the viewport scrim where the glass card
@@ -343,9 +313,10 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
   const resetBtnJellyRef = useJellyStretch<HTMLButtonElement>();
 
   const stateRef = React.useRef<"closed" | "opening" | "open" | "closing">("closed");
-  const animRef = React.useRef<{ kind: "open" | "close"; t0: number } | null>(null);
-  const queuedRef = React.useRef(false);
-  const closeQueuedRef = React.useRef(false);
+  const animRef = React.useRef<{ kind: "open" | "close"; t0: number; offsetMs: number } | null>(
+    null,
+  );
+  const progressRef = React.useRef(0);
   const morphRafRef = React.useRef(0);
   const sizeRef = React.useRef({ width: 344, height: 320, triggerW: 218, triggerH: 25 });
   const apiRef = React.useRef<{ toggle: () => void; close: () => void }>({
@@ -370,6 +341,15 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
   baseCreditsRef.current = baseCredits;
 
   React.useEffect(() => {
+    const activeDrain = shouldDrainCreditsForStream(streamingRef.current, baseCreditsRef.current);
+    if (!activeDrain && Math.abs(baseCreditsRef.current - displayedRef.current) < 0.0015) {
+      if (displayedRef.current !== baseCreditsRef.current) {
+        displayedRef.current = baseCreditsRef.current;
+        setDisplayedCredits(baseCreditsRef.current);
+      }
+      return;
+    }
+
     let rafId = 0;
     let lastTime = performance.now();
 
@@ -379,9 +359,10 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
 
       const s = streamingRef.current;
       const base = baseCreditsRef.current;
+      const draining = shouldDrainCreditsForStream(s, base);
 
       let target = base;
-      if (s && base > 0) {
+      if (draining && s) {
         const chars = s.content.length + s.reasoning.length;
         const elapsedSec = Math.max(0, (Date.now() - s.startedAt) / 1000);
         const timeDrain = 0.2 * (1 - Math.exp(-elapsedSec / 2.2));
@@ -392,21 +373,21 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
 
       const cur = displayedRef.current;
       const diff = target - cur;
-      const speed = s ? 7.5 : 9.5;
-      const next = Math.abs(diff) < 0.0015 && !s ? target : cur + diff * Math.min(1, dt * speed);
+      const speed = draining ? 7.5 : 9.5;
+      const next = Math.abs(diff) < 0.0015 && !draining ? target : cur + diff * Math.min(1, dt * speed);
       displayedRef.current = next;
       setDisplayedCredits(next);
 
-      if (s || Math.abs(target - next) > 0.0015) {
+      if (draining || Math.abs(target - next) > 0.0015) {
         rafId = requestAnimationFrame(step);
       }
     };
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [baseCredits, streaming?.messageId, Boolean(streaming)]);
+  }, [baseCredits, streaming?.messageId, streaming?.consumesCredits, Boolean(streaming)]);
 
-  // CornerMenu-matched center-anchored morph engine.
+  // SortMenu center-anchored morph engine.
   // Re-bind whenever the signed-in DOM mounts (including after `hidden` flips
   // true -> false when inline search opens and closes) so refs never go stale.
   const isSignedInReady = signedIn && Boolean(profile);
@@ -427,8 +408,7 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
       cancelAnimationFrame(morphRafRef.current);
       morphRafRef.current = 0;
       animRef.current = null;
-      queuedRef.current = false;
-      closeQueuedRef.current = false;
+      progressRef.current = 0;
       stateRef.current = "closed";
       setExpanded(false);
       return;
@@ -473,13 +453,15 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
       cont.style.height = `${height}px`;
       glassHost.style.width = `${width}px`;
       glassHost.style.height = `${height}px`;
-      settledTop = Math.max(0, (734 - F[3] - 45) * (height / 595) * 0.45);
+      settledTop = Math.max(0, (734 - SETTLED_F_B - 45) * (height / 595) * 0.45);
+      const originY = triggerH * 0.5 - settledTop;
       card.style.left = `${((triggerW - width) / 2).toFixed(2)}px`;
       card.style.top = `${settledTop.toFixed(2)}px`;
       card.style.width = `${width}px`;
       card.style.height = `${height}px`;
       card.style.borderRadius = `${FINAL_CARD_RADIUS}px`;
-      card.style.transformOrigin = "50% 0%";
+      card.style.transformOrigin = `50% ${originY.toFixed(2)}px`;
+      cont.style.transformOrigin = `50% ${originY.toFixed(2)}px`;
       sizeRef.current = { width, height, triggerW, triggerH };
       measured = true;
       setCardDims((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
@@ -493,9 +475,6 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
       scrim.style.clipPath = scrimCutoutClip(card.getBoundingClientRect(), radius);
     };
 
-    // Jelly stretch physics on both the closed credit pill and the opened
-    // credit drawer card, coordinated with the CornerMenu morph lifecycle so
-    // neither animation ever fights the other.
     const pillJelly = new JellyStretchEngine(trigger, pillStage, {
       enabled: true,
     });
@@ -518,8 +497,10 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
     const clearSettledInlineLocks = (isOpen: boolean) => {
       card.style.willChange = "";
       card.style.contain = "";
+      cont.style.willChange = "";
       scrim.style.willChange = "";
       if (isOpen) {
+        progressRef.current = 1;
         // Keep card visible with no inline opacity/transform and overflow:visible
         // so Chromium renders the Apple Tahoe SVG refraction and 2px outer rim.
         layer.style.zIndex = "42";
@@ -529,6 +510,7 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
         card.style.transform = "";
         card.style.opacity = "";
         card.style.overflow = "visible";
+        cont.style.transform = "";
         cont.style.opacity = "";
         pillStage.style.visibility = "hidden";
         pillStage.style.opacity = "";
@@ -550,12 +532,15 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
           },
         });
       } else {
+        progressRef.current = 0;
         cardJelly.updateOptions({ enabled: false });
         layer.style.zIndex = "10";
         card.style.visibility = "hidden";
         card.style.transform = "";
         card.style.opacity = "";
         card.style.overflow = "hidden";
+        cont.style.transform = "";
+        cont.style.opacity = "";
         scrim.style.opacity = "0";
         scrim.style.clipPath = "";
         scrim.style.display = "none";
@@ -569,34 +554,27 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
       }
     };
 
-    /** GPU-composited frame mapper: only mutates transform & opacity (0 layout/blur/clip-path thrashing). */
-    const applyM = (v: number[]) => {
-      const L = v[1];
-      const T = 734 - v[4];
-      const R = v[3];
-      const B = 734 - v[2];
-      const s = v[7];
-      const co = v[11];
+    /** Pure GPU-composited SortMenu frame applicator: zero layout/blur/clip-path thrashing. */
+    const applySortFrame = (sample: SortMenuFrameSample) => {
       const { width: FW, height: FH, triggerW: TW, triggerH: TH } = sizeRef.current;
-      const ky = FH / 595;
-      const progW = Math.max(0, (R - L - 144) / 412);
-      const progH = Math.max(0, (B - T - 144) / 451);
-      const w = Math.max(TW * 0.7, TW + (FW - TW) * progW);
-      const h = Math.max(TH, TH + (FH - TH) * progH);
-      const cardTop = Math.max(0, (T - 45) * ky * 0.45);
+      const w = TW + (FW - TW) * sample.progW;
+      const h = TH + (FH - TH) * sample.progH;
       const sx = Math.max(0.08, w / Math.max(1, FW));
       const sy = Math.max(0.08, h / Math.max(1, FH));
-      const ty = cardTop - settledTop;
+      const co = sample.shellOpacity;
 
+      progressRef.current = (sample.progW + sample.progH) * 0.5;
       card.style.visibility = co > 0.005 ? "visible" : "hidden";
       card.style.overflow = "hidden";
-      card.style.transform = `translate3d(0,${ty.toFixed(2)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-      card.style.opacity = co < 0.999 ? String(co) : "";
-      scrim.style.opacity = String(0.38 * co);
-      cont.style.opacity = String(Math.max(0, Math.min(1, (s - 0.3) * 2)));
+      card.style.transform = `scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+      card.style.opacity = co < 0.999 ? co.toFixed(4) : "";
+      scrim.style.opacity = (0.38 * Math.min(1, sample.progW * 1.15)).toFixed(4);
+      cont.style.transform = `scale(${sample.contentScale.toFixed(4)})`;
+      cont.style.opacity = sample.contentOpacity.toFixed(4);
 
-      pillStage.style.visibility = v[13] <= 0.01 ? "hidden" : "visible";
-      pillStage.style.opacity = String(v[13]);
+      pillStage.style.visibility = sample.triggerOpacity <= 0.01 ? "hidden" : "visible";
+      pillStage.style.opacity =
+        sample.triggerOpacity >= 0.999 ? "" : sample.triggerOpacity.toFixed(4);
       pillStage.style.pointerEvents = co > 0.1 ? "none" : "auto";
     };
 
@@ -604,32 +582,31 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
       morphRafRef.current = 0;
       const anim = animRef.current;
       if (!anim) return;
-      const k = anim.kind === "open" ? OPEN : CLOSE;
-      const f = k[0][0] + ((now - anim.t0) / 1000) * (1000 / FRAME_MS);
-      if (f >= k[k.length - 1][0]) {
-        applyM(k[k.length - 1]);
+
+      const duration = anim.kind === "open" ? SORT_OPEN_MS : SORT_CLOSE_MS;
+      const elapsed = Math.max(0, now - anim.t0) + anim.offsetMs;
+
+      if (elapsed >= duration) {
         const isOpen = anim.kind === "open";
         stateRef.current = isOpen ? "open" : "closed";
+        animRef.current = null;
         clearSettledInlineLocks(isOpen);
         setOpen(isOpen);
         if (isOpen) void loadTokens();
-        animRef.current = null;
-        if (isOpen && closeQueuedRef.current) {
-          closeQueuedRef.current = false;
-          start("close");
-          return;
-        }
-        if (queuedRef.current) {
-          queuedRef.current = false;
-          toggle();
-        }
-      } else {
-        applyM(sample(k, f));
-        morphRafRef.current = requestAnimationFrame(tick);
+        return;
       }
+
+      applySortFrame(
+        anim.kind === "open" ? sampleSortMenuOpen(elapsed) : sampleSortMenuClose(elapsed),
+      );
+      morphRafRef.current = requestAnimationFrame(tick);
     };
 
     const start = (kind: "open" | "close") => {
+      if (morphRafRef.current) {
+        cancelAnimationFrame(morphRafRef.current);
+        morphRafRef.current = 0;
+      }
       pillJelly.updateOptions({ enabled: false });
       cardJelly.updateOptions({ enabled: false });
       // Pause mini-pill WebGL shader during the morph so 0 WebGL shaders compete with GPU compositing.
@@ -643,8 +620,7 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
         scrim.style.clipPath = "";
       }
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const k = kind === "open" ? OPEN : CLOSE;
-        applyM(k[k.length - 1]);
+        animRef.current = null;
         const isOpen = kind === "open";
         stateRef.current = isOpen ? "open" : "closed";
         clearSettledInlineLocks(isOpen);
@@ -652,56 +628,56 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
         if (isOpen) void loadTokens();
         return;
       }
+
+      const curP = progressRef.current;
+      const offsetMs =
+        kind === "open"
+          ? curP > 0.01 && curP < 0.99
+            ? curP * SORT_OPEN_MS * 0.55
+            : 0
+          : curP > 0.01 && curP < 0.99
+            ? (1 - curP) * SORT_CLOSE_MS * 0.65
+            : 0;
+
       card.style.willChange = "transform, opacity";
       card.style.contain = "layout style paint";
+      cont.style.willChange = "transform, opacity";
       scrim.style.willChange = "opacity";
-      animRef.current = { kind, t0: performance.now() };
+
+      const t0 = performance.now();
+      animRef.current = { kind, t0, offsetMs };
       stateRef.current = kind === "open" ? "opening" : "closing";
       if (kind === "open") {
-        // Flip DOM interactivity immediately; defer React state + network fetch until settled.
         setOpenDom(true);
+        applySortFrame(sampleSortMenuOpen(offsetMs));
       } else {
         card.style.pointerEvents = "none";
         scrim.style.pointerEvents = "none";
+        applySortFrame(sampleSortMenuClose(offsetMs));
       }
-      if (!morphRafRef.current) morphRafRef.current = requestAnimationFrame(tick);
+      morphRafRef.current = requestAnimationFrame(tick);
     };
 
     const show = () => {
-      if (animRef.current && morphRafRef.current) {
-        queuedRef.current = true;
-        return;
-      }
-      animRef.current = null;
-      if (stateRef.current !== "open" || card.style.visibility !== "visible") {
-        stateRef.current = "closed";
-        closeQueuedRef.current = false;
-        queuedRef.current = false;
-        start("open");
-      }
+      if (stateRef.current === "open" && card.style.visibility === "visible") return;
+      if (stateRef.current === "opening") return;
+      start("open");
     };
 
     const hide = () => {
-      if (animRef.current && morphRafRef.current) {
-        if (animRef.current.kind === "open") closeQueuedRef.current = true;
-        return;
-      }
-      animRef.current = null;
-      if (stateRef.current === "open" || stateRef.current === "opening") start("close");
+      if (stateRef.current === "closed" || stateRef.current === "closing") return;
+      start("close");
     };
 
     const toggle = () => {
-      // Self-heal if DOM visibility ever drifted out of sync with stateRef.
       if (!animRef.current && stateRef.current === "open" && card.style.visibility !== "visible") {
         stateRef.current = "closed";
       }
-      if (!morphRafRef.current && animRef.current) {
-        animRef.current = null;
-        stateRef.current = card.style.visibility === "visible" ? "open" : "closed";
+      if (stateRef.current === "closed" || stateRef.current === "closing") {
+        start("open");
+      } else {
+        start("close");
       }
-      if (stateRef.current === "closed") show();
-      else if (stateRef.current === "open") hide();
-      else queuedRef.current = true;
     };
 
     apiRef.current = { toggle, close: hide };
@@ -729,7 +705,6 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
     });
 
     measure();
-    applyM(OPEN[0]);
     clearSettledInlineLocks(false);
     setOpen(false);
     window.addEventListener("keydown", onKeyDown);
@@ -742,8 +717,7 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
       cancelAnimationFrame(morphRafRef.current);
       morphRafRef.current = 0;
       animRef.current = null;
-      queuedRef.current = false;
-      closeQueuedRef.current = false;
+      progressRef.current = 0;
       stateRef.current = "closed";
       apiRef.current = { toggle: () => undefined, close: () => undefined };
       window.removeEventListener("keydown", onKeyDown);
@@ -765,7 +739,7 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
   if (hidden || (!authReady && !signedIn)) return null;
 
   const tone: "dark" | "light" = theme === "dark" ? "dark" : "light";
-  const isDraining = Boolean(streaming && baseCredits > 0);
+  const isDraining = shouldDrainCreditsForStream(streaming, baseCredits);
   const clampedCredits = Math.max(0, Math.min(maxCredits, displayedCredits));
   const percent = maxCredits > 0 ? Math.max(0, Math.min(100, (clampedCredits / maxCredits) * 100)) : 0;
   const hue = creditHue(percent);

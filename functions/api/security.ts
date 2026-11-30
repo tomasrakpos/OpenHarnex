@@ -14,6 +14,9 @@ export const ALLOWED_REQUEST_HEADERS = [
   "accept",
   "authorization",
   "content-type",
+  "http-referer",
+  "x-title",
+  "x-openrouter-title",
   "x-api-key",
   "api-key",
   "x-goog-api-key",
@@ -24,6 +27,7 @@ export const ALLOWED_REQUEST_HEADERS = [
   "openai-project",
   "x-admin-key",
   "x-proxy-token",
+  "x-requested-with",
 ].join(", ");
 
 const LOCAL_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173"];
@@ -86,7 +90,7 @@ export function apiHeaders(request: Request, env: SecurityEnv, extra?: Record<st
     );
     headers.set(
       "Access-Control-Expose-Headers",
-      "X-Billing-Source, X-Credits-Charged, X-Credits-Remaining, X-Preview-Intent, X-Preview-Category, X-Skill-Category, X-Skill-Id, X-Skill-Source, X-Skill-Mode, X-Skill-Names, X-Skill-Tokens",
+      "X-OpenHarnex-Proxy, X-Billing-Source, X-Credits-Charged, X-Credits-Remaining, X-Preview-Intent, X-Preview-Category, X-Skill-Category, X-Skill-Id, X-Skill-Source, X-Skill-Mode, X-Skill-Names, X-Skill-Tokens",
     );
     headers.set("Access-Control-Max-Age", "600");
   }

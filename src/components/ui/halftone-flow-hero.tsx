@@ -47,6 +47,8 @@ export type HalftoneFlowHeroProps = {
   className?: string
   /** Render only the animated background, without the hero card content. */
   backgroundOnly?: boolean
+  /** Pause the WebGL render loop while keeping the current frame painted. */
+  paused?: boolean
 }
 
 // #region helpers
@@ -83,26 +85,49 @@ export function typeStep(text: string, shown: number, deleting: boolean): { show
 
 const VERT = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"
 
+// Ultra-lightweight shader variant for `backgroundOnly` Lobby backdrop:
+// 3 octaves instead of 4 (-25% trig math), zero pointer/exp() branch, and calm ambient drift.
+const FRAG_BG =
+  "precision mediump float;" +
+  "uniform vec2 uRes;uniform float uTime;uniform float uIntro;uniform float uCell;" +
+  "uniform vec3 uGround;uniform vec3 uFlow;uniform vec3 uHot;" +
+  "float flow(vec2 p,float t){vec2 w=p*2.;for(int i=1;i<4;i++){float fi=float(i);" +
+  "w+=vec2(.85/fi*sin(fi*w.y*1.2+t*.32+fi*2.3),.7/fi*cos(fi*w.x*1.05-t*.24+fi*1.1));}" +
+  "float b=.5+.5*sin(w.x*2.6-w.y*1.7);return smoothstep(.15,1.,b*b);}" +
+  "void main(){" +
+  "const mat2 R=mat2(.8660254,-.5,.5,.8660254);" +
+  "vec2 px=R*gl_FragCoord.xy;vec2 cell=floor(px/uCell);vec2 cc=(cell+.5)*uCell;" +
+  "vec2 cs=(cc*R-.5*uRes)/uRes.y;" +
+  "float baseFlow=flow(cs,uTime);" +
+  "float I=baseFlow*uIntro;" +
+  "float r=sqrt(I)*.54*uCell;float d=length(px-cc);" +
+  "float dotm=1.-smoothstep(r-.9,r+.65,d);" +
+  "vec3 col=uGround+uFlow*(I*.16);" +
+  "vec3 ink=mix(uFlow,uHot,smoothstep(.7,1.,I)*.85);" +
+  "col=mix(col,ink,dotm);" +
+  "vec2 uv=gl_FragCoord.xy/uRes;col*=mix(.6,1.,smoothstep(1.1,.3,length((uv-.5)*vec2(1.,1.25))));" +
+  "gl_FragColor=vec4(col,1.);}"
+
 const FRAG =
-  "precision highp float;" +
+  "precision mediump float;" +
   "uniform vec2 uRes;uniform float uTime;uniform vec2 uMouse;uniform float uHover;uniform float uIntro;uniform float uCell;" +
   "uniform vec3 uGround;uniform vec3 uFlow;uniform vec3 uHot;" +
-  "float flow(vec2 p,float t){vec2 w=p*2.;for(int i=1;i<6;i++){float fi=float(i);" +
+  "float flow(vec2 p,float t){vec2 w=p*2.;for(int i=1;i<5;i++){float fi=float(i);" +
   "w+=vec2(.85/fi*sin(fi*w.y*1.2+t*.42+fi*2.3),.7/fi*cos(fi*w.x*1.05-t*.31+fi*1.1));}" +
-  // thin bright streaks where the bands crest
-  "float b=.5+.5*sin(w.x*2.6-w.y*1.7);return smoothstep(.15,1.,pow(b,2.2));}" +
+  // thin bright streaks where the bands crest (b*b*sqrt(b) avoids expensive pow())
+  "float b=.5+.5*sin(w.x*2.6-w.y*1.7);return smoothstep(.15,1.,b*b);}" +
   "void main(){" +
-  "float a=.5236;mat2 R=mat2(cos(a),-sin(a),sin(a),cos(a));" +
+  "const mat2 R=mat2(.8660254,-.5,.5,.8660254);" +
   "vec2 px=R*gl_FragCoord.xy;vec2 cell=floor(px/uCell);vec2 cc=(cell+.5)*uCell;" +
-  "vec2 cs=(cc*R-.5*uRes)/uRes.y;" + // v*R is the transpose: back to screen space +
-  "vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y;" +
-  "float I=flow(cs,uTime);" +
-  "float md=length(cs-uMouse);I=clamp(I+uHover*.55*exp(-md*md*14.),0.,1.);" +
+  "vec2 cs=(cc*R-.5*uRes)/uRes.y;" + // v*R is the transpose: back to screen space
+  "float baseFlow=flow(cs,uTime);" +
+  "float I=baseFlow;" +
+  "if(uHover>.001){vec2 md=cs-uMouse;I=clamp(I+uHover*.55*exp(-dot(md,md)*14.),0.,1.);}" +
   "I*=uIntro;" +
   "float r=sqrt(I)*.54*uCell;float d=length(px-cc);" +
   "float dotm=1.-smoothstep(r-1.,r+.6,d);" +
-  // a soft unscreened glow under the dots, so the flow reads at a distance
-  "float g=flow(p,uTime)*uIntro;" +
+  // reuse baseFlow*uIntro for the soft under-glow instead of evaluating flow() twice per pixel
+  "float g=baseFlow*uIntro;" +
   "vec3 col=uGround+uFlow*g*.16;" +
   "vec3 ink=mix(uFlow,uHot,smoothstep(.7,1.,I)*.85);" +
   "col=mix(col,ink,dotm);" +
@@ -191,17 +216,23 @@ export default function HalftoneFlowHero({
   height = "100svh",
   className,
   backgroundOnly = false,
+  paused = false,
 }: HalftoneFlowHeroProps) {
   const root = React.useRef(null as HTMLElement | null)
   const host = React.useRef(null as HTMLDivElement | null)
+  const syncRef = React.useRef<(() => void) | null>(null)
   const [ready, setReady] = React.useState(false)
   const [failed, setFailed] = React.useState(false)
   const [fontCss, setFontCss] = React.useState("")
   const [value, setValue] = React.useState("")
   const [typed, setTyped] = React.useState({ i: 0, shown: 0 })
   const pal = typeof palette === "string" ? HALFTONE_PALETTES[palette] || HALFTONE_PALETTES.ember : palette
-  const live = React.useRef({ pal, dotSize })
-  live.current = { pal, dotSize }
+  const live = React.useRef({ pal, dotSize, backgroundOnly, paused })
+  live.current = { pal, dotSize, backgroundOnly, paused }
+
+  React.useEffect(() => {
+    syncRef.current?.()
+  }, [paused, pal.ground, pal.flow, pal.hot])
 
   React.useEffect(() => {
     if (backgroundOnly) return
@@ -246,9 +277,17 @@ export default function HalftoneFlowHero({
     const cv = document.createElement("canvas")
     cv.className = "hfh-canvas"
     holder.appendChild(cv)
-    const gl = cv.getContext("webgl", { antialias: false, alpha: false })
+    const gl = cv.getContext("webgl", {
+      antialias: false,
+      alpha: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
+      powerPreference: "low-power",
+    })
+    const isBgOnly = live.current.backgroundOnly
     const vs = gl && compile(gl, gl.VERTEX_SHADER, VERT)
-    const fs = gl && compile(gl, gl.FRAGMENT_SHADER, FRAG)
+    const fs = gl && compile(gl, gl.FRAGMENT_SHADER, isBgOnly ? FRAG_BG : FRAG)
     const prog = gl && gl.createProgram()
     if (!gl || !vs || !fs || !prog) {
       cv.remove()
@@ -270,9 +309,13 @@ export default function HalftoneFlowHero({
     const U = { res: u("uRes"), time: u("uTime"), mouse: u("uMouse"), hover: u("uHover"), intro: u("uIntro"), cell: u("uCell"), ground: u("uGround"), flow: u("uFlow"), hot: u("uHot") }
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
-    // Adaptive tier: on the Low tier, any open drawer/dialog pauses the canvas.
-    const lowTier = () => document.documentElement.dataset.perfTier === "low"
+    // In `backgroundOnly` mode, `App.tsx` already passes `paused` directly from
+    // Zustand modal/route state — skip the document-wide subtree MutationObserver
+    // so typing & React updates never trigger DOM selector scans.
     let overlayOpen = false
+    let typingPaused = false
+    let typingTimer = 0
+    let windowFocused = typeof document !== "undefined" ? document.hasFocus() !== false : true
     const overlaySelectors = [
       "[role='dialog'][data-state='open']",
       "[role='alertdialog'][data-state='open']",
@@ -280,7 +323,6 @@ export default function HalftoneFlowHero({
       ".ppc-slash",
     ]
     const checkOverlay = () => {
-      if (!lowTier()) return false
       try {
         return overlaySelectors.some((sel) => document.querySelector(sel))
       } catch {
@@ -288,7 +330,7 @@ export default function HalftoneFlowHero({
       }
     }
     const overlayObserver =
-      typeof MutationObserver !== "undefined"
+      !isBgOnly && typeof MutationObserver !== "undefined"
         ? new MutationObserver(() => {
             const next = checkOverlay()
             if (next !== overlayOpen) {
@@ -309,29 +351,47 @@ export default function HalftoneFlowHero({
     let onScreen = true
     let t = 0
     let last = performance.now()
+    let lastDraw = 0
+    // 20 FPS cap (50ms) for ambient Lobby backdrop; 30 FPS for interactive hero cards
+    const FRAME_INTERVAL_MS = isBgOnly ? 1000 / 20 : 1000 / 30
+    const MAX_BG_PIXELS = 960 * 540
     const start = performance.now()
+
+    let cachedPalKey = ""
+    let cachedGround: [number, number, number] = [0, 0, 0]
+    let cachedFlow: [number, number, number] = [0, 0, 0]
+    let cachedHot: [number, number, number] = [0, 0, 0]
 
     const draw = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000)
       last = now
+      lastDraw = now
       const L = live.current
       if (!reduce.matches) t += dt
       const intro = reduce.matches ? 1 : Math.min(1, Math.max(0, (now - start - 250) / 1800))
-      pointer.x += (pointer.tx - pointer.x) * 0.08
-      pointer.y += (pointer.ty - pointer.y) * 0.08
-      pointer.hover += (pointer.thover - pointer.hover) * 0.06
-      const g = hexToRgb(L.pal.ground)
-      const f = hexToRgb(L.pal.flow)
-      const h = hexToRgb(L.pal.hot)
+      if (!L.backgroundOnly) {
+        pointer.x += (pointer.tx - pointer.x) * 0.08
+        pointer.y += (pointer.ty - pointer.y) * 0.08
+        pointer.hover += (pointer.thover - pointer.hover) * 0.06
+      }
+      const palKey = `${L.pal.ground}|${L.pal.flow}|${L.pal.hot}`
+      if (palKey !== cachedPalKey) {
+        cachedPalKey = palKey
+        cachedGround = hexToRgb(L.pal.ground)
+        cachedFlow = hexToRgb(L.pal.flow)
+        cachedHot = hexToRgb(L.pal.hot)
+      }
       gl.uniform2f(U.res, cv.width, cv.height)
       gl.uniform1f(U.time, t + 4)
-      gl.uniform2f(U.mouse, pointer.x, pointer.y)
-      gl.uniform1f(U.hover, reduce.matches ? 0 : pointer.hover)
+      if (!L.backgroundOnly) {
+        gl.uniform2f(U.mouse, pointer.x, pointer.y)
+        gl.uniform1f(U.hover, reduce.matches ? 0 : pointer.hover)
+      }
       gl.uniform1f(U.intro, 1 - Math.pow(1 - intro, 3))
       gl.uniform1f(U.cell, Math.max(3, L.dotSize) * size.dpr)
-      gl.uniform3f(U.ground, g[0], g[1], g[2])
-      gl.uniform3f(U.flow, f[0], f[1], f[2])
-      gl.uniform3f(U.hot, h[0], h[1], h[2])
+      gl.uniform3f(U.ground, cachedGround[0], cachedGround[1], cachedGround[2])
+      gl.uniform3f(U.flow, cachedFlow[0], cachedFlow[1], cachedFlow[2])
+      gl.uniform3f(U.hot, cachedHot[0], cachedHot[1], cachedHot[2])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
     const measure = () => {
@@ -340,19 +400,38 @@ export default function HalftoneFlowHero({
       size.h = r.height
       size.left = r.left
       size.top = r.top
-      size.dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
-      cv.width = backing(r.width, size.dpr)
-      cv.height = backing(r.height, size.dpr)
+      // In backgroundOnly mode, cap total pixel budget at ~960x540 (max 0.6x CSS)
+      // to cut GPU fill-rate & compositor backdrop-filter work by 3x–16x.
+      if (live.current.backgroundOnly) {
+        const area = Math.max(1, r.width * r.height)
+        const budgetScale = Math.sqrt(MAX_BG_PIXELS / area)
+        size.dpr = Math.min(0.6, Math.max(0.35, budgetScale))
+        cv.width = Math.max(1, Math.round(r.width * size.dpr))
+        cv.height = Math.max(1, Math.round(r.height * size.dpr))
+      } else {
+        size.dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
+        cv.width = backing(r.width, size.dpr)
+        cv.height = backing(r.height, size.dpr)
+      }
       gl.viewport(0, 0, cv.width, cv.height)
       if (!running) draw(performance.now())
     }
     const loop = (now: number) => {
-      draw(now)
+      if (now - lastDraw >= FRAME_INTERVAL_MS) {
+        draw(now)
+      }
       // Once the intro is in, a reduced-motion user gets one still frame.
       raf = running ? requestAnimationFrame(loop) : 0
     }
     const sync = () => {
-      const want = onScreen && !document.hidden && !reduce.matches && !overlayOpen
+      const want =
+        onScreen &&
+        !document.hidden &&
+        windowFocused &&
+        !reduce.matches &&
+        !overlayOpen &&
+        !typingPaused &&
+        !live.current.paused
       if (want && !running) {
         running = true
         last = performance.now()
@@ -360,8 +439,30 @@ export default function HalftoneFlowHero({
       } else if (!want && running) {
         running = false
         cancelAnimationFrame(raf)
+      } else if (!running && cachedPalKey !== `${live.current.pal.ground}|${live.current.pal.flow}|${live.current.pal.hot}`) {
         draw(performance.now())
       }
+    }
+    syncRef.current = sync
+    // Yield 100% of CPU/GPU while the user is actively typing in the Lobby composer.
+    const onUserInput = () => {
+      if (!typingPaused) {
+        typingPaused = true
+        sync()
+      }
+      window.clearTimeout(typingTimer)
+      typingTimer = window.setTimeout(() => {
+        typingPaused = false
+        sync()
+      }, 650)
+    }
+    const onWindowBlur = () => {
+      windowFocused = false
+      sync()
+    }
+    const onWindowFocus = () => {
+      windowFocused = true
+      sync()
     }
     // The pointer is tracked on the whole card (the text layer sits over the canvas).
     const card = holder.parentElement || holder
@@ -386,25 +487,42 @@ export default function HalftoneFlowHero({
     })
     io.observe(el)
     document.addEventListener("visibilitychange", sync)
+    window.addEventListener("blur", onWindowBlur)
+    window.addEventListener("focus", onWindowFocus)
     reduce.addEventListener("change", sync)
-    card.addEventListener("pointerenter", onEnter)
-    card.addEventListener("pointermove", onMove)
-    card.addEventListener("pointerleave", onLeave)
+    if (isBgOnly) {
+      window.addEventListener("input", onUserInput, { passive: true })
+    }
+    const trackPointer = !isBgOnly
+    if (trackPointer) {
+      card.addEventListener("pointerenter", onEnter)
+      card.addEventListener("pointermove", onMove)
+      card.addEventListener("pointerleave", onLeave)
+    }
     measure()
     sync()
     setReady(true)
 
     return () => {
+      syncRef.current = null
       running = false
       cancelAnimationFrame(raf)
+      window.clearTimeout(typingTimer)
       overlayObserver?.disconnect()
       ro.disconnect()
       io.disconnect()
       document.removeEventListener("visibilitychange", sync)
+      window.removeEventListener("blur", onWindowBlur)
+      window.removeEventListener("focus", onWindowFocus)
       reduce.removeEventListener("change", sync)
-      card.removeEventListener("pointerenter", onEnter)
-      card.removeEventListener("pointermove", onMove)
-      card.removeEventListener("pointerleave", onLeave)
+      if (isBgOnly) {
+        window.removeEventListener("input", onUserInput)
+      }
+      if (trackPointer) {
+        card.removeEventListener("pointerenter", onEnter)
+        card.removeEventListener("pointermove", onMove)
+        card.removeEventListener("pointerleave", onLeave)
+      }
       gl.deleteBuffer(buf)
       gl.deleteProgram(prog)
       gl.deleteShader(vs)

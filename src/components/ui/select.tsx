@@ -38,8 +38,7 @@ const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-50 max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[9rem] overflow-hidden rounded-[13px] border border-[var(--border)] bg-[var(--surface-1)] text-foreground shadow-lg",
-        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95",
+        "oh-sort-menu-radix relative z-50 max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[9rem] overflow-hidden rounded-[13px] border border-[var(--border)] bg-[var(--surface-1)] text-foreground shadow-lg",
         position === "popper" && "w-full translate-y-1",
         className,
       )}

@@ -69,7 +69,7 @@ export function AppNav({ className }: { className?: string }) {
     theme === "dark" || (theme === "system" && prefersDark) ? "dark" : "light";
 
   const selectChat = useChatsStore((s) => s.selectChat);
-  const createChat = useChatsStore((s) => s.createChat);
+  const startNewChat = useChatsStore((s) => s.startNewChat);
   const chats = useChatsStore((s) => s.chats);
   const providers = useAllProviders();
   const models = useAllModels();
@@ -134,7 +134,7 @@ export function AppNav({ className }: { className?: string }) {
         onSelect: () => {
           closeSearch();
           setView("chat");
-          void createChat();
+          startNewChat();
         },
       },
       {
@@ -156,7 +156,7 @@ export function AppNav({ className }: { className?: string }) {
         },
       },
     ],
-    [t, closeSearch, setView, createChat, setSettingsOpen],
+    [t, closeSearch, setView, startNewChat, setSettingsOpen],
   );
 
   const spotlightResults = React.useMemo<SpotlightSearchResult[]>(() => {
@@ -263,7 +263,7 @@ export function AppNav({ className }: { className?: string }) {
         run: () => {
           closeSearch();
           setView("chat");
-          void createChat();
+          startNewChat();
         },
       },
       {
@@ -314,7 +314,7 @@ export function AppNav({ className }: { className?: string }) {
     closeSearch,
     setView,
     selectChat,
-    createChat,
+    startNewChat,
     setSettingsOpen,
   ]);
 

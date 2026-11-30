@@ -156,7 +156,7 @@ export function ProvidersPage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="page-rise mx-auto w-full max-w-[860px] px-4 pb-20 pt-5 sm:px-6 sm:pt-7">
+      <div className="page-rise mx-auto w-full max-w-[860px] px-4 pb-20 pt-[calc(var(--header-h)+44px)] sm:px-6 sm:pt-[calc(var(--header-h)+48px)]">
         {loading && sorted.length === 0 ? (
           <div className="mx-auto max-w-[780px] space-y-3">
             {[0, 1, 2].map((index) => (

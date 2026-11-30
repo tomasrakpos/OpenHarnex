@@ -79,7 +79,8 @@ export function shouldChargeCredits(source: BillingSource): boolean {
  * leaving the user staring at a spinner. (The timer covers the wait for
  * response headers; an established SSE stream is never cut by it.)
  */
-const ROUTER_UPSTREAM_TIMEOUT_MS = 8_000;
+// Phase 6.3: Sub-5s router upstream timeout so stalled/429 providers fail over rapidly (< 5s)
+const ROUTER_UPSTREAM_TIMEOUT_MS = 4_500;
 
 const REQUEST_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -168,9 +169,29 @@ function one<T>(value: T | T[] | null): T | null {
 function extractUpstreamError(text: string): string {
   if (!text) return "";
   try {
-    const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+    const parsed = JSON.parse(text) as {
+      error?: { message?: string; metadata?: { raw?: string; provider_name?: string } } | string;
+      message?: string;
+    };
     if (typeof parsed.error === "string") return parsed.error.slice(0, 300);
-    if (parsed.error && typeof parsed.error.message === "string") return parsed.error.message.slice(0, 300);
+    if (parsed.error && typeof parsed.error === "object") {
+      const base = typeof parsed.error.message === "string" ? parsed.error.message.trim() : "";
+      const raw = typeof parsed.error.metadata?.raw === "string" ? parsed.error.metadata.raw.trim() : "";
+      const prov = typeof parsed.error.metadata?.provider_name === "string" ? parsed.error.metadata.provider_name.trim() : "";
+      if (raw) {
+        let detail = raw.slice(0, 220);
+        try {
+          const inner = JSON.parse(raw) as { error?: { message?: string }; message?: string };
+          if (typeof inner?.error?.message === "string") detail = inner.error.message.trim();
+          else if (typeof inner?.message === "string") detail = inner.message.trim();
+        } catch {
+          // keep raw slice
+        }
+        const suffix = prov ? `${prov}: ${detail}` : detail;
+        return (base && !base.toLowerCase().includes(detail.toLowerCase()) ? `${base} (${suffix})` : suffix).slice(0, 360);
+      }
+      if (base) return base.slice(0, 300);
+    }
     if (typeof parsed.message === "string") return parsed.message.slice(0, 300);
   } catch {
     return text.slice(0, 300);
@@ -537,13 +558,52 @@ async function executeByokChat(
     return jsonError(request, env, 502, "Could not reach your custom provider. Please retry.", "provider_unreachable");
   }
 
-  if (!upstream.ok && (upstream.status === 400 || upstream.status === 422) && valid.stream && typeof upstreamReq.init.body === "string") {
+  if (!upstream.ok && (upstream.status === 400 || upstream.status === 422) && typeof upstreamReq.init.body === "string") {
     const errPreview = await upstream.clone().text().catch(() => "");
-    if (/stream_options|extra_forbidden|unrecognized|unknown field|additional properties/i.test(errPreview)) {
+    const rejectParams =
+      /stream_options|extra_forbidden|unrecognized|unknown field|additional properties|top_p.*temperature|temperature.*top_p/i.test(
+        errPreview,
+      );
+    const rejectSystemRole =
+      /developer instruction is not enabled|system (?:role|instruction|message)s? (?:is|are) not (?:supported|enabled|allowed)/i.test(
+        errPreview,
+      );
+    if (rejectParams || rejectSystemRole) {
       try {
         const parsedBody = JSON.parse(upstreamReq.init.body) as Record<string, unknown>;
-        if ("stream_options" in parsedBody) {
-          delete parsedBody.stream_options;
+        let changed = false;
+        if (rejectParams) {
+          if ("stream_options" in parsedBody) {
+            delete parsedBody.stream_options;
+            changed = true;
+          }
+          if ("top_p" in parsedBody && /top_p/i.test(errPreview)) {
+            delete parsedBody.top_p;
+            changed = true;
+          }
+        }
+        if (rejectSystemRole && Array.isArray(parsedBody.messages)) {
+          const sysTexts: string[] = [];
+          const rest: Array<Record<string, unknown>> = [];
+          for (const m of parsedBody.messages as Array<Record<string, unknown>>) {
+            if (m && (m.role === "system" || m.role === "developer") && typeof m.content === "string") {
+              if (m.content.trim()) sysTexts.push(m.content.trim());
+            } else if (m) {
+              rest.push({ ...m });
+            }
+          }
+          if (sysTexts.length > 0 && rest.length > 0) {
+            const idx = Math.max(0, rest.findIndex((m) => m.role === "user"));
+            const targetMsg = rest[idx]!;
+            if (typeof targetMsg.content === "string") {
+              rest[idx] = { ...targetMsg, content: `${sysTexts.join("\n\n")}\n\n${targetMsg.content}` };
+              parsedBody.messages = rest;
+              changed = true;
+            }
+          }
+          if ("stream_options" in parsedBody) delete parsedBody.stream_options;
+        }
+        if (changed) {
           await upstream.body?.cancel().catch(() => undefined);
           upstream = await safeFetch(
             new URL(upstreamReq.url),
@@ -918,9 +978,7 @@ async function executeRouterChat(
       request,
       env,
       failover.status ?? 503,
-      isPublicAdminRouter
-        ? "This OpenHarnex model is temporarily unavailable. Please try again shortly."
-        : (failover.error ?? "All router attempts failed. Please try again shortly."),
+      "سرور یا مدل در حال حاضر شلوغ است. لطفاً چند دقیقه دیگر مجدداً تلاش کنید.",
       isPublicAdminRouter ? "model_unavailable" : "router_failover_exhausted",
     );
   }

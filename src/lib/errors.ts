@@ -26,14 +26,14 @@ export function redactSecrets(text: string): string {
  */
 const TECHNICAL_PATTERNS: RegExp[] = [
   /(connection\s*(refused|reset|closed)|econnrefused|econnreset|etimedout|enotfound|eai_again|socket hang up|half-open)/i,
-  /\b(50[234]|52[0-9])\b/,
-  /bad gateway|gateway timeout|service unavailable|upstream|overloaded|too many requests|rate.?limit/i,
+  /\b(429|50[0234]|52[0-9])\b/,
+  /bad gateway|gateway timeout|service unavailable|upstream|overloaded|too many requests|rate.?limit|quota exceeded|resource_exhausted/i,
   /failed to fetch|fetch failed|networkerror|load failed|network request failed/i,
-  /(model|provider).{0,30}(disconnected|unreachable|unavailable|down|error|timeout)/i,
+  /(model|provider|router).{0,40}(disconnected|unreachable|unavailable|down|error|timeout|failed|exhausted)/i,
   /invalid (json|response|stream)|unexpected (token|end of)/i,
 ];
 
-const TECHNICAL_KINDS = new Set(["network", "cors", "timeout", "server", "unknown"]);
+const TECHNICAL_KINDS = new Set(["network", "cors", "timeout", "server", "rate-limit", "http", "unknown"]);
 
 export function isTechnicalErrorMessage(kind: string | undefined, message: string | undefined): boolean {
   if (!message) return false;

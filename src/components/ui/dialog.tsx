@@ -13,14 +13,11 @@ const DialogClose = DialogPrimitive.Close;
 const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay> & { rise?: boolean }
->(({ className, rise = false, ...props }, ref) => (
+>(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-[rgba(4,6,12,0.62)] backdrop-blur-[3px]",
-      rise
-        ? "dialog-overlay-rise"
-        : "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0",
+      "dialog-overlay-rise fixed inset-0 z-50 bg-[rgba(4,6,12,0.62)] backdrop-blur-[3px]",
       className,
     )}
     {...props}
@@ -53,13 +50,7 @@ const DialogContent = React.forwardRef<
             ? "fixed left-1/2 top-1/2 z-50 grid w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-[22px] p-5 cm-surface"
             : "fixed inset-x-0 bottom-0 z-50 grid w-full gap-4 rounded-t-[22px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_88%,transparent)] p-5 shadow-lg backdrop-blur-xl backdrop-saturate-150 sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[88vh] sm:w-[min(680px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[20px] sm:p-6",
         frame ? "max-h-[92dvh] overflow-x-hidden overflow-y-auto" : "max-h-[92dvh] overflow-y-auto safe-bottom",
-        rise
-          ? "dialog-rise"
-          : frame
-            ? "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-90 data-[state=closed]:zoom-out-95"
-            : variant === "corner"
-              ? "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-90 data-[state=closed]:zoom-out-95"
-              : "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95 data-[state=open]:slide-in-from-bottom-4 sm:data-[state=open]:slide-in-from-bottom-2",
+        "dialog-rise",
         className,
       )}
       {...props}

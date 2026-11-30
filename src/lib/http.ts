@@ -29,7 +29,7 @@ export function classifyHttpStatus(status: number): ErrorKind {
  * error so the key pool can rotate instead of surfacing a generic HTTP error.
  */
 const QUOTA_MESSAGE =
-  /(quota|usage limit|rate.?limit|too many requests|insufficient|credit|limit (?:has been )?reached|reached your)/i;
+  /(quota|usage limit|rate.?limit|too many requests|insufficient|credit|limit (?:has been )?reached|reached your|free-models-per-(?:min|day)|no endpoints found matching your data policy)/i;
 
 export function isQuotaMessage(message?: string): boolean {
   return typeof message === "string" && QUOTA_MESSAGE.test(message);
@@ -87,6 +87,19 @@ export function resolveProxyUrl(proxyUrl?: string): string {
   return configured || SAME_ORIGIN_PROXY;
 }
 
+export function isSameOriginProxyTarget(targetUrl: string): boolean {
+  return targetUrl === SAME_ORIGIN_PROXY || targetUrl.startsWith(`${SAME_ORIGIN_PROXY}?`);
+}
+
+export function withSameOriginProxyInit(targetUrl: string, init: RequestInit): RequestInit {
+  if (!isSameOriginProxyTarget(targetUrl)) return init;
+  const headers = new Headers(init.headers);
+  if (!headers.has("X-Requested-With")) {
+    headers.set("X-Requested-With", "OpenHarnex");
+  }
+  return { ...init, headers };
+}
+
 export interface TimedFetchResult {
   response: Response;
   latencyMs: number;
@@ -101,6 +114,7 @@ export async function timedFetch(
   options: { signal?: AbortSignal; proxyUrl?: string } = {},
 ): Promise<TimedFetchResult> {
   const target = options.proxyUrl ? proxiedUrl(url, options.proxyUrl) : url;
+  const effectiveInit = withSameOriginProxyInit(target, init);
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -112,7 +126,7 @@ export async function timedFetch(
 
   const started = performance.now();
   try {
-    const response = await fetch(target, { ...init, signal: controller.signal, cache: "no-store" });
+    const response = await fetch(target, { ...effectiveInit, signal: controller.signal, cache: "no-store" });
     return { response, latencyMs: Math.round(performance.now() - started), url: target };
   } catch (err) {
     const kind = classifyException(err, timedOut);
@@ -128,6 +142,60 @@ export async function timedFetch(
   }
 }
 
+/**
+ * Strip invisible RTL/LTR/zero-width Unicode marks (common when copying keys in
+ * Persian/RTL browsers or Telegram), control chars, wrapping quotes, and any
+ * accidentally duplicated scheme prefix such as `"Bearer sk-or-v1-..."`.
+ */
+const INVISIBLE_KEY_CHARS = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+export function sanitizeApiKey(rawKey: string, authPrefix?: string): string {
+  if (!rawKey) return "";
+  let cleaned = rawKey.replace(INVISIBLE_KEY_CHARS, "").trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  const scheme = (authPrefix ?? "").trim();
+  if (scheme && /^[A-Za-z0-9_-]+$/.test(scheme)) {
+    const dupRe = new RegExp(`^${scheme}\\s+`, "i");
+    while (dupRe.test(cleaned)) {
+      cleaned = cleaned.replace(dupRe, "").trim();
+    }
+  } else if (/^bearer\s+/i.test(cleaned) && (!authPrefix || /bearer/i.test(authPrefix))) {
+    cleaned = cleaned.replace(/^bearer\s+/i, "").trim();
+  }
+  return cleaned;
+}
+
+export function isOpenRouterHost(baseUrl?: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return /(?:^|\/\/)(?:[\w-]+\.)?openrouter\.ai(?:\/|$)/i.test(baseUrl);
+  }
+}
+
+/**
+ * Gateways that explicitly forbid browser `Origin` headers (e.g. `api.numes.ai`
+ * returns `403 cors_forbidden` on every cross-origin call) and must always be
+ * routed through `/api/proxy` (or a configured server-side proxy) with Bearer auth.
+ */
+export function isServerOnlyCorsHost(baseUrl?: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "numes.ai" || host.endsWith(".numes.ai");
+  } catch {
+    return /(?:^|\/\/)(?:[\w-]+\.)?numes\.ai(?:\/|$)/i.test(baseUrl);
+  }
+}
+
 export interface AuthHeaders {
   [key: string]: string;
 }
@@ -135,24 +203,45 @@ export interface AuthHeaders {
 export function authHeaders(provider: Provider, apiKey: string): AuthHeaders {
   const out: AuthHeaders = {};
   const { header, prefix } = provider.auth;
-  if (apiKey) {
+  const effectiveHeader = header && header.trim() ? header.trim() : "Authorization";
+  const effectivePrefix = header && header.trim() ? (prefix ?? "") : "Bearer ";
+  const cleanKey = sanitizeApiKey(apiKey, effectivePrefix);
+  if (cleanKey) {
     // An empty header with a stored key (e.g. a provider configured from the
     // no-auth local preset) must not silently send NO credentials: the
     // upstream then answers 401 "Missing key". Default to the de-facto
     // OpenAI convention instead of nothing.
-    const effectiveHeader = header && header.trim() ? header.trim() : "Authorization";
-    const effectivePrefix = header && header.trim() ? (prefix ?? "") : "Bearer ";
     const rawPrefix = effectivePrefix;
-    const sep = rawPrefix && /[A-Za-z0-9]$/.test(rawPrefix) && !/^\s/.test(apiKey) ? " " : "";
-    out[effectiveHeader] = `${rawPrefix}${sep}${apiKey}`;
+    const sep = rawPrefix && /[A-Za-z0-9]$/.test(rawPrefix) && !/^\s/.test(cleanKey) ? " " : "";
+    out[effectiveHeader] = `${rawPrefix}${sep}${cleanKey}`;
   }
   return out;
 }
 
 export function requestHeaders(provider: Provider, apiKey: string): AuthHeaders {
+  const openRouterDefaults: AuthHeaders = {};
+  if (isOpenRouterHost(provider.baseUrl)) {
+    const hasReferer = Object.keys(provider.extraHeaders ?? {}).some(
+      (k) => k.toLowerCase() === "http-referer",
+    );
+    const hasTitle = Object.keys(provider.extraHeaders ?? {}).some(
+      (k) => k.toLowerCase() === "x-title",
+    );
+    if (!hasReferer) {
+      let origin = "https://openharnex.app";
+      if (typeof window !== "undefined" && window.location?.origin?.startsWith("http")) {
+        origin = window.location.origin;
+      }
+      openRouterDefaults["HTTP-Referer"] = origin;
+    }
+    if (!hasTitle) {
+      openRouterDefaults["X-Title"] = "OpenHarnex";
+    }
+  }
   const headers: AuthHeaders = {
     "Content-Type": "application/json",
     Accept: "text/event-stream, application/json",
+    ...openRouterDefaults,
     ...provider.extraHeaders,
     ...authHeaders(provider, apiKey),
   };
@@ -209,6 +298,32 @@ export async function readJsonSafe(response: Response): Promise<unknown> {
   }
 }
 
+function extractMetadataDetail(meta: unknown): string | undefined {
+  if (!meta || typeof meta !== "object") return undefined;
+  const m = meta as Record<string, unknown>;
+  const providerName = typeof m.provider_name === "string" && m.provider_name.trim() ? m.provider_name.trim() : "";
+  const errorType = typeof m.error_type === "string" && m.error_type.trim() ? m.error_type.trim() : "";
+  const raw = m.raw;
+  let detail = "";
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object") {
+        const inner = extractErrorMessage(parsed);
+        if (inner) detail = inner;
+      }
+    } catch {
+      detail = raw.trim().slice(0, 260);
+    }
+    if (!detail) detail = raw.trim().slice(0, 260);
+  }
+  if (!detail && errorType) detail = errorType;
+  if (detail && providerName) return `${providerName}: ${detail}`;
+  if (detail) return detail;
+  if (providerName) return providerName;
+  return undefined;
+}
+
 export function extractErrorMessage(payload: unknown): string | undefined {
   if (!payload) return undefined;
   if (typeof payload === "string") return payload.slice(0, 300);
@@ -218,7 +333,13 @@ export function extractErrorMessage(payload: unknown): string | undefined {
   if (typeof err === "string") return err;
   if (err && typeof err === "object") {
     const e = err as Record<string, unknown>;
-    if (typeof e.message === "string") return e.message;
+    const base = typeof e.message === "string" ? e.message.trim() : "";
+    const metaDetail = extractMetadataDetail(e.metadata);
+    if (base && metaDetail && !base.toLowerCase().includes(metaDetail.toLowerCase())) {
+      return `${base} (${metaDetail})`;
+    }
+    if (base) return base;
+    if (metaDetail) return metaDetail;
   }
   if (typeof rec.message === "string") return rec.message;
   if (typeof rec.detail === "string") return rec.detail;

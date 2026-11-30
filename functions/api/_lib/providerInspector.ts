@@ -16,7 +16,7 @@
  *    (`freeCount`, `paidCount`, `unknownCount`, `totalModels`).
  */
 import type { ApiFormat, ProviderRow } from "./providerKeys";
-import { authHeadersFor, buildUpstreamRequest } from "./upstream";
+import { authHeadersFor, buildUpstreamRequest, sanitizeUpstreamApiKey } from "./upstream";
 import { isPrivateHost, normalizeProviderBaseUrl, safeFetch, validateProviderBaseUrl } from "./urlGuard";
 
 export type KeyHealthStatus =
@@ -177,6 +177,8 @@ interface RawUpstreamModel {
   pricing?: { prompt: number; completion: number };
   explicitFreeFlag?: boolean;
   explicitPaidFlag?: boolean;
+  hasNonTextOutput?: boolean;
+  supportsReasoning?: boolean;
 }
 
 function extractPricingFromRow(row: Record<string, unknown>): {
@@ -253,6 +255,22 @@ function parseModelsPayload(payload: unknown, format: ApiFormat): RawUpstreamMod
     if (seen.has(cleanId)) continue;
     // Skip obvious non-chat models (embeddings, moderation, tts, whisper, dall-e) from counts if desired?
     // Keep all models returned by the provider so the user/admin has full visibility.
+    // Filter out pure non-text output models (e.g. image/audio-only endpoints) when explicit.
+    const arch = row.architecture && typeof row.architecture === "object"
+      ? (row.architecture as Record<string, unknown>)
+      : undefined;
+    const outMods = Array.isArray(arch?.output_modalities)
+      ? (arch.output_modalities as unknown[])
+          .filter((m): m is string => typeof m === "string")
+          .map((m) => m.toLowerCase())
+      : [];
+    if (outMods.length > 0 && !outMods.includes("text")) continue;
+    const hasNonTextOutput = outMods.some((m) => m !== "text");
+    const supportedParams = Array.isArray(row.supported_parameters)
+      ? (row.supported_parameters as unknown[]).filter((p): p is string => typeof p === "string")
+      : [];
+    const supportsReasoning = supportedParams.includes("reasoning") || supportedParams.includes("include_reasoning");
+
     seen.add(cleanId);
 
     const displayName =
@@ -277,6 +295,8 @@ function parseModelsPayload(payload: unknown, format: ApiFormat): RawUpstreamMod
       id: cleanId,
       displayName: displayName.slice(0, 120),
       ...(contextWindow ? { contextWindow } : {}),
+      ...(hasNonTextOutput ? { hasNonTextOutput: true } : {}),
+      ...(supportsReasoning ? { supportsReasoning: true } : {}),
       ...priceInfo,
     });
   }
@@ -287,6 +307,22 @@ export function classifyModelTier(
   model: RawUpstreamModel,
   baseUrl: string,
 ): { tier: ModelTier; tierSource: TierSource } {
+  let host = "";
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  const isOpenRouter = host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  const lowerId = model.id.toLowerCase();
+  const hasExplicitFreeTag = /(?::free|\/free|-free)$/i.test(lowerId) || lowerId.includes(":free");
+
+  // OpenRouter audio/image request-billed models (e.g. `google/lyria-3-*`) report
+  // token pricing as 0/0 without a `:free` suffix and fail on $0 accounts.
+  if (isOpenRouter && model.hasNonTextOutput && !hasExplicitFreeTag) {
+    return { tier: "paid", tierSource: "provider_policy" };
+  }
+
   // 1. Explicit pricing metadata from the upstream API (strongest source of truth).
   if (model.explicitFreeFlag) {
     return { tier: "free", tierSource: "pricing_metadata" };
@@ -301,19 +337,11 @@ export function classifyModelTier(
   }
 
   // 2. Explicit model id free tags (`:free`, `/free`, `-free`).
-  const lowerId = model.id.toLowerCase();
-  if (/(?::free|\/free|-free)$/i.test(lowerId) || lowerId.includes(":free")) {
+  if (hasExplicitFreeTag) {
     return { tier: "free", tierSource: "model_tag" };
   }
 
   // 3. Host / provider policy intelligence.
-  let host = "";
-  try {
-    host = new URL(baseUrl).hostname.toLowerCase();
-  } catch {
-    host = "";
-  }
-
   if (host && isPrivateHost(host)) {
     return { tier: "free", tierSource: "provider_policy" };
   }
@@ -329,7 +357,7 @@ export function classifyModelTier(
   if (PAID_ONLY_HOSTS.has(host)) {
     return { tier: "paid", tierSource: "provider_policy" };
   }
-  if (host === "openrouter.ai" || host === "www.openrouter.ai") {
+  if (isOpenRouter) {
     // OpenRouter returns pricing on almost every model; if missing, non-:free models are paid.
     return { tier: "paid", tierSource: "provider_policy" };
   }
@@ -345,6 +373,13 @@ export function classifyModelTier(
 
 function classifyHttpBounce(status: number, bodyText: string): { status: KeyHealthStatus; message: string } {
   const lower = bodyText.toLowerCase();
+  if (status === 404 && /no endpoints found matching your data policy/i.test(lower)) {
+    return {
+      status: "forbidden",
+      message:
+        "OpenRouter free models are blocked by your OpenRouter privacy settings. Enable free model publication at https://openrouter.ai/settings/privacy (HTTP 404).",
+    };
+  }
   if (
     status === 402 ||
     /insufficient[_\s-]*(quota|balance|credit|funds)|credit balance is too low|billing|payment required|exceeded your current quota|out of credits/i.test(
@@ -368,6 +403,13 @@ function classifyHttpBounce(status: number, bodyText: string): { status: KeyHeal
     };
   }
   if (status === 403) {
+    if (/verified_email_required|verified email required/i.test(lower)) {
+      return {
+        status: "forbidden",
+        message:
+          "Verified email required by the provider before free models can run. Verify your email at https://numes.ai/dashboard/profile (HTTP 403).",
+      };
+    }
     return {
       status: "forbidden",
       message: "Access forbidden by the provider (region restriction or missing permission, HTTP 403).",
@@ -387,7 +429,7 @@ function classifyHttpBounce(status: number, bodyText: string): { status: KeyHeal
 
 function pickProbeCandidate(models: InspectedModel[], preferTier: "free" | "paid" | "any"): InspectedModel | null {
   const chatLike = models.filter(
-    (m) => !/(embed|embedding|whisper|tts|dall-e|moderation|rerank|imagen|veo)/i.test(m.id),
+    (m) => !/(embed|embedding|whisper|tts|dall-e|moderation|rerank|imagen|veo|lyria)/i.test(m.id),
   );
   const pool = chatLike.length > 0 ? chatLike : models;
   if (pool.length === 0) return null;
@@ -399,6 +441,11 @@ function pickProbeCandidate(models: InspectedModel[], preferTier: "free" | "paid
         ? pool.filter((m) => m.tier === "paid")
         : pool;
   const list = preferred.length > 0 ? preferred : pool;
+
+  if (preferTier === "free") {
+    const builtInFreeRouter = list.find((m) => m.id.toLowerCase() === "openrouter/free");
+    if (builtInFreeRouter) return builtInFreeRouter;
+  }
 
   // Prefer fast, lightweight chat models for a sub-second probe.
   const fast = list.find((m) =>
@@ -414,13 +461,15 @@ async function runSingleChatProbe(
 ): Promise<{ ok: boolean; httpStatus?: number; latencyMs: number; bodyText: string; networkError?: boolean }> {
   const started = Date.now();
   try {
+    // Use max_tokens: 16 (not 1) because OpenRouter's reasoning `:free` models
+    // reject `max_tokens: 1` with HTTP 400 when default reasoning is enabled.
     const req = buildUpstreamRequest(
       provider,
       apiKey,
       {
         model: modelId,
         messages: [{ role: "user", content: "ok" }],
-        max_tokens: 1,
+        max_tokens: 16,
         temperature: 0,
       },
       false,
@@ -531,8 +580,8 @@ async function fetchModelsForFormat(
  */
 export async function inspectProvider(options: InspectProviderOptions): Promise<ProviderInspectResult> {
   const rawUrl = options.baseUrl.trim();
-  const apiKey = options.apiKey.trim();
-  const maxModels = Math.max(1, Math.min(options.maxModels ?? 500, 1000));
+  const apiKey = sanitizeUpstreamApiKey(options.apiKey, options.authPrefix);
+  const maxModels = Math.max(1, Math.min(options.maxModels ?? 1000, 2000));
   const extraHeaders = options.extraHeaders ?? {};
 
   const requestedFormat = options.format ?? "auto";
@@ -586,7 +635,22 @@ export async function inspectProvider(options: InspectProviderOptions): Promise<
       chosenFormat = fmt;
       chosenBase = attempt.normalizedBase;
       chosenAuth = { header, prefix };
-      rawModels = attempt.models.slice(0, maxModels);
+      if (attempt.models.length > maxModels) {
+        const prioritized = [...attempt.models].sort((a, b) => {
+          const aFree =
+            a.explicitFreeFlag ||
+            (a.pricing && a.pricing.prompt === 0 && a.pricing.completion === 0) ||
+            /(?::free|\/free|-free)$/i.test(a.id);
+          const bFree =
+            b.explicitFreeFlag ||
+            (b.pricing && b.pricing.prompt === 0 && b.pricing.completion === 0) ||
+            /(?::free|\/free|-free)$/i.test(b.id);
+          return Number(Boolean(bFree)) - Number(Boolean(aFree));
+        });
+        rawModels = prioritized.slice(0, maxModels);
+      } else {
+        rawModels = attempt.models;
+      }
       modelsLatencyMs = attempt.latencyMs;
       break;
     }
@@ -644,11 +708,15 @@ export async function inspectProvider(options: InspectProviderOptions): Promise<
   // Classify every discovered model (Free vs Paid vs Unknown).
   const classified: InspectedModel[] = rawModels.map((entry) => {
     const { tier, tierSource } = classifyModelTier(entry, chosenBase);
+    const caps = inferCapabilities(entry.id);
+    if (entry.supportsReasoning && !caps.includes("reasoning")) {
+      caps.push("reasoning");
+    }
     return {
       id: entry.id,
       displayName: entry.displayName,
       ...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
-      capabilities: inferCapabilities(entry.id),
+      capabilities: caps,
       tier,
       tierSource,
       pricingClass: tier,
@@ -728,8 +796,11 @@ export async function inspectProvider(options: InspectProviderOptions): Promise<
         };
       } else {
         const bounce = classifyHttpBounce(probe.httpStatus ?? 500, probe.bodyText);
-        // If a non-free model bounced with 402 (insufficient balance), check if a free model works!
+        // If a non-free model bounced with 402 (insufficient balance), check up to 3 free models
+        // (preferring `openrouter/free` first) so a single throttled `:free` upstream never falsely
+        // marks the key unusable, and surface OpenRouter privacy-policy blocks explicitly.
         let freeModelsUsable = false;
+        let freePolicyMessage: string | null = null;
         if (bounce.status === "insufficient_balance") {
           // Mark the probed model as definitively paid via live probe evidence.
           if (primaryCandidate.tier === "unknown") {
@@ -737,13 +808,35 @@ export async function inspectProvider(options: InspectProviderOptions): Promise<
             primaryCandidate.pricingClass = "paid";
             primaryCandidate.tierSource = "live_probe";
           }
-          const freeAlt = classified.find(
-            (m) => m.tier === "free" && m.id !== primaryCandidate.id,
-          );
-          if (freeAlt) {
+          const freeAlts = classified
+            .filter((m) => m.tier === "free" && m.id !== primaryCandidate.id)
+            .sort((a, b) => {
+              if (a.id.toLowerCase() === "openrouter/free") return -1;
+              if (b.id.toLowerCase() === "openrouter/free") return 1;
+              return 0;
+            })
+            .slice(0, 3);
+          for (const freeAlt of freeAlts) {
             const freeProbe = await runSingleChatProbe(probeProvider, apiKey, freeAlt.id);
-            if (freeProbe.ok) {
+            if (freeProbe.ok || freeProbe.httpStatus === 429) {
               freeModelsUsable = true;
+              break;
+            }
+            if (
+              freeProbe.httpStatus === 404 &&
+              /no endpoints found matching your data policy/i.test(freeProbe.bodyText)
+            ) {
+              freePolicyMessage =
+                "OpenRouter free models are blocked by your OpenRouter privacy settings. Enable free model publication at https://openrouter.ai/settings/privacy.";
+              break;
+            }
+            if (
+              freeProbe.httpStatus === 403 &&
+              /verified_email_required|verified email required/i.test(freeProbe.bodyText)
+            ) {
+              freePolicyMessage =
+                "Numes AI requires a verified email address to use :free models. Verify your email at https://numes.ai/dashboard/profile and try again.";
+              break;
             }
           }
         } else if (bounce.status === "model_error") {
@@ -791,7 +884,7 @@ export async function inspectProvider(options: InspectProviderOptions): Promise<
 
         // Set keyHealth if not already set by the model_error fallback branch above.
         keyHealth ??= {
-          status: freeModelsUsable ? "free_only" : bounce.status,
+          status: freeModelsUsable ? "free_only" : freePolicyMessage ? "forbidden" : bounce.status,
           ok: bounce.status === "rate_limited" || freeModelsUsable,
           httpStatus: probe.httpStatus,
           latencyMs: probe.latencyMs,
@@ -799,7 +892,7 @@ export async function inspectProvider(options: InspectProviderOptions): Promise<
           ...(freeModelsUsable ? { freeModelsUsable: true } : {}),
           message: freeModelsUsable
             ? `Key valid for free models only (paid balance exhausted, HTTP ${probe.httpStatus}).`
-            : bounce.message,
+            : freePolicyMessage ?? bounce.message,
         };
       }
     }

@@ -16,6 +16,7 @@ import { handleAdmin, type AdminEnv } from "./functions/api/_lib/adminHandlers";
 import { handleTokens } from "./functions/api/_lib/tokenHandlers";
 import { handleUserProviders, type UserProviderEnv } from "./functions/api/_lib/userProviders";
 import { handleRouters, type RoutersEnv } from "./functions/api/_lib/routersHandler";
+import { handleConversations, type ConversationsEnv } from "./functions/api/_lib/conversationsHandler";
 import { handlePreviewIntent, type PreviewIntentEnv } from "./functions/api/preview-intent";
 import { handleProviderInspect, type ProviderInspectEnv } from "./functions/api/provider-inspect";
 
@@ -118,13 +119,13 @@ async function sendWebResponse(response: Response, res: ServerResponse): Promise
   }
 }
 
-/** Development CSP: allows Vite's inline bootstrap and the HMR websocket. */
+/** Development CSP: allows Vite's inline bootstrap, HMR websocket, and sandboxed Live Preview CDNs. */
 const DEV_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com",
   "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
+  "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
   "connect-src 'self' https: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* wss:",
   "media-src 'self' data: blob:",
   "worker-src 'self' blob:",
@@ -156,7 +157,7 @@ function securityHeaders(): Plugin {
   };
 }
 
-interface ServerEnv extends ProxyEnv, CoarenaProxyEnv, AuthRouteEnv, ChatEnv, AdminEnv, UserProviderEnv, RoutersEnv, PreviewIntentEnv {}
+interface ServerEnv extends ProxyEnv, CoarenaProxyEnv, AuthRouteEnv, ChatEnv, AdminEnv, UserProviderEnv, RoutersEnv, ConversationsEnv, PreviewIntentEnv {}
 
 /**
  * Serves `/api/proxy` and `/api/coarena/*` during `vite dev` and `vite preview`
@@ -181,8 +182,9 @@ function apiMiddleware(env: ServerEnv): Plugin {
       const isTokens = requestPath === "/api/tokens" || requestPath.startsWith("/api/tokens/");
       const isUserProviders = requestPath === "/api/user-providers" || requestPath.startsWith("/api/user-providers/");
       const isRouters = requestPath === "/api/routers" || requestPath.startsWith("/api/routers/");
+      const isConversations = requestPath === "/api/conversations" || requestPath.startsWith("/api/conversations/");
       const isAdmin = requestPath === "/api/admin" || requestPath.startsWith("/api/admin/");
-      if (!isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTokens && !isUserProviders && !isRouters && !isAdmin) {
+      if (!isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTokens && !isUserProviders && !isRouters && !isConversations && !isAdmin) {
         next();
         return;
       }
@@ -207,6 +209,7 @@ function apiMiddleware(env: ServerEnv): Plugin {
           else if (isTokens) response = await handleTokens(request, env);
           else if (isUserProviders) response = await handleUserProviders(request, env);
           else if (isRouters) response = await handleRouters(request, env);
+          else if (isConversations) response = await handleConversations(request, env);
           else response = await handleAdmin(request, env);
           await sendWebResponse(response, res);
         } catch (error) {
@@ -411,21 +414,6 @@ export default defineConfig(({ mode }) => {
       order: "post",
       handler(_html, ctx) {
         const tags: Array<{ tag: string; attrs: Record<string, string | boolean>; injectTo: "head" }> = [];
-        const rawSupabaseUrl = (env.VITE_SUPABASE_URL || env.SUPABASE_URL || "").trim();
-        if (rawSupabaseUrl) {
-          try {
-            const origin = new URL(rawSupabaseUrl).origin;
-            if (origin.startsWith("https://") && origin !== "https://supabase.co") {
-              tags.push({
-                tag: "link",
-                attrs: { rel: "preconnect", href: origin, crossorigin: "" },
-                injectTo: "head",
-              });
-            }
-          } catch {
-            // Ignore malformed URL.
-          }
-        }
         const bundle = ctx.bundle ?? {};
         for (const fileName of Object.keys(bundle)) {
           if (
@@ -476,6 +464,8 @@ export default defineConfig(({ mode }) => {
           "./src/features/models/ModelPicker.tsx",
           "./src/features/layout/SearchDialog.tsx",
           "./src/features/layout/CommandPalette.tsx",
+          "./src/components/ui/smoke-login.tsx",
+          "./src/components/Logo3D.tsx",
           "./src/features/admin/AdminApp.tsx",
           "./src/features/admin/AdminPage.tsx",
         ],
@@ -504,6 +494,10 @@ export default defineConfig(({ mode }) => {
         "@radix-ui/react-select",
         "@radix-ui/react-switch",
         "@radix-ui/react-tooltip",
+        "three",
+        "@react-three/fiber",
+        "@react-three/postprocessing",
+        "postprocessing",
       ],
     },
     resolve: {
@@ -518,6 +512,7 @@ export default defineConfig(({ mode }) => {
       // public by design (this is a client-side app; no secrets inside).
       sourcemap: true,
       minify: "esbuild",
+      reportCompressedSize: false,
       chunkSizeWarningLimit: 1600,
       rollupOptions: {
         output: {

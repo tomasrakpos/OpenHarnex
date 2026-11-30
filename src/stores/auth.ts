@@ -1,8 +1,13 @@
 // App state auth; change state/actions here and keep local persistence in sync.
 import { create } from "zustand";
 import { apiFetch, ApiError } from "@/lib/api";
+import {
+  hydrateUserData,
+  isTransientNetworkAuthError,
+  verifyOrRefreshSession,
+} from "@/lib/authService";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
-import { enforceLocalDataOwnership } from "@/lib/ownerData";
+import { enforceLocalDataOwnership, performSecureLogout } from "@/lib/ownerData";
 
 export const DEFAULT_SIGNUP_CREDITS = 5;
 
@@ -168,22 +173,27 @@ interface AuthState {
   user: AuthUser | null;
   /** The visitor chose "continue without signing in" on the login page. */
   guest: boolean;
+  /** Network resilience status: preserves active session during offline / transient 5xx drops. */
+  connectionStatus: "online" | "offline" | "network_warning";
   profile: SessionProfile | null;
   tokens: UserApiToken[];
   tokensLoading: boolean;
   error: string | null;
+  setConnectionStatus: (status: "online" | "offline" | "network_warning") => void;
   init: () => Promise<void>;
   refresh: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, displayName: string) => Promise<{ needsConfirmation: boolean; message: string | null }>;
   signInWithGoogle: () => Promise<void>;
   consumeLocalCredit: (amount?: number) => void;
+  setCredits: (credits: number) => void;
   loadTokens: () => Promise<void>;
   createToken: (name: string) => Promise<{ token: UserApiToken; secret: string }>;
   revokeToken: (id: string) => Promise<void>;
   resetDevCredits: () => void;
   continueAsGuest: () => void;
   exitGuest: () => void;
+  reset: () => void;
   signOut: () => Promise<void>;
 }
 
@@ -266,12 +276,27 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   devMockSession: Boolean(INITIAL_DEV_ACCOUNT),
   user: INITIAL_DEV_ACCOUNT?.user ?? null,
   guest: typeof window !== "undefined" ? readGuest() : false,
+  connectionStatus:
+    typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "online",
   profile: INITIAL_DEV_ACCOUNT?.profile ?? null,
   tokens: INITIAL_DEV_ACCOUNT?.tokens ?? [],
   tokensLoading: false,
   error: null,
+  setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
 
   init: async () => {
+    if (typeof window !== "undefined" && !(window as unknown as { __ohNetBound?: boolean }).__ohNetBound) {
+      (window as unknown as { __ohNetBound?: boolean }).__ohNetBound = true;
+      window.addEventListener("offline", () => {
+        set({ connectionStatus: "offline" });
+      });
+      window.addEventListener("online", () => {
+        set({ connectionStatus: "online" });
+        if (get().user || get().signedIn) {
+          void get().refresh();
+        }
+      });
+    }
     const [config, preview] = await Promise.all([fetchConfig(), isDevAdminPreview()]);
     set({
       accountsEnabled: preview || (config.accountsEnabled && supabaseConfigured()),
@@ -421,7 +446,32 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       return;
     }
     try {
-      const profile = await loadProfile();
+      let profile = await loadProfile();
+      if (!profile && get().user) {
+        // Server returned 401: try refreshing the token via getSession() -> refreshSession().
+        // NEVER sign out on transient network/5xx glitches — only on explicit token revocation.
+        const sessionCheck = await verifyOrRefreshSession({ forceRefresh: true });
+        if (sessionCheck.status === "revoked") {
+          await performSecureLogout({ skipFlush: true, skipNavigation: true });
+          return;
+        }
+        if (sessionCheck.status === "transient_error") {
+          set({
+            connectionStatus:
+              typeof navigator !== "undefined" && navigator.onLine === false
+                ? "offline"
+                : "network_warning",
+            profile: get().profile,
+            signedIn: Boolean(get().user),
+            error: null,
+          });
+          return;
+        }
+        if (sessionCheck.status === "active") {
+          profile = await loadProfile().catch(() => null);
+        }
+      }
+
       if (profile) {
         enforceLocalDataOwnership(profile.id);
         setGuestFlag(false);
@@ -429,28 +479,39 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           profile,
           signedIn: true,
           guest: false,
+          connectionStatus: "online",
           error: null,
         });
+        void hydrateUserData(profile.id);
         return;
       }
-      // Server returned 401 for `/api/session`: verify with Supabase Auth whether
-      // the session was revoked or expired so we never leave stale `signedIn: true`.
-      const supabase = supabaseConfigured() ? await getSupabaseAsync() : null;
-      if (supabase && get().user) {
-        const { data, error } = await supabase.auth.getUser();
-        if (error || !data.user) {
-          await supabase.auth.signOut().catch(() => undefined);
-          set({ profile: null, user: null, signedIn: false, tokens: [], error: null });
-          return;
-        }
-      }
+
+      // Transient offline / token refresh pending: preserve existing user & cached profile!
       set({
-        profile: null,
+        profile: get().profile,
         signedIn: Boolean(get().user),
+        connectionStatus:
+          typeof navigator !== "undefined" && navigator.onLine === false
+            ? "offline"
+            : get().user
+              ? "network_warning"
+              : "online",
         error: null,
       });
-    } catch {
-      set({ profile: null, signedIn: Boolean(get().user) });
+    } catch (err) {
+      // Separate `Failed to fetch` / timeout / 5xx from genuine 401 revocation:
+      // NEVER log out or wipe cached profile on transient network errors!
+      const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+      const nextStatus = offlineNow
+        ? "offline"
+        : isTransientNetworkAuthError(err)
+          ? "network_warning"
+          : get().connectionStatus;
+      set({
+        profile: get().profile,
+        signedIn: Boolean(get().user),
+        connectionStatus: nextStatus,
+      });
     }
   },
 
@@ -493,9 +554,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   signInWithGoogle: async () => {
     const supabase = await getSupabaseAsync();
     if (!supabase) {
-      // In local DEV preview without Supabase env vars, create an instant demo
-      // account with 5 starter credits so the full post-signup flow can be tested.
-      // Production builds compile this branch out completely (`import.meta.env.DEV` -> false).
+      // In DEV / preview without Supabase env vars, complete sign-up / sign-in
+      // with 5 starter credits once the white-cover auth transition finishes.
       if (canUseDevInstantAuth()) {
         const snapshot = readDevAccount() ?? createDevAccountSnapshot();
         writeDevAccount(snapshot);
@@ -510,11 +570,15 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           guest: false,
           error: null,
         });
+        void import("@/lib/devAdminMock").then(({ syncDevUserPresence }) =>
+          syncDevUserPresence({
+            id: snapshot.profile.id,
+            email: snapshot.profile.email,
+            displayName: snapshot.profile.displayName,
+          }).catch(() => undefined),
+        );
         return;
       }
-      console.error(
-        "Supabase env missing: set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Google sign-in.",
-      );
       return;
     }
     const redirectTo = `${window.location.origin}/`;
@@ -527,8 +591,19 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 
   consumeLocalCredit: (amount = 1) => {
     const { profile, user, tokens, devMockSession } = get();
-    if (!profile) return;
-    const nextCredits = Math.max(0, profile.credits - Math.max(1, amount));
+    if (!profile || amount <= 0) return;
+    const nextCredits = Math.max(0, Math.round((profile.credits - amount) * 100) / 100);
+    const nextProfile: SessionProfile = { ...profile, credits: nextCredits };
+    set({ profile: nextProfile });
+    if (devMockSession && user) {
+      writeDevAccount({ user, profile: nextProfile, tokens });
+    }
+  },
+
+  setCredits: (credits: number) => {
+    const { profile, user, tokens, devMockSession } = get();
+    if (!profile || !Number.isFinite(credits)) return;
+    const nextCredits = Math.max(0, Math.round(credits * 100) / 100);
     const nextProfile: SessionProfile = { ...profile, credits: nextCredits };
     set({ profile: nextProfile });
     if (devMockSession && user) {
@@ -626,53 +701,30 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     set({ guest: false });
   },
 
+  reset: () => {
+    setGuestFlag(false);
+    set({
+      signedIn: false,
+      devMockSession: false,
+      user: null,
+      profile: null,
+      tokens: [],
+      tokensLoading: false,
+      guest: false,
+      connectionStatus:
+        typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "online",
+      error: null,
+    });
+  },
+
   signOut: async () => {
     if (await isDevAdminPreview()) {
       const { disableDevAdminPreview } = await import("@/lib/devAdminMock");
       await disableDevAdminPreview();
-      setGuestFlag(false);
-      set({ signedIn: false, devMockSession: false, user: null, profile: null, tokens: [], guest: false });
-      window.location.assign("/");
-      return;
     }
     if (get().devMockSession) {
       writeDevAccount(null);
-      setGuestFlag(false);
-      set({ signedIn: false, devMockSession: false, user: null, profile: null, tokens: [], guest: false });
-      return;
     }
-    // Flush pending local work to the account, then wipe the browser copy —
-    // the account's data lives on the server and comes back on next sign-in.
-    // If anything is still unsynced (offline, server unreachable, push
-    // rejected — or we simply cannot tell), the wipe below would destroy it
-    // silently: ask the user first.
-    let unsynced: number | null = 0;
-    try {
-      const { flushAccountSyncBeforeWipe, getSyncEngine } = await import("@/lib/accountSync");
-      await flushAccountSyncBeforeWipe();
-      const pending = getSyncEngine().pendingCounts();
-      unsynced = pending.dirty + pending.tombstones + pending.queuedBlobs;
-    } catch {
-      unsynced = null; // cannot tell whether everything made it — assume not
-    }
-    if (unsynced === null || unsynced > 0) {
-      const { translate } = await import("@/lib/i18n");
-      const { useSettingsStore } = await import("@/stores/settings");
-      const lang = useSettingsStore.getState().settings.lang;
-      if (typeof window !== "undefined" && !window.confirm(translate(lang, "auth.unsyncedConfirm"))) {
-        return; // stay signed in; the user chose not to lose data
-      }
-    }
-    try {
-      const { wipeBrowserWorkspace } = await import("@/lib/ownerData");
-      await wipeBrowserWorkspace();
-    } catch {
-      // Continue with sign-out regardless.
-    }
-    const supabase = await getSupabaseAsync();
-    await supabase?.auth.signOut();
-    setGuestFlag(false);
-    set({ signedIn: false, devMockSession: false, user: null, profile: null, tokens: [], guest: false });
-    window.location.assign("/");
+    await performSecureLogout();
   },
 }));

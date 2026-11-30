@@ -5,7 +5,7 @@ import { getProviderKey, removeProviderKey, saveProviderKey } from "@/db/vault";
 import { pingModel, pingProvider } from "@/lib/ping";
 import { normalizeBaseUrl } from "@/lib/normalize";
 import { suggestedMeta } from "@/lib/registry";
-import { runWithConcurrency } from "@/lib/http";
+import { isOpenRouterHost, isServerOnlyCorsHost, runWithConcurrency, sanitizeApiKey } from "@/lib/http";
 import { uid } from "@/lib/id";
 import { useRoutersStore } from "@/stores/routers";
 import type { AIModel, ApiFormat, ErrorKind, PingResult, PricingClass, Provider } from "@/lib/types";
@@ -74,6 +74,7 @@ interface ProvidersState {
   pingAll: () => Promise<void>;
   pingModelById: (modelId: string) => Promise<PingResult | null>;
   refreshPings: () => Promise<void>;
+  reset: () => void;
 }
 
 function providerOrder(): number {
@@ -95,15 +96,37 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
       listModels(),
       db.pings.orderBy("at").reverse().limit(600).toArray(),
     ]);
-    // Scrub legacy technical preset notes that may have been persisted in IndexedDB earlier.
-    const staleIds: string[] = [];
+    // Scrub legacy technical preset notes AND migrate legacy OpenRouter rows that
+    // had `useProxy: true` persisted before direct browser CORS was enabled.
+    const updates: Array<{ id: string; patch: Partial<Provider> }> = [];
     const providers = rawProviders.map((p) => {
-      if (!p.notes) return p;
-      staleIds.push(p.id);
-      return { ...p, notes: undefined };
+      let next = p;
+      const patch: Partial<Provider> = {};
+      if (next.notes) {
+        next = { ...next, notes: undefined };
+        patch.notes = undefined;
+      }
+      if (
+        next.useProxy &&
+        !next.managed &&
+        (next.presetId === "openrouter" || isOpenRouterHost(next.baseUrl))
+      ) {
+        next = { ...next, useProxy: false };
+        patch.useProxy = false;
+      }
+      if (!next.useProxy && !next.managed && isServerOnlyCorsHost(next.baseUrl)) {
+        const canonical = normalizeBaseUrl(next.baseUrl, next.apiFormat).baseUrl || next.baseUrl;
+        next = { ...next, useProxy: true, baseUrl: canonical };
+        patch.useProxy = true;
+        if (canonical !== p.baseUrl) patch.baseUrl = canonical;
+      }
+      if (Object.keys(patch).length > 0) {
+        updates.push({ id: p.id, patch });
+      }
+      return next;
     });
-    if (staleIds.length > 0) {
-      void Promise.all(staleIds.map((id) => db.providers.update(id, { notes: undefined }))).catch(() => undefined);
+    if (updates.length > 0) {
+      void Promise.all(updates.map(({ id, patch }) => db.providers.update(id, patch))).catch(() => undefined);
     }
     set({ providers, models, pings, loading: false });
   },
@@ -111,6 +134,7 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
   createProvider: async (draft, apiKey) => {
     const now = Date.now();
     const { baseUrl } = normalizeBaseUrl(draft.baseUrl, draft.apiFormat);
+    const cleanKey = apiKey ? sanitizeApiKey(apiKey, draft.auth?.prefix) : "";
     const provider: Provider = {
       id: uid("prov"),
       name: draft.name.trim() || "Untitled provider",
@@ -119,7 +143,7 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
       auth: draft.auth,
       extraHeaders: draft.extraHeaders ?? {},
       timeoutMs: draft.timeoutMs || 45_000,
-      useProxy: draft.useProxy ?? false,
+      useProxy: isServerOnlyCorsHost(baseUrl) ? true : (draft.useProxy ?? false),
       enabled: draft.enabled ?? true,
       favorite: draft.favorite ?? false,
       order: providerOrder(),
@@ -133,12 +157,12 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
       createdAt: now,
       updatedAt: now,
     };
-    if (apiKey) {
-      await saveProviderKey(provider.id, apiKey);
+    if (cleanKey) {
+      await saveProviderKey(provider.id, cleanKey);
       provider.hasKey = true;
     }
     await db.providers.put(provider);
-    if (apiKey) mirrorKeyInBackground(provider, apiKey);
+    if (cleanKey) mirrorKeyInBackground(provider, cleanKey);
     set((state) => ({ providers: [...state.providers, provider] }));
     return provider;
   },
@@ -148,23 +172,26 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
     if (!existing) return;
     const apiFormat = draft.apiFormat ?? existing.apiFormat;
     const baseUrl = draft.baseUrl ? normalizeBaseUrl(draft.baseUrl, apiFormat).baseUrl : existing.baseUrl;
+    const effectiveAuth = draft.auth ?? existing.auth;
+    const cleanKey = apiKey ? sanitizeApiKey(apiKey, effectiveAuth?.prefix) : "";
     const next: Provider = {
       ...existing,
       ...draft,
       baseUrl,
       apiFormat,
-      auth: draft.auth ?? existing.auth,
+      auth: effectiveAuth,
+      useProxy: isServerOnlyCorsHost(baseUrl) ? true : (draft.useProxy ?? existing.useProxy),
       paths: draft.paths ?? existing.paths,
       extraHeaders: draft.extraHeaders ?? existing.extraHeaders,
       custom: draft.custom ?? existing.custom,
       updatedAt: Date.now(),
     };
-    if (apiKey) {
-      await saveProviderKey(id, apiKey);
+    if (cleanKey) {
+      await saveProviderKey(id, cleanKey);
       next.hasKey = true;
     }
     await db.providers.put(next);
-    if (apiKey) mirrorKeyInBackground(next, apiKey);
+    if (cleanKey) mirrorKeyInBackground(next, cleanKey);
     set((state) => ({ providers: state.providers.map((p) => (p.id === id ? next : p)) }));
   },
 
@@ -431,6 +458,10 @@ export const useProvidersStore = create<ProvidersState>()((set, get) => ({
   refreshPings: async () => {
     const pings = await db.pings.orderBy("at").reverse().limit(600).toArray();
     set({ pings });
+  },
+
+  reset: () => {
+    set({ providers: [], models: [], pings: [], loading: false, working: {} });
   },
 }));
 

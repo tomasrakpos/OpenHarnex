@@ -46,6 +46,10 @@ function isLocalHost(host: string): boolean {
 
 const KNOWN_HOST_API_PREFIX: Record<string, string> = {
   "openrouter.ai": "/api/v1",
+  "www.openrouter.ai": "/api/v1",
+  "api.numes.ai": "/api/v1",
+  "numes.ai": "/api/v1",
+  "www.numes.ai": "/api/v1",
   "api.groq.com": "/openai/v1",
   "coarena.ai": "/api/v1",
   "api.coarena.ai": "/api/v1",
@@ -53,6 +57,11 @@ const KNOWN_HOST_API_PREFIX: Record<string, string> = {
   "api.cohere.ai": "/compatibility/v1",
   "models.inference.ai.azure.com": "",
   "models.github.ai": "/inference",
+};
+
+const CANONICAL_API_HOST_REWRITE: Record<string, string> = {
+  "numes.ai": "api.numes.ai",
+  "www.numes.ai": "api.numes.ai",
 };
 
 export function versionSegment(format: ApiFormat): string {
@@ -121,8 +130,13 @@ export function normalizeBaseUrl(raw: string, format: ApiFormat = "openai"): Nor
   // remove duplicated version segments: /v1/v1 -> /v1
   path = path.replace(/\/(v1|v1beta|v2|v3|openai)\/\1\b/gi, "/$1");
 
+  const rewrittenHost = CANONICAL_API_HOST_REWRITE[url.hostname.toLowerCase()];
+  if (rewrittenHost && format !== "custom") {
+    url.hostname = rewrittenHost;
+  }
+
+  const knownPrefix = KNOWN_HOST_API_PREFIX[url.hostname.toLowerCase()];
   if (!path || path === "/") {
-    const knownPrefix = KNOWN_HOST_API_PREFIX[url.hostname.toLowerCase()];
     if (knownPrefix !== undefined) {
       path = knownPrefix;
       if (knownPrefix) changes.push({ code: "added-version", detail: knownPrefix.replace(/^\//, "") });
@@ -130,6 +144,12 @@ export function normalizeBaseUrl(raw: string, format: ApiFormat = "openai"): Nor
       path = versionSegment(format);
       changes.push({ code: "added-version", detail: path.replace("/", "") });
     }
+  } else if (
+    knownPrefix &&
+    format !== "custom" &&
+    (path.toLowerCase() === "/v1" || path.toLowerCase() === "/api" || path.toLowerCase() === "/openai")
+  ) {
+    path = knownPrefix;
   }
 
   if (path.length > 1 && path.endsWith("/")) {

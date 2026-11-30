@@ -6,6 +6,7 @@ import { Loader2, Terminal } from "lucide-react";
 import * as React from "react";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import type { ChatArtifactSplit } from "@/lib/codefiles";
+import { buildPreviewHtml } from "@/lib/previewHtml";
 import { useJellyStretch } from "@/lib/useJellyStretch";
 import type { VirtualFile } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settings";
@@ -71,6 +72,20 @@ export function buildCardThumbnailHtml(files: VirtualFile[]): string | null {
       );
     }
     return `<!doctype html><html><head><meta charset="utf-8">${THUMB_SANDBOX_SHIM}${THUMB_LOCK_STYLE}</head><body>${html}</body></html>`;
+  }
+
+  const hasReactFiles = files.some(
+    (f) =>
+      f.language === "tsx" ||
+      f.language === "jsx" ||
+      f.language === "typescript" ||
+      /\.(tsx|jsx|ts)$/i.test(f.path),
+  );
+  if (hasReactFiles) {
+    const built = buildPreviewHtml(files);
+    if (built.runnable && built.html) {
+      return built.html.replace(/<\/head>/i, `${THUMB_LOCK_STYLE}</head>`);
+    }
   }
 
   const css = files

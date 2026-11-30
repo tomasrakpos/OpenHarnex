@@ -4,6 +4,8 @@ import {
   classifyHttpStatus,
   COARENA_ENDPOINTS,
   extractErrorMessage,
+  isOpenRouterHost,
+  isServerOnlyCorsHost,
   makeApiError,
   makeHttpError,
   readJsonSafe,
@@ -12,10 +14,12 @@ import {
   resolveProxyUrl,
   timedFetch,
   proxiedUrl,
+  withSameOriginProxyInit,
 } from "@/lib/http";
 import { redactSecrets } from "@/lib/errors";
 import { joinUrl } from "@/lib/normalize";
 import { SSEDecoder, getPath, parseStreamEvent } from "@/lib/sse";
+import { sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
 import type {
   ChatMessageInput,
   ChatParams,
@@ -83,13 +87,21 @@ async function retryWithAlternateAuth(
   apiKey: string,
   run: (headers: ReturnType<typeof requestHeaders>) => Promise<Response>,
 ): Promise<Response> {
+  // OpenRouter and Numes strictly use `Authorization: Bearer` — retrying with
+  // `x-api-key` only triggers a generic 401 and wastes a round trip.
+  if (isOpenRouterHost(provider.baseUrl) || isServerOnlyCorsHost(provider.baseUrl)) return response;
   if (!(await matchesAuthRejection(response))) return response;
   try {
-    await response.body?.cancel().catch(() => undefined);
     const altHeaders = requestHeaders(alternateAuthProvider(provider), apiKey);
-    return await run(altHeaders);
+    const altResponse = await run(altHeaders);
+    if (altResponse.ok || (altResponse.status !== 401 && altResponse.status !== 403)) {
+      await response.body?.cancel().catch(() => undefined);
+      return altResponse;
+    }
+    await altResponse.body?.cancel().catch(() => undefined);
+    return response;
   } catch {
-    return response; // keep the original 401 if the retry itself fails
+    return response; // keep the original 401/403 if the retry itself fails
   }
 }
 
@@ -220,6 +232,10 @@ export function buildBody(
       }
     }
     default: {
+      const clampedMaxTokens =
+        typeof params.maxTokens === "number" && Number.isFinite(params.maxTokens) && params.maxTokens > 0
+          ? Math.min(131_072, Math.max(1, Math.round(params.maxTokens)))
+          : undefined;
       const body: Record<string, unknown> = {
         model: stripModelsPrefix(modelId),
         messages: [...systemMessages, ...messages.filter((m) => m.role !== "system")].map((m) => {
@@ -232,7 +248,7 @@ export function buildBody(
         stream,
         temperature: params.temperature,
         top_p: params.topP,
-        max_tokens: params.maxTokens,
+        ...(clampedMaxTokens !== undefined ? { max_tokens: clampedMaxTokens } : {}),
       };
       if (stream) body.stream_options = { include_usage: true };
       if (params.reasoningEffort) body.reasoning_effort = params.reasoningEffort;
@@ -260,12 +276,31 @@ export async function listModels(
         proxyUrl: provider.useProxy ? resolveProxyUrl(proxyUrl) : undefined,
       })
     ).response;
+    if (
+      provider.useProxy &&
+      !isManagedProvider(provider) &&
+      !isServerOnlyCorsHost(provider.baseUrl) &&
+      response.headers.get("x-openharnex-proxy") !== "1" &&
+      (isBrokenProxyResponse(response) || ((response.status === 403 || response.status === 503) && !proxyUrl?.trim()))
+    ) {
+      try {
+        const direct = await timedFetch(url, init, timeout, { signal });
+        await response.body?.cancel().catch(() => undefined);
+        response = direct.response;
+      } catch {
+        // Keep original proxy response if direct attempt fails.
+      }
+    }
   } catch (err) {
     const kind = (err as { kind?: string }).kind;
-    if (provider.useProxy || kind !== "cors") throw err;
-    response = (
-      await timedFetch(url, init, timeout, { signal, proxyUrl: resolveProxyUrl(proxyUrl) })
-    ).response;
+    if (provider.useProxy) {
+      response = (await timedFetch(url, init, timeout, { signal })).response;
+    } else {
+      if (kind !== "cors") throw err;
+      response = (
+        await timedFetch(url, init, timeout, { signal, proxyUrl: resolveProxyUrl(proxyUrl) })
+      ).response;
+    }
   }
   if (!isManagedProvider(provider) && apiKey && (response.status === 401 || response.status === 403)) {
     response = await retryWithAlternateAuth(response, provider, apiKey, async (altHeaders) => {
@@ -317,7 +352,24 @@ export function parseModelList(payload: unknown): { id: string; name?: string; c
     const rawId = rec.id ?? rec.name ?? rec.model ?? rec.slug;
     if (typeof rawId !== "string") continue;
     const id = stripModelsPrefix(rawId);
-    const name = typeof rec.display_name === "string" ? rec.display_name : typeof rec.displayName === "string" ? rec.displayName : undefined;
+
+    // Filter out pure non-text output models when `architecture.output_modalities` is explicit.
+    const arch = rec.architecture as Record<string, unknown> | undefined;
+    const outMods = Array.isArray(arch?.output_modalities)
+      ? (arch.output_modalities as unknown[]).filter((m): m is string => typeof m === "string").map((m) => m.toLowerCase())
+      : [];
+    if (outMods.length > 0 && !outMods.includes("text")) continue;
+    const hasNonTextOutput = outMods.some((m) => m !== "text");
+    const explicitFreeTag = /(?::free|\/free|-free)$/i.test(id) || id.toLowerCase().includes(":free");
+
+    const name =
+      typeof rec.display_name === "string" && rec.display_name.trim()
+        ? rec.display_name.trim()
+        : typeof rec.displayName === "string" && rec.displayName.trim()
+          ? rec.displayName.trim()
+          : typeof rec.name === "string" && rec.name.trim() && rec.name.trim() !== rawId
+            ? rec.name.trim()
+            : undefined;
     const context =
       typeof rec.context_length === "number"
         ? rec.context_length
@@ -331,13 +383,39 @@ export function parseModelList(payload: unknown): { id: string; name?: string; c
     if (p && (typeof p.prompt === "string" || typeof p.prompt === "number")) {
       const prompt = Number(p.prompt);
       const completion = Number(p.completion ?? 0);
-      if (Number.isFinite(prompt) && Number.isFinite(completion)) {
-        pricing = { prompt: prompt * 1_000_000, completion: completion * 1_000_000 };
+      // Ignore negative sentinel prices (e.g. `openrouter/auto` reports -1) and
+      // avoid marking audio/image request-billed models (e.g. `google/lyria-3-*`) as $0 free.
+      if (Number.isFinite(prompt) && Number.isFinite(completion) && prompt >= 0 && completion >= 0) {
+        if (!(prompt === 0 && completion === 0 && hasNonTextOutput && !explicitFreeTag)) {
+          pricing = { prompt: prompt * 1_000_000, completion: completion * 1_000_000 };
+        }
       }
     }
     out.push({ id, name, contextWindow: context, pricing });
   }
   return out;
+}
+
+function extractReasoningText(payload: unknown): string {
+  const direct =
+    getPath(payload, "choices[0].message.reasoning_content") ??
+    getPath(payload, "choices[0].message.reasoning") ??
+    getPath(payload, "choices[0].delta.reasoning_content") ??
+    getPath(payload, "choices[0].delta.reasoning");
+  if (typeof direct === "string" && direct) return direct;
+  const details = getPath(payload, "choices[0].message.reasoning_details");
+  if (Array.isArray(details)) {
+    return details
+      .map((item) => {
+        if (!item || typeof item !== "object") return "";
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.text === "string") return rec.text;
+        if (typeof rec.summary === "string") return rec.summary;
+        return "";
+      })
+      .join("");
+  }
+  return "";
 }
 
 export function extractText(provider: Provider, payload: unknown): string {
@@ -359,9 +437,12 @@ export function extractText(provider: Provider, payload: unknown): string {
       const parts = getPath(payload, "candidates[0].content.parts");
       if (Array.isArray(parts)) {
         return parts
-          .map((part) => (part && typeof part === "object" && typeof (part as Record<string, unknown>).text === "string"
-            ? ((part as Record<string, unknown>).text as string)
-            : ""))
+          .map((part) => {
+            if (!part || typeof part !== "object") return "";
+            const rec = part as Record<string, unknown>;
+            if (rec.thought === true) return "";
+            return typeof rec.text === "string" ? rec.text : "";
+          })
           .join("");
       }
       return "";
@@ -372,9 +453,20 @@ export function extractText(provider: Provider, payload: unknown): string {
     }
     default: {
       const value = getPath(payload, "choices[0].message.content");
-      if (typeof value === "string") return value;
+      if (typeof value === "string" && value.length > 0) return value;
+      if (Array.isArray(value)) {
+        const joined = value
+          .map((part) =>
+            part && typeof part === "object" && typeof (part as Record<string, unknown>).text === "string"
+              ? ((part as Record<string, unknown>).text as string)
+              : "",
+          )
+          .join("");
+        if (joined) return joined;
+      }
       const arrayValue = getPath(payload, "choices[0].delta.content");
-      return typeof arrayValue === "string" ? arrayValue : "";
+      if (typeof arrayValue === "string" && arrayValue.length > 0) return arrayValue;
+      return typeof value === "string" ? value : "";
     }
   }
 }
@@ -403,12 +495,54 @@ function isAbort(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError";
 }
 
+function isBrokenProxyResponse(res: Response): boolean {
+  if (res.headers.get("x-openharnex-proxy") === "1") {
+    return false;
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 501 || res.status === 502 || res.status === 503) {
+    return true;
+  }
+  const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (ct.includes("text/html") || ct.includes("application/xhtml")) {
+    return true;
+  }
+  return false;
+}
+
+function foldSystemMessagesIntoUser(rawMessages: unknown): unknown {
+  if (!Array.isArray(rawMessages)) return rawMessages;
+  const sysParts: string[] = [];
+  const rest: Array<Record<string, unknown>> = [];
+  for (const item of rawMessages) {
+    if (!item || typeof item !== "object") continue;
+    const msg = item as Record<string, unknown>;
+    if (msg.role === "system" || msg.role === "developer") {
+      if (typeof msg.content === "string" && msg.content.trim()) {
+        sysParts.push(msg.content.trim());
+      }
+    } else {
+      rest.push({ ...msg });
+    }
+  }
+  if (sysParts.length === 0 || rest.length === 0) return rawMessages;
+  const prefix = sysParts.join("\n\n");
+  const firstUserIdx = rest.findIndex((m) => m.role === "user");
+  const targetIdx = firstUserIdx >= 0 ? firstUserIdx : 0;
+  const target = rest[targetIdx]!;
+  if (typeof target.content === "string") {
+    rest[targetIdx] = { ...target, content: `${prefix}\n\n${target.content}` };
+  } else if (Array.isArray(target.content)) {
+    rest[targetIdx] = { ...target, content: [{ type: "text", text: prefix }, ...target.content] };
+  }
+  return rest;
+}
+
 /**
- * Some gateways (OpenRouter in particular) reject browser-origin requests
- * outright: the CORS preflight comes back as a security-policy 403, so fetch
- * throws a TypeError before the app can read anything. If a provider was saved
- * without the proxy flag, retry once through the same-origin proxy instead of
- * surfacing an opaque "Failed to fetch".
+ * Direct-first with automatic same-origin proxy fallback on CORS failure — and
+ * automatic direct fallback when `useProxy` is enabled on a deployment whose
+ * `/api/proxy` is absent (404/405/HTML SPA fallback) or blocked by iframe
+ * Fetch Metadata (`Sec-Fetch-Site: cross-site` -> 403/503) for CORS-capable
+ * gateways such as OpenRouter.
  */
 async function fetchWithCorsFallback(
   url: string,
@@ -418,14 +552,39 @@ async function fetchWithCorsFallback(
 ): Promise<Response> {
   // Managed providers already talk to our own origin; never proxy again.
   if (isManagedProvider(provider)) return fetch(url, init);
-  if (provider.useProxy) {
-    return fetch(proxiedUrl(url, resolveProxyUrl(proxyUrl)), init);
+  const proxyTarget = proxiedUrl(url, resolveProxyUrl(proxyUrl));
+  const proxyInit = withSameOriginProxyInit(proxyTarget, init);
+  const mustUseServerProxy = provider.useProxy || isServerOnlyCorsHost(provider.baseUrl);
+  if (mustUseServerProxy) {
+    try {
+      const proxied = await fetch(proxyTarget, proxyInit);
+      const fromLiveProxy = proxied.headers.get("x-openharnex-proxy") === "1";
+      if (
+        !fromLiveProxy &&
+        !isServerOnlyCorsHost(provider.baseUrl) &&
+        (isBrokenProxyResponse(proxied) ||
+          (proxied.status === 403 && !proxyUrl?.trim())) &&
+        !init.signal?.aborted
+      ) {
+        try {
+          const direct = await fetch(url, init);
+          await proxied.body?.cancel().catch(() => undefined);
+          return direct;
+        } catch {
+          return proxied;
+        }
+      }
+      return proxied;
+    } catch (err) {
+      if (init.signal?.aborted || isServerOnlyCorsHost(provider.baseUrl)) throw err;
+      return fetch(url, init);
+    }
   }
   try {
     return await fetch(url, init);
   } catch (err) {
     if (init.signal?.aborted || classifyException(err, false) !== "cors") throw err;
-    return fetch(proxiedUrl(url, resolveProxyUrl(proxyUrl)), init);
+    return fetch(proxyTarget, proxyInit);
   }
 }
 
@@ -494,29 +653,58 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   clearTimeout(connectTimer);
 
   if (!response.ok) {
-    // Retry once without `stream_options` when an OpenAI-compatible gateway
-    // rejects unknown fields with HTTP 400/422.
-    if ((response.status === 400 || response.status === 422) && "stream_options" in body) {
+    // Retry once when an OpenAI-compatible / OpenRouter `:free` upstream rejects
+    // `stream_options`, `top_p`, or `system`/`developer` role instructions (e.g.
+    // Google AI Studio Gemma `:free` behind OpenRouter).
+    if (response.status === 400 || response.status === 422) {
       const preview = await response.clone().text().catch(() => "");
-      if (/stream_options|extra_forbidden|unrecognized|unknown field|additional properties/i.test(preview)) {
-        const retryBody = { ...body };
-        delete retryBody.stream_options;
-        try {
-          await response.body?.cancel().catch(() => undefined);
-          response = await fetchWithCorsFallback(
-            url,
-            {
-              method: "POST",
-              headers,
-              body: JSON.stringify(retryBody),
-              signal: controller.signal,
-              cache: "no-store",
-            },
-            provider,
-            proxyUrl,
-          );
-        } catch {
-          // Keep original error handling below if retry fails.
+      const rejectParams =
+        /stream_options|extra_forbidden|unrecognized|unknown field|additional properties|top_p.*temperature|temperature.*top_p/i.test(
+          preview,
+        );
+      const rejectSystemRole =
+        /developer instruction is not enabled|system (?:role|instruction|message)s? (?:is|are) not (?:supported|enabled|allowed)/i.test(
+          preview,
+        );
+      if (rejectParams || rejectSystemRole) {
+        const retryBody: Record<string, unknown> = { ...body };
+        let changed = false;
+        if (rejectParams) {
+          if ("stream_options" in retryBody) {
+            delete retryBody.stream_options;
+            changed = true;
+          }
+          if ("top_p" in retryBody && /top_p/i.test(preview)) {
+            delete retryBody.top_p;
+            changed = true;
+          }
+        }
+        if (rejectSystemRole && "messages" in retryBody) {
+          const folded = foldSystemMessagesIntoUser(retryBody.messages);
+          if (folded !== retryBody.messages) {
+            retryBody.messages = folded;
+            changed = true;
+          }
+          if ("stream_options" in retryBody) delete retryBody.stream_options;
+        }
+        if (changed) {
+          try {
+            await response.body?.cancel().catch(() => undefined);
+            response = await fetchWithCorsFallback(
+              url,
+              {
+                method: "POST",
+                headers,
+                body: JSON.stringify(retryBody),
+                signal: controller.signal,
+                cache: "no-store",
+              },
+              provider,
+              proxyUrl,
+            );
+          } catch {
+            // Keep original error handling below if retry fails.
+          }
         }
       }
     }
@@ -525,27 +713,57 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   if (!response.ok) {
     signal.removeEventListener("abort", onAbort);
     const payload = await readJsonSafe(response);
-    throw makeHttpError(
-      response.status,
-      redactSecrets(extractErrorMessage(payload) ?? `HTTP ${response.status}`),
-    );
+    let errMsg = extractErrorMessage(payload) ?? `HTTP ${response.status}`;
+    if (/verified_email_required|verified email required/i.test(errMsg)) {
+      throw makeApiError("auth", "error.numesVerifyEmail", response.status);
+    }
+    if (/cors_forbidden|origin is not allowed/i.test(errMsg)) {
+      throw makeApiError("cors", "error.numesProxyRequired", response.status);
+    }
+    if (response.status === 402 && /funding_held|funding is on hold/i.test(errMsg)) {
+      throw makeApiError("rate-limit", "error.fundingHeld", response.status);
+    }
+    if (response.status === 402 && /insufficient_credits|insufficient credits/i.test(errMsg)) {
+      throw makeApiError("rate-limit", "error.providerInsufficientCredits", response.status);
+    }
+    if (/no endpoints found matching your data policy/i.test(errMsg)) {
+      errMsg = `${errMsg} — Enable free model data policy at https://openrouter.ai/settings/privacy`;
+    }
+    throw makeHttpError(response.status, redactSecrets(errMsg));
   }
 
-  const contentType = response.headers.get("content-type") ?? "";
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
   const tookHeaders = performance.now() - started;
+
+  if (contentType.includes("text/html") || contentType.includes("application/xhtml")) {
+    signal.removeEventListener("abort", onAbort);
+    await response.body?.cancel().catch(() => undefined);
+    throw makeApiError(
+      "http",
+      "The provider endpoint returned an HTML page instead of an AI response. Verify the Base URL.",
+      response.status,
+    );
+  }
 
   // A few gateways ignore stream:true and return a single JSON document.
   if (contentType.includes("application/json") && !contentType.includes("event-stream")) {
     signal.removeEventListener("abort", onAbort);
     const payload = await readJsonSafe(response);
     const text = extractText(provider, payload);
-    if (!text) {
+    const reasoning = extractReasoningText(payload);
+    if (!text && !reasoning) {
       const errMessage = redactSecrets(
         extractErrorMessage(payload) ?? "The provider returned an empty response.",
       );
       throw makeApiError("unknown", errMessage);
     }
-    return { text, reasoning: "", usage: {}, latencyMs: Math.round(performance.now() - started), firstTokenMs: Math.round(tookHeaders) };
+    return {
+      text: text ? sanitizeScratchpadLeakage(text, { isStreaming: false }) : sanitizeScratchpadLeakage(reasoning, { isStreaming: false }),
+      reasoning,
+      usage: {},
+      latencyMs: Math.round(performance.now() - started),
+      firstTokenMs: Math.round(tookHeaders),
+    };
   }
 
   const reader = response.body?.getReader();
@@ -560,11 +778,11 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   let reasoning = "";
   let usage: StreamUsage = {};
   let finishReason: string | undefined;
-  let idleTimer: number | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   const resetIdle = () => {
-    if (idleTimer) window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(() => controller.abort(), 90_000);
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 90_000);
   };
 
   const consume = (event: import("@/lib/sse").SSEEvent) => {
@@ -582,7 +800,10 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
       if (firstTokenMs === undefined) firstTokenMs = Math.round(performance.now() - started);
       text += delta.text;
     }
-    if (delta.reasoning) reasoning += delta.reasoning;
+    if (delta.reasoning) {
+      if (firstTokenMs === undefined) firstTokenMs = Math.round(performance.now() - started);
+      reasoning += delta.reasoning;
+    }
     if (delta.usage) usage = { ...usage, ...delta.usage };
     if (delta.finish) finishReason = delta.finish;
     onDelta(delta);
@@ -616,7 +837,7 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
     if (err instanceof Error && "kind" in err) throw err;
     throw makeApiError(classifyException(err, false), err instanceof Error ? err.message : "Stream failed");
   } finally {
-    if (idleTimer) window.clearTimeout(idleTimer);
+    if (idleTimer) clearTimeout(idleTimer);
     signal.removeEventListener("abort", onAbort);
   }
 
@@ -658,7 +879,7 @@ export async function testModel(
 ): Promise<TestModelResult> {
   const url = chatUrl(provider, modelId);
   const headers = requestHeaders(provider, apiKey);
-  const params: ChatParams = { temperature: 0, topP: 1, maxTokens: 1 };
+  const params: ChatParams = { temperature: 0, topP: 1, maxTokens: 16 };
   let body: Record<string, unknown>;
   try {
     body = buildBody(provider, modelId, [{ role: "user", content: "ping" }], params, false);
@@ -686,7 +907,7 @@ export async function testModel(
       );
     }
     const payload = await readJsonSafe(response);
-    const text = extractText(provider, payload);
+    const text = extractText(provider, payload) || extractReasoningText(payload);
     if (!response.ok) {
       return {
         ok: false,

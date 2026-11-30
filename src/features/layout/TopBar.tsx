@@ -461,7 +461,7 @@ export function TopBar() {
     <>
     <header
       className={cn(
-        "pointer-events-none absolute inset-x-0 top-0 grid h-[var(--header-h)] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-2.5 pt-[env(safe-area-inset-top,0px)] sm:px-4",
+        "oh-site-header pointer-events-none absolute inset-x-0 top-0 grid h-[var(--header-h)] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 pt-[env(safe-area-inset-top,0px)] sm:px-4",
         navSearchOpen ? "z-40" : "z-30",
       )}
     >

@@ -28,6 +28,8 @@ interface UiState {
   selectedArtifactMessageId: string | null;
   skillMode: SkillMode;
   focusComposer: number;
+  /** True from the instant a Lobby prompt is submitted until `send()` settles. */
+  lobbySubmitting: boolean;
   setView: (view: View) => void;
   setPaletteOpen: (open: boolean) => void;
   openWizard: (providerId?: string) => void;
@@ -47,6 +49,7 @@ interface UiState {
   setSelectedArtifactMessageId: (messageId: string | null) => void;
   setSkillMode: (mode: SkillMode) => void;
   requestComposerFocus: () => void;
+  setLobbySubmitting: (submitting: boolean) => void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -69,6 +72,7 @@ export const useUiStore = create<UiState>()((set) => ({
   selectedArtifactMessageId: null,
   skillMode: "auto",
   focusComposer: 0,
+  lobbySubmitting: false,
   setView: (view) => set({ view }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   openWizard: (providerId) => set({ wizardOpen: true, wizardProviderId: providerId ?? null }),
@@ -88,4 +92,5 @@ export const useUiStore = create<UiState>()((set) => ({
   setSelectedArtifactMessageId: (selectedArtifactMessageId) => set({ selectedArtifactMessageId }),
   setSkillMode: (skillMode) => set({ skillMode }),
   requestComposerFocus: () => set((state) => ({ focusComposer: state.focusComposer + 1 })),
+  setLobbySubmitting: (lobbySubmitting) => set({ lobbySubmitting }),
 }));

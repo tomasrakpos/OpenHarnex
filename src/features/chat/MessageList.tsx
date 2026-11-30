@@ -184,7 +184,10 @@ export function MessageList() {
 
   if (thread.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" ref={scrollRef}>
+      <div
+        className="flex h-full max-h-full min-h-0 flex-1 flex-col overflow-hidden overscroll-none"
+        ref={scrollRef}
+      >
         <EmptyState />
       </div>
     );

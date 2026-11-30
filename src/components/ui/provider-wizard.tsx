@@ -340,10 +340,20 @@ export function ProviderWizard({ open, onOpenChange, onSubmit, onDetectModels, p
       const summary = Array.isArray(output) ? null : (output.summary ?? null);
       setKeyHealth(health);
       setInspectSummary(summary);
+      // Sort free models (with `openrouter/free` first) to the top so users immediately
+      // see free options even on 400+ model gateways like OpenRouter.
+      const sortedList = [...list].sort((a, b) => {
+        const rank = (t?: ModelTier) => (t === "free" ? 0 : t === "unknown" ? 1 : 2);
+        const rDiff = rank(a.tier) - rank(b.tier);
+        if (rDiff !== 0) return rDiff;
+        if (a.id === "openrouter/free") return -1;
+        if (b.id === "openrouter/free") return 1;
+        return 0;
+      });
       // If key only works on free models (0 paid balance), pre-select free models automatically!
-      const autoFreeOnly = health?.status === "free_only" && list.some((m) => m.tier === "free");
+      const autoFreeOnly = health?.status === "free_only" && sortedList.some((m) => m.tier === "free");
       setModels(
-        list.map((m) => ({
+        sortedList.map((m) => ({
           id: m.id,
           tier: m.tier,
           on: autoFreeOnly ? m.tier === "free" : true,

@@ -90,6 +90,19 @@ function num(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function extractReasoningDetails(details: unknown): string {
+  if (!Array.isArray(details)) return "";
+  let out = "";
+  for (const item of details) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    if (typeof rec.text === "string" && rec.text) out += rec.text;
+    else if (typeof rec.summary === "string" && rec.summary) out += rec.summary;
+    else if (typeof rec.content === "string" && rec.content) out += rec.content;
+  }
+  return out;
+}
+
 export function parseOpenAIDelta(payload: unknown): StreamDelta | null {
   const root = asRecord(payload);
   if (!root) return null;
@@ -110,8 +123,13 @@ export function parseOpenAIDelta(payload: unknown): StreamDelta | null {
         .join("");
       if (text) delta.text = text;
     }
-    const reasoning = d?.reasoning_content ?? d?.reasoning ?? msg?.reasoning_content;
-    if (typeof reasoning === "string" && reasoning.length > 0) delta.reasoning = reasoning;
+    const reasoning = d?.reasoning_content ?? d?.reasoning ?? msg?.reasoning_content ?? msg?.reasoning;
+    if (typeof reasoning === "string" && reasoning.length > 0) {
+      delta.reasoning = reasoning;
+    } else {
+      const detailed = extractReasoningDetails(d?.reasoning_details ?? msg?.reasoning_details);
+      if (detailed) delta.reasoning = detailed;
+    }
     if (typeof choice.finish_reason === "string") delta.finish = choice.finish_reason;
   }
   const usage = asRecord(root.usage);
@@ -234,8 +252,28 @@ function extractStreamError(payload: unknown): string | undefined {
   if (!root) return undefined;
   if (typeof root.error === "string" && root.error.trim()) return root.error.trim();
   const errObj = asRecord(root.error);
-  if (errObj && typeof errObj.message === "string" && errObj.message.trim()) {
-    return errObj.message.trim();
+  if (errObj) {
+    const msg = typeof errObj.message === "string" ? errObj.message.trim() : "";
+    const meta = asRecord(errObj.metadata);
+    const providerName = typeof meta?.provider_name === "string" ? meta.provider_name.trim() : "";
+    const raw = typeof meta?.raw === "string" ? meta.raw.trim() : "";
+    if (raw) {
+      let detail = raw.slice(0, 260);
+      try {
+        const parsed = asRecord(JSON.parse(raw));
+        const nestedErr = asRecord(parsed?.error);
+        if (typeof nestedErr?.message === "string" && nestedErr.message.trim()) {
+          detail = nestedErr.message.trim();
+        } else if (typeof parsed?.message === "string" && parsed.message.trim()) {
+          detail = parsed.message.trim();
+        }
+      } catch {
+        // Keep raw slice
+      }
+      const suffix = providerName ? `${providerName}: ${detail}` : detail;
+      return msg && !msg.toLowerCase().includes(detail.toLowerCase()) ? `${msg} (${suffix})` : suffix;
+    }
+    if (msg) return providerName ? `${msg} (${providerName})` : msg;
   }
   if (root.type === "error") {
     if (typeof root.message === "string" && root.message.trim()) return root.message.trim();

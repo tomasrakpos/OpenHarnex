@@ -57,6 +57,7 @@ const DROP_REQUEST_HEADERS = new Set([
   "x-real-ip",
   "true-client-ip",
   "x-proxy-token",
+  "x-requested-with",
   "cf-connecting-ip",
   "cf-ipcountry",
   "cf-ray",
@@ -93,12 +94,26 @@ const CANONICAL_HOST_PREFIX: Record<string, string> = {
   "www.coarena.ai": "/api/v1",
   "openrouter.ai": "/api/v1",
   "www.openrouter.ai": "/api/v1",
+  "api.numes.ai": "/api/v1",
+  "numes.ai": "/api/v1",
+  "www.numes.ai": "/api/v1",
   "api.groq.com": "/openai/v1",
+};
+
+const CANONICAL_API_HOST_REWRITE: Record<string, string> = {
+  "numes.ai": "api.numes.ai",
+  "www.numes.ai": "api.numes.ai",
 };
 
 const API_LEAF_PATH = /^\/(chat\/completions|completions|messages|responses|models|embeddings|images\/generations)(\/|$)/i;
 
 function canonicalizeProxyTarget(target: URL): URL {
+  const rewrittenHost = CANONICAL_API_HOST_REWRITE[target.hostname.toLowerCase()];
+  if (rewrittenHost) {
+    const copy = new URL(target.toString());
+    copy.hostname = rewrittenHost;
+    target = copy;
+  }
   const prefix = CANONICAL_HOST_PREFIX[target.hostname.toLowerCase()];
   if (!prefix) return target;
   const path = target.pathname.replace(/\/{2,}/g, "/");
@@ -283,16 +298,41 @@ function isLocalRequest(request: Request): boolean {
 function isSameOriginBrowserRequest(request: Request, env: ProxyEnv): boolean {
   if (isLocalRequest(request)) return true;
   if (allowedOrigin(request, env)) return true;
-  // Same-origin GET fetches omit Origin and (under Referrer-Policy: no-referrer)
-  // omit Referrer, but browsers still attach Sec-Fetch-Site: same-origin.
-  const fetchSite = (request.headers.get("sec-fetch-site") ?? "").trim().toLowerCase();
-  if (fetchSite === "same-origin") {
-    const configured = (env.ALLOWED_ORIGIN ?? "")
-      .split(",")
-      .map((entry) => entry.trim().replace(/\/+$/, ""))
-      .filter(Boolean);
+  const requestUrl = new URL(request.url);
+  const configured = (env.ALLOWED_ORIGIN ?? "")
+    .split(",")
+    .map((entry) => entry.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  const originMatchesDeployment = () => {
     if (configured.length === 0) return true;
-    return configured.includes(new URL(request.url).origin);
+    if (configured.includes(requestUrl.origin)) return true;
+    return configured.includes(`https://${requestUrl.host}`);
+  };
+
+  // Same-origin GET fetches omit Origin and (under Referrer-Policy: no-referrer)
+  // omit Referrer, while cross-site preview iframes (e.g. e2b.app embedded in
+  // an IDE/agent shell) send Sec-Fetch-Site: cross-site on same-host subrequests.
+  // Accept Sec-Fetch-Site: same-origin / same-site, matching Referer host, or
+  // our explicit custom X-Requested-With header (which cross-origin pages cannot
+  // attach without passing our strict CORS preflight check).
+  const fetchSite = (request.headers.get("sec-fetch-site") ?? "").trim().toLowerCase();
+  if ((fetchSite === "same-origin" || fetchSite === "same-site") && originMatchesDeployment()) {
+    return true;
+  }
+  const requestedWith = (request.headers.get("x-requested-with") ?? "").trim().toLowerCase();
+  if (requestedWith === "openharnex" && originMatchesDeployment()) {
+    return true;
+  }
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try {
+      const refUrl = new URL(referer);
+      if (refUrl.host.toLowerCase() === requestUrl.host.toLowerCase() && originMatchesDeployment()) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed Referer header.
+    }
   }
   return false;
 }
@@ -575,7 +615,9 @@ export async function handleProxy(request: Request, env: ProxyEnv = {}): Promise
     responseHeaders.set(key, value);
   }
   // Keep the upstream content type (important for text/event-stream) but make
-  // sure no intermediary buffers the token stream.
+  // sure no intermediary buffers the token stream, and stamp X-OpenHarnex-Proxy
+  // so the browser client distinguishes upstream 4xx/5xx from a missing /api/proxy route.
+  responseHeaders.set("X-OpenHarnex-Proxy", "1");
   responseHeaders.set("X-Accel-Buffering", "no");
   responseHeaders.set("Cache-Control", "no-store");
 

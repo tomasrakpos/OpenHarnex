@@ -37,8 +37,7 @@ const DropdownMenuSubContent = React.forwardRef<
   <DropdownMenuPrimitive.SubContent
     ref={ref}
     className={cn(
-      "z-50 min-w-[10rem] overflow-hidden rounded-[13px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_84%,transparent)] p-1.5 text-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150",
-      "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95",
+      "oh-sort-menu-radix z-50 min-w-[10rem] overflow-hidden rounded-[13px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_84%,transparent)] p-1.5 text-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150",
       className,
     )}
     {...props}
@@ -55,8 +54,7 @@ const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 min-w-[11rem] overflow-hidden rounded-[14px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_84%,transparent)] p-1.5 text-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150",
-        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1",
+        "oh-sort-menu-radix z-50 min-w-[11rem] overflow-hidden rounded-[14px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_84%,transparent)] p-1.5 text-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150",
         className,
       )}
       {...props}

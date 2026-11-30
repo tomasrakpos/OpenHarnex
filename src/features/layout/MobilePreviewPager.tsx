@@ -419,8 +419,8 @@ export function MobilePreviewPager({
       dir="ltr"
       className={
         enabled
-          ? "oh-mobile-pager relative z-10 flex h-full min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
-          : "relative z-10 flex h-full min-h-0 min-w-0 flex-1"
+          ? "oh-mobile-pager relative z-10 flex h-full max-h-full min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-none"
+          : "relative z-10 flex h-full max-h-full min-h-0 min-w-0 flex-1 overflow-hidden overscroll-none"
       }
     >
       {/* Slide 0: Main Chat Screen (never unmounts when preview activates) */}
@@ -428,8 +428,8 @@ export function MobilePreviewPager({
         dir={dir}
         className={
           enabled
-            ? "oh-mobile-pager-slide relative flex h-full w-full shrink-0 flex-col"
-            : "relative flex h-full w-full shrink-0 flex-col"
+            ? "oh-mobile-pager-slide relative flex h-full max-h-full min-h-0 w-full shrink-0 flex-col overflow-hidden"
+            : "relative flex h-full max-h-full min-h-0 w-full shrink-0 flex-col overflow-hidden"
         }
       >
         {main}

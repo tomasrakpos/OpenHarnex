@@ -62,10 +62,16 @@ import {
   type TreeNode,
 } from "@/lib/codefiles";
 import { buildPreviewHtml } from "@/lib/previewHtml";
+import {
+  activateCloudArtifactVersion,
+  artifactToProjectVersion,
+  listCloudArtifacts,
+  saveCloudArtifact,
+} from "@/lib/cloudDb";
 import { diffLines, diffStat } from "@/lib/diff";
 import { copyToClipboard, downloadText, downloadZip, safeFilename } from "@/lib/export";
 import { useT } from "@/lib/i18n";
-import { uid } from "@/lib/id";
+import { uid, uuidId } from "@/lib/id";
 import { formatRelativeTime } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
 import type { Chat, ElementEditContext, Message, ProjectVersion, VirtualFile } from "@/lib/types";
@@ -86,7 +92,7 @@ interface RestoredVersion {
 const DEVICE_WIDTH: Record<PreviewDevice, string> = {
   desktop: "100%",
   tablet: "768px",
-  mobile: "393px",
+  mobile: "375px",
 };
 
 function PanelEmpty({
@@ -285,6 +291,7 @@ function PreviewPane() {
     selected,
     files,
     restored,
+    chat,
     isStreamingActive,
     streamingArtifact,
     studioMode,
@@ -327,6 +334,40 @@ function PreviewPane() {
   const captureSeqRef = React.useRef(0);
   const pendingPatchRef = React.useRef<ElementStylePatch | null>(null);
   const patchRafRef = React.useRef(0);
+  const [watchdogTimedOut, setWatchdogTimedOut] = React.useState(false);
+  const watchdogTimerRef = React.useRef<number | null>(null);
+  const watchdogPingTimersRef = React.useRef<number[]>([]);
+  const built = React.useMemo(() => buildPreviewHtml(files), [files]);
+  const showLiveBuilding = Boolean(
+    isStreamingActive &&
+      streamingArtifact?.isBuilding &&
+      (!selected ||
+        selected.isStreaming ||
+        streamingArtifact.hasCode ||
+        skillMode === "website" ||
+        skillMode === "game"),
+  );
+  const iframeDocKey = `${selected?.message.id ?? ""}:${reloadKey}:${restored?.versionId ?? "live"}:${built.html.length}:${built.html.slice(0, 48)}:${built.html.slice(-48)}`;
+  const currentDocKeyRef = React.useRef(iframeDocKey);
+  currentDocKeyRef.current = iframeDocKey;
+  const readyDocKeyRef = React.useRef<string | null>(null);
+
+  const clearWatchdogTimers = React.useCallback(() => {
+    if (watchdogTimerRef.current !== null) {
+      window.clearTimeout(watchdogTimerRef.current);
+      watchdogTimerRef.current = null;
+    }
+    for (const id of watchdogPingTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    watchdogPingTimersRef.current = [];
+  }, []);
+
+  const markIframeReady = React.useCallback(() => {
+    readyDocKeyRef.current = currentDocKeyRef.current;
+    clearWatchdogTimers();
+    setWatchdogTimedOut(false);
+  }, [clearWatchdogTimers]);
 
   const postToIframe = React.useCallback((payload: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage({ __ohStudio: true, ...payload }, "*");
@@ -349,8 +390,9 @@ function PreviewPane() {
   React.useEffect(() => {
     return () => {
       if (patchRafRef.current) window.cancelAnimationFrame(patchRafRef.current);
+      clearWatchdogTimers();
     };
-  }, []);
+  }, [clearWatchdogTimers]);
 
   React.useEffect(() => {
     setCanUndo(false);
@@ -455,7 +497,31 @@ function PreviewPane() {
       const raw = event.data as Record<string, unknown> | null | undefined;
       if (!raw || typeof raw !== "object") return;
 
+      // Phase 4.2: Watchdog handshake from preview iframe
+      if (raw.__ohPreview === true && raw.type === "PREVIEW_READY") {
+        if (!iframeRef.current || event.source === iframeRef.current.contentWindow) {
+          markIframeReady();
+        }
+        return;
+      }
+
+      // Phase 4.1: One-click AI Auto-Fix from #error-boundary inside preview iframe
+      if (raw.type === "TRIGGER_AI_FIX") {
+        const errMsg = typeof raw.error === "string" ? raw.error.trim().slice(0, 2400) : "Unknown runtime error";
+        const langNow = useSettingsStore.getState().settings.lang;
+        const fixPrompt =
+          langNow === "fa"
+            ? `کد پیش‌نمایش با خطای زمان اجرا مواجه شده است. لطفاً بدون پاک کردن ویژگی‌های قبلی، فقط علت این خطا را برطرف کن و نسخه سالم کامل را برگردان:\n\n\`\`\`\n${errMsg}\n\`\`\``
+            : `The live preview encountered a runtime/compile error. Please fix this error without removing existing features and return the complete working code:\n\n\`\`\`\n${errMsg}\n\`\`\``;
+        toast.info(langNow === "fa" ? "در حال ارسال خطا به هوش مصنوعی برای تعمیر خودکار…" : "Sending error to AI for automatic repair…");
+        void useChatsStore.getState().send(fixPrompt);
+        return;
+      }
+
       if (raw.__apiset === true) {
+        if (!iframeRef.current || event.source === iframeRef.current.contentWindow) {
+          markIframeReady();
+        }
         const logData = raw as { __apiset: true; type?: string; args?: unknown[] };
         const type = (logData.type === "warn" || logData.type === "error" || logData.type === "info" || logData.type === "debug"
           ? logData.type
@@ -476,6 +542,7 @@ function PreviewPane() {
 
       if (raw.__ohStudio !== true) return;
       if (iframeRef.current && event.source !== iframeRef.current.contentWindow) return;
+      markIframeReady();
       const data = raw as unknown as StudioFromIframeMessage;
 
       if (data.type === "element-selected" && data.info) {
@@ -565,17 +632,69 @@ function PreviewPane() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [postToIframe, saveManualHtml, setStudioMode, t]);
+  }, [markIframeReady, postToIframe, saveManualHtml, setStudioMode, t]);
 
-  const built = React.useMemo(() => buildPreviewHtml(files), [files]);
+  // Phase 4.2: Watchdog Timer — detects genuinely frozen/hung preview iframes
+  // without false-firing when the iframe already loaded during the tail end of streaming
+  // or while external CDN images/fonts are still loading in the background.
+  React.useEffect(() => {
+    clearWatchdogTimers();
+    setWatchdogTimedOut(false);
+    if (!built.html || !selected || showLiveBuilding || isStreamingActive) {
+      return undefined;
+    }
+    // If this exact iframe document already signaled PREVIEW_READY / onLoad
+    // (e.g. right when the code fence closed during streaming), do NOT start
+    // a new countdown that would wait for an onLoad that already happened!
+    if (readyDocKeyRef.current === iframeDocKey) {
+      return undefined;
+    }
+
+    const pingIframe = () => {
+      try {
+        iframeRef.current?.contentWindow?.postMessage({ __ohPreviewPing: true }, "*");
+      } catch {
+        // Ignore cross-frame postMessage errors if unmounted
+      }
+    };
+
+    const earlyPing1 = window.setTimeout(pingIframe, 350);
+    const earlyPing2 = window.setTimeout(pingIframe, 1800);
+    // Final liveness check right before declaring a hang: if the iframe's JS
+    // event loop is responsive, it answers `__ohPreviewPing` with `PREVIEW_READY`
+    // in <10ms and cancels `watchdogTimerRef`.
+    const finalPing = window.setTimeout(pingIframe, 18_000);
+    watchdogPingTimersRef.current = [earlyPing1, earlyPing2, finalPing];
+
+    watchdogTimerRef.current = window.setTimeout(() => {
+      watchdogTimerRef.current = null;
+      if (readyDocKeyRef.current !== currentDocKeyRef.current) {
+        setWatchdogTimedOut(true);
+      }
+    }, 20_000);
+
+    return () => {
+      clearWatchdogTimers();
+    };
+  }, [
+    built.html,
+    iframeDocKey,
+    selected,
+    showLiveBuilding,
+    isStreamingActive,
+    clearWatchdogTimers,
+  ]);
 
   const reload = () => {
+    readyDocKeyRef.current = null;
+    clearWatchdogTimers();
     setLines([]);
     setSelectedElement(null);
     setCanUndo(false);
     setCanRedo(false);
     setHasUnsavedChanges(false);
     setSavingManual(false);
+    setWatchdogTimedOut(false);
     setReloadKey((value) => value + 1);
   };
 
@@ -794,16 +913,6 @@ function PreviewPane() {
   // pane (desktop & mobile, any size) with the interactive ASCII Aquarium
   // blended with the colorful glowing pixel-tiled OpenHarnex mark. As soon as
   // the build finishes, this hands back to the live rendered project preview.
-  const showLiveBuilding = Boolean(
-    isStreamingActive &&
-      streamingArtifact?.isBuilding &&
-      (!selected ||
-        selected.isStreaming ||
-        streamingArtifact.hasCode ||
-        skillMode === "website" ||
-        skillMode === "game"),
-  );
-
   if (showLiveBuilding && streamingArtifact) {
     const activeStep =
       streamingArtifact.steps.find((step) => step.status === "active") ??
@@ -885,12 +994,11 @@ function PreviewPane() {
         {!hideTopChrome ? (
           <motion.div
             key="preview-device-toolbar"
-            initial={{ height: 0, opacity: 0, y: -8 }}
-            animate={{ height: "auto", opacity: 1, y: 0 }}
-            exit={{ height: 0, opacity: 0, y: -8 }}
-            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1, transition: { duration: 0.21, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ height: 0, opacity: 0, transition: { duration: 0.155, ease: [0.32, 0, 0.15, 1] } }}
             className="shrink-0 overflow-hidden"
-            style={{ willChange: "height, opacity, transform" }}
+            style={{ willChange: "height, opacity" }}
           >
             <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-2.5 py-1.5">
               <Tabs
@@ -924,6 +1032,24 @@ function PreviewPane() {
                 </select>
               ) : null}
               <div className="ml-auto flex items-center gap-0.5">
+                {files.length > 0 ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void downloadZip(files, chat?.title || "openharnex-project");
+                        }}
+                        aria-label="Export as ZIP"
+                        className="inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[10px] text-[var(--faint)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
+                      >
+                        <Download className="size-3" />
+                        <span className="hidden sm:inline">ZIP</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent>Export as ZIP</TooltipContent>
+                  </Tooltip>
+                ) : null}
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
@@ -981,15 +1107,16 @@ function PreviewPane() {
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-2)]/40 p-2">
         <div
-          className="relative mx-auto flex min-h-0 w-full flex-1 justify-center overflow-hidden rounded-[10px] border border-[var(--border)] bg-white shadow-sm"
+          className="relative mx-auto flex min-h-0 w-full flex-1 justify-center overflow-hidden rounded-[10px] border border-[var(--border)] bg-white shadow-sm transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ maxWidth: DEVICE_WIDTH[previewDevice] }}
         >
           <iframe
             ref={iframeRef}
-            key={`${selected.message.id}-${reloadKey}-${previewDevice}-${restored?.versionId ?? "live"}`}
+            key={`${selected.message.id}-${reloadKey}-${restored?.versionId ?? "live"}`}
             title={t("preview.title")}
             srcDoc={built.html}
             onLoad={() => {
+              markIframeReady();
               if (studioMode !== "off") {
                 postToIframe({ type: "set-mode", mode: studioMode });
               }
@@ -998,6 +1125,27 @@ function PreviewPane() {
             referrerPolicy="no-referrer"
             className="h-full min-h-[220px] w-full border-0 bg-white"
           />
+
+          {watchdogTimedOut ? (
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/92 px-6 text-center text-zinc-100">
+              <div className="max-w-sm space-y-1.5">
+                <p className="text-[13px] font-semibold text-amber-300">
+                  پیش‌نمایش در زمان مقرر (۱۰ ثانیه) پاسخ نداد
+                </p>
+                <p className="text-[11.5px] leading-relaxed text-zinc-400">
+                  بارگذاری یا اجرای کد بیش از حد طول کشید. می‌توانید پیش‌نمایش را مجدداً بارگذاری کنید.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={reload}
+                className="inline-flex items-center gap-1.5 rounded-[10px] bg-white px-3.5 py-1.5 text-[12px] font-semibold text-zinc-950 shadow-sm transition hover:bg-zinc-200"
+              >
+                <RefreshCw className="size-3.5" />
+                تلاش مجدد (Reload)
+              </button>
+            </div>
+          ) : null}
 
           <AnimatePresence>
             {studioMode === "capture" ? (
@@ -1316,6 +1464,11 @@ function VersionsPane() {
     }
     setLoading(true);
     try {
+      const cloudArtifacts = await listCloudArtifacts(chat.id);
+      if (cloudArtifacts.length > 0) {
+        const synced = cloudArtifacts.map(artifactToProjectVersion);
+        await db.versions.bulkPut(synced);
+      }
       const rows = await db.versions.where("chatId").equals(chat.id).toArray();
       setVersions(rows.sort((a, b) => b.createdAt - a.createdAt));
     } finally {
@@ -1329,14 +1482,28 @@ function VersionsPane() {
 
   const saveVersion = async () => {
     if (!chat || !selected || files.length === 0) return;
-    const version: ProjectVersion = {
-      id: uid("ver"),
-      chatId: chat.id,
+    const primary = files[0]!;
+    const cloudSaved = await saveCloudArtifact(chat.id, {
       messageId: selected.message.id,
-      label: t("preview.version", { n: versions.length + 1 }),
+      filePath: primary.path,
+      codeContent: primary.content,
       files,
-      createdAt: Date.now(),
-    };
+      previewType: primary.language === "html" ? "html" : "react",
+    });
+    const version: ProjectVersion = cloudSaved
+      ? artifactToProjectVersion(cloudSaved)
+      : {
+          id: uuidId(),
+          chatId: chat.id,
+          messageId: selected.message.id,
+          label: t("preview.version", { n: versions.length + 1 }),
+          files,
+          version: versions.length + 1,
+          filePath: primary.path,
+          codeContent: primary.content,
+          isCurrent: true,
+          createdAt: Date.now(),
+        };
     await db.versions.put(version);
     await refresh();
     toast.success(t("preview.versionSaved"));
@@ -1365,11 +1532,21 @@ function VersionsPane() {
   const ascending = React.useMemo(() => [...versions].sort((a, b) => a.createdAt - b.createdAt), [versions]);
   const currentVersionId = restored?.versionId ?? ascending[ascending.length - 1]?.id ?? null;
   const currentIndex = currentVersionId ? ascending.findIndex((version) => version.id === currentVersionId) : ascending.length - 1;
+  const handleRollbackVersion = React.useCallback(
+    (version: ProjectVersion) => {
+      restoreVersion(version);
+      if (chat) {
+        void activateCloudArtifactVersion(chat.id, version.id);
+      }
+    },
+    [chat, restoreVersion],
+  );
+
   const undo = () => {
-    if (currentIndex > 0) restoreVersion(ascending[currentIndex - 1]!);
+    if (currentIndex > 0) handleRollbackVersion(ascending[currentIndex - 1]!);
   };
   const redo = () => {
-    if (currentIndex >= 0 && currentIndex < ascending.length - 1) restoreVersion(ascending[currentIndex + 1]!);
+    if (currentIndex >= 0 && currentIndex < ascending.length - 1) handleRollbackVersion(ascending[currentIndex + 1]!);
   };
   const canUndo = ascending.length > 1 && currentIndex > 0;
   const canRedo = ascending.length > 1 && currentIndex >= 0 && currentIndex < ascending.length - 1;
@@ -1467,7 +1644,7 @@ function VersionsPane() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => restoreVersion(version)}
+                      onClick={() => handleRollbackVersion(version)}
                       aria-label={t("preview.restore")}
                       className="grid size-6 place-items-center rounded-[6px] text-[var(--faint)] hover:bg-[var(--surface-2)] hover:text-foreground"
                     >
@@ -1566,12 +1743,11 @@ export function RightPanelBody({ mode = "desktop" }: { mode?: "desktop" | "mobil
           {!hidePanelHeader ? (
             <motion.div
               key="panel-top-header"
-              initial={{ height: 0, opacity: 0, y: -10 }}
-              animate={{ height: "auto", opacity: 1, y: 0 }}
-              exit={{ height: 0, opacity: 0, y: -10 }}
-              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1, transition: { duration: 0.21, ease: [0.22, 1, 0.36, 1] } }}
+              exit={{ height: 0, opacity: 0, transition: { duration: 0.155, ease: [0.32, 0, 0.15, 1] } }}
               className="shrink-0 overflow-hidden"
-              style={{ willChange: "height, opacity, transform" }}
+              style={{ willChange: "height, opacity" }}
             >
               <div
                 dir="ltr"

@@ -9,6 +9,7 @@ import { ProviderIcon } from "@/components/ProviderIcon";
 import { buildComposerModels, resolveComposerModelId } from "@/features/chat/modelOptions";
 import { IntelligencePicker, type ReasoningEffort } from "@/features/chat/IntelligencePicker";
 import { SkillPicker } from "@/features/chat/SkillPicker";
+import { preloadChatSurfaces } from "@/lib/preload";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
@@ -47,6 +48,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
   const setView = useUiStore((s) => s.setView);
   const openWizard = useUiStore((s) => s.openWizard);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
+  const setLobbySubmitting = useUiStore((s) => s.setLobbySubmitting);
   const focusSignal = useUiStore((s) => s.focusComposer);
   const skillMode = useUiStore((s) => s.skillMode);
   const setSkillMode = useUiStore((s) => s.setSkillMode);
@@ -220,32 +222,42 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
     if (isRouterSelectionId(modelId)) {
       const router = combinedRouters.find((r) => r.selectionId === modelId);
       if (!router || router.activeMemberCount === 0) return;
-      const current = useChatsStore.getState().chats.find((c) => c.id === useChatsStore.getState().activeChatId);
-      if (!current) {
-        await createChat({ providerId: "router", modelId: router.selectionId });
-      } else if (current.providerId !== "router" || current.modelId !== router.selectionId) {
-        await setChatModel("router", router.selectionId);
+      setLobbySubmitting(true);
+      try {
+        const current = useChatsStore.getState().chats.find((c) => c.id === useChatsStore.getState().activeChatId);
+        if (!current) {
+          await createChat({ providerId: "router", modelId: router.selectionId });
+        } else if (current.providerId !== "router" || current.modelId !== router.selectionId) {
+          await setChatModel("router", router.selectionId);
+        }
+        await send(prompt);
+      } finally {
+        setLobbySubmitting(false);
       }
-      await send(prompt);
       return;
     }
     const row = models.find((model) => model.id === modelId);
     if (!row) return;
-    const current = useChatsStore.getState().chats.find((c) => c.id === useChatsStore.getState().activeChatId);
-    if (!current) {
-      await createChat({ providerId: row.providerId, modelId: row.id });
-    } else if (current.providerId !== row.providerId || current.modelId !== row.id) {
-      await setChatModel(row.providerId, row.id);
+    setLobbySubmitting(true);
+    try {
+      const current = useChatsStore.getState().chats.find((c) => c.id === useChatsStore.getState().activeChatId);
+      if (!current) {
+        await createChat({ providerId: row.providerId, modelId: row.id });
+      } else if (current.providerId !== row.providerId || current.modelId !== row.id) {
+        await setChatModel(row.providerId, row.id);
+      }
+      await setParams({ reasoningEffort: reasoningCapable ? reasoningEffort : undefined });
+      await send(prompt);
+    } finally {
+      setLobbySubmitting(false);
     }
-    await setParams({ reasoningEffort: reasoningCapable ? reasoningEffort : undefined });
-    await send(prompt);
   };
 
   return (
     <div
       ref={rootRef}
       className={cn(
-        "relative mx-auto flex w-full max-w-[920px] flex-1 flex-col items-center justify-center px-5 pb-10 pt-[calc(var(--header-h)+48px)]",
+        "relative mx-auto flex h-full max-h-full min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center overflow-hidden overscroll-none px-4 pb-6 pt-[calc(var(--header-h)+16px)] sm:px-5 sm:pb-10 sm:pt-[calc(var(--header-h)+48px)]",
         docking && dockTarget && "chat-docking",
       )}
     >
@@ -255,14 +267,14 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
         className="chat-dock-hero flex w-full flex-col items-center text-center"
       >
-        <div className="mb-5 flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-glass)] px-3 py-1.5 shadow-xs backdrop-blur-md">
+        <div className="mb-4 flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-glass)] px-3 py-1.5 shadow-xs backdrop-blur-md sm:mb-5">
           <MessageCircle className="size-3.5 text-[var(--primary)]" />
           <span className="text-[11.5px] font-medium tracking-wide text-[var(--muted-foreground)]">
             {t("app.tagline")}
           </span>
         </div>
         <h1
-          className="text-balance text-[30px] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[38px]"
+          className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[38px]"
           dir="auto"
         >
           {lang === "fa" ? (
@@ -273,7 +285,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
             </>
           )}
         </h1>
-        <p className="mt-3 max-w-[520px] text-pretty text-[13.5px] leading-relaxed text-[var(--muted-foreground)]">
+        <p className="mt-2.5 max-w-[520px] text-pretty text-[13.5px] leading-relaxed text-[var(--muted-foreground)] sm:mt-3">
           {t("chat.emptySubtitle")}
         </p>
       </motion.div>
@@ -281,7 +293,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
       {!authReady && !signedIn ? (
         <div className="chat-dock-hero mt-7 h-[180px] w-full max-w-[440px]" aria-hidden="true" />
       ) : !signedIn ? (
-        <div className="chat-dock-hero mt-7 flex max-w-[440px] flex-col items-center gap-3.5 rounded-[20px] border border-[var(--border)] bg-[var(--surface-glass)] p-6 text-center shadow-sm backdrop-blur-xl">
+        <div className="chat-dock-hero mt-6 flex max-w-[440px] flex-col items-center gap-3.5 rounded-[20px] border border-[var(--border)] bg-[var(--surface-glass)] p-5 text-center shadow-sm backdrop-blur-xl sm:mt-7 sm:p-6">
           <span className="grid size-12 place-items-center rounded-[15px] border border-[var(--border)] bg-[var(--surface-2)]">
             <Lock className="size-5 text-[var(--primary)]" />
           </span>
@@ -298,7 +310,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
           </Button>
         </div>
       ) : enabledProviders.length === 0 ? (
-        <div className="chat-dock-hero mt-7 flex flex-col items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface-glass)] p-6 shadow-sm backdrop-blur-xl">
+        <div className="chat-dock-hero mt-6 flex flex-col items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface-glass)] p-5 shadow-sm backdrop-blur-xl sm:mt-7 sm:p-6">
           <div className="flex -space-x-2">
             {[0, 1, 2].map((index) => (
               <ProviderIcon key={index} name={["OpenAI", "Anthropic", "Gemini"][index]!} size={32} />
@@ -316,7 +328,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
           </div>
         </div>
       ) : modelOptions.length === 0 ? (
-        <div className="chat-dock-hero mt-7 flex flex-col items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface-glass)] p-6 shadow-sm backdrop-blur-xl">
+        <div className="chat-dock-hero mt-6 flex flex-col items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface-glass)] p-5 shadow-sm backdrop-blur-xl sm:mt-7 sm:p-6">
           <p className="max-w-[360px] text-[13px] text-[var(--muted-foreground)]">{t("chat.emptyNoModel")}</p>
           <Button variant="secondary" onClick={() => setView("providers")}>
             {t("nav.models")}
@@ -325,13 +337,17 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
         </div>
       ) : (
         <>
-          {dockBox ? <div aria-hidden="true" className="mt-8" style={{ height: dockBox.height }} /> : null}
+          {dockBox ? <div aria-hidden="true" className="mt-7 shrink-0 sm:mt-8" style={{ height: dockBox.height }} /> : null}
           <div
             ref={composerRef}
-            className={cn("relative w-full", docking ? "chat-dock-composer" : "mt-8")}
-            style={dockStyle}
+            onPointerEnter={() => void preloadChatSurfaces()}
+            onFocusCapture={() => void preloadChatSurfaces()}
+            className={cn(
+              "relative w-full shrink-0 touch-pan-y overscroll-contain",
+              docking ? "chat-dock-composer" : "mt-7 sm:mt-8",
+            )}
+            style={dockStyle ? { ...dockStyle, touchAction: "pan-y" } : { touchAction: "pan-y" }}
           >
-            <PixelMascot />
             <motion.div
               initial={shouldAnimateHero ? { opacity: 0, y: 12 } : false}
               animate={{ opacity: 1, y: 0 }}
@@ -347,6 +363,8 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
                 value={text}
                 onChange={setText}
                 slashCommands={slashCommands}
+                stageOverlay={<PixelMascot />}
+                reserveExpandedHeight
                 trailingActions={<SkillPicker value={skillMode} onChange={setSkillMode} />}
                 modelLeading={
                   reasoningCapable ? (

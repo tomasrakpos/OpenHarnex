@@ -1,11 +1,14 @@
 // Reusable UI primitive prompt-composer; adjust its default appearance and behavior here.
 import * as React from "react";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { ArrowUp, ChevronDown, Coins, Cpu, Loader2, Paperclip, Route } from "lucide-react";
 import { OpenHarnexModelIcon } from "@/components/Logo";
 import { LiquidGlass } from "@/components/ui/apple-tahoe-liquid-glass-button";
 import { GlassButton } from "@/components/ui/glass-button";
 import { MorphMenu, type MorphMenuItem } from "@/components/ui/morph-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SORT_CLOSE_EASE, SORT_OPEN_EASE } from "@/lib/sortMenuMotion";
+import { preloadChatSurfaces } from "@/lib/preload";
 import { useJellyStretch } from "@/lib/useJellyStretch";
 import type { Tier } from "@/lib/types";
 import { SLASH_BUILTINS, filterSlashCommands, type SlashCommand } from "@/lib/slashCommands";
@@ -137,6 +140,16 @@ export interface PromptComposerProps {
    * (e.g. the reasoning / intelligence level picker).
    */
   modelLeading?: React.ReactNode;
+  /**
+   * Optional decorative overlay anchored to `.ppc-stage` (e.g. Lobby's
+   * `PixelMascot`) so it rides with the composer rim as it opens and closes.
+   */
+  stageOverlay?: React.ReactNode;
+  /**
+   * Reserve the expanded idle height on the outer wrapper so vertically
+   * centered parents (like the Lobby hero) do not shift when the pill opens.
+   */
+  reserveExpandedHeight?: boolean;
   disabled?: boolean;
   labels?: {
     form?: string;
@@ -270,6 +283,45 @@ export function appNameFrom(prompt: string) {
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
+const COMPOSER_SPRING = {
+  type: "spring",
+  stiffness: 420,
+  damping: 34,
+} as const;
+
+const INSTANT_TRANSITION = { duration: 0 } as const;
+
+export interface ComposerExpansionState {
+  phase: "idle" | "building" | "done";
+  streaming: boolean;
+  hasContent: boolean;
+  menuOpen: boolean;
+  slashOpen: boolean;
+  childPopupOpen: boolean;
+  justSubmitted: boolean;
+  draggingFiles: boolean;
+  disabled: boolean;
+  hovered: boolean;
+  focused: boolean;
+  touchOpen: boolean;
+  focusWithinKeyboard: boolean;
+}
+
+export function shouldExpandComposer(state: ComposerExpansionState): boolean {
+  return (
+    state.phase !== "idle" ||
+    state.streaming ||
+    state.hasContent ||
+    state.menuOpen ||
+    state.slashOpen ||
+    state.childPopupOpen ||
+    state.justSubmitted ||
+    state.draggingFiles ||
+    (!state.disabled &&
+      (state.hovered || state.focused || state.touchOpen || state.focusWithinKeyboard))
+  );
+}
+
 function useReducedMotion() {
   const [reduced, setReduced] = React.useState(false);
   useIsoLayoutEffect(() => {
@@ -281,6 +333,29 @@ function useReducedMotion() {
     return () => mq.removeEventListener("change", on);
   }, []);
   return reduced;
+}
+
+function useCompactViewport() {
+  const [compact, setCompact] = React.useState(
+    () => typeof window !== "undefined" && window.innerWidth <= 760,
+  );
+  useIsoLayoutEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia("(max-width: 760px)");
+    const on = () => setCompact(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return compact;
+}
+
+function useInert<T extends HTMLElement>(ref: React.RefObject<T | null>, inert: boolean) {
+  useIsoLayoutEffect(() => {
+    const el = ref.current as (T & { inert?: boolean }) | null;
+    if (!el) return;
+    el.inert = inert;
+  }, [ref, inert]);
 }
 
 /**
@@ -347,22 +422,31 @@ export default function PromptComposer({
   leadingActions,
   trailingActions,
   modelLeading,
+  stageOverlay,
+  reserveExpandedHeight = false,
   disabled = false,
   labels,
   onSubmit,
   className,
 }: PromptComposerProps) {
   const reduced = useReducedMotion();
+  const compactViewport = useCompactViewport();
   const dark = useDocumentDark();
   const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const tone = ACCENTS[accent] || ACCENTS.app;
 
+  const stageRef = React.useRef(null as HTMLDivElement | null);
   const cardRef = React.useRef(null as HTMLFormElement | null);
   const inputRef = React.useRef(null as HTMLTextAreaElement | null);
   const fileRef = React.useRef(null as HTMLInputElement | null);
+  const leadingExtraRef = React.useRef(null as HTMLDivElement | null);
+  const startExtraRef = React.useRef(null as HTMLDivElement | null);
+  const endExtraRef = React.useRef(null as HTMLDivElement | null);
   const sendJellyRef = useJellyStretch<HTMLButtonElement>();
   const prevHeight = React.useRef(0);
   const buildTimers = React.useRef<number[]>([]);
+  const submitHoldTimer = React.useRef<number | null>(null);
+  const lastPointerTypeRef = React.useRef<string>("mouse");
 
   const [internalPrompt, setInternalPrompt] = React.useState("");
   const prompt = value ?? internalPrompt;
@@ -381,6 +465,12 @@ export default function PromptComposer({
   const [built, setBuilt] = React.useState({ name: "", platform: "", prompt: "" });
   const [typed, setTyped] = React.useState("");
   const [focused, setFocused] = React.useState(false);
+  const [hovered, setHovered] = React.useState(false);
+  const [touchOpen, setTouchOpen] = React.useState(false);
+  const [focusWithinKeyboard, setFocusWithinKeyboard] = React.useState(false);
+  const [childPopupOpen, setChildPopupOpen] = React.useState(false);
+  const [justSubmitted, setJustSubmitted] = React.useState(false);
+  const [draggingFiles, setDraggingFiles] = React.useState(false);
   const [nudge, setNudge] = React.useState(false);
 
   const slashMatch = React.useMemo(() => /^\/([^\s/]*)$/.exec(prompt), [prompt]);
@@ -441,19 +531,91 @@ export default function PromptComposer({
     if (focusSignal > 0 && phase === "idle") inputRef.current?.focus({ preventScroll: true });
   }, [focusSignal, phase]);
 
+  // Track open state of any inner MorphMenu / popover trigger rendered inside `.ppc-card`
+  // (e.g. SkillPicker, IntelligencePicker, Model selector) so moving the pointer
+  // into a portaled menu never collapses the composer underneath it.
+  React.useEffect(() => {
+    const card = cardRef.current;
+    if (!card || typeof MutationObserver === "undefined") return;
+    const sync = () => {
+      setChildPopupOpen(
+        Boolean(card.querySelector('[aria-expanded="true"], [data-state="open"]')),
+      );
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(card, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-expanded", "data-state"],
+    });
+    return () => observer.disconnect();
+  }, [phase]);
+
+  // Dismiss touch-triggered expansion when tapping outside the composer & portaled menus.
+  React.useEffect(() => {
+    if (!touchOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target) return;
+      if (stageRef.current?.contains(target)) return;
+      if (
+        target.closest(
+          '[data-morph-menu], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
+        )
+      ) {
+        return;
+      }
+      setTouchOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [touchOpen]);
+
+  React.useEffect(() => {
+    return () => {
+      if (submitHoldTimer.current !== null) window.clearTimeout(submitHoldTimer.current);
+    };
+  }, []);
+
+  const hasContent = prompt.length > 0 || attachments.length > 0 || attachPending;
+  const expanded = shouldExpandComposer({
+    phase,
+    streaming,
+    hasContent,
+    menuOpen,
+    slashOpen,
+    childPopupOpen,
+    justSubmitted,
+    draggingFiles,
+    disabled,
+    hovered,
+    focused,
+    touchOpen,
+    focusWithinKeyboard,
+  });
+
+  useInert(leadingExtraRef, !expanded);
+  useInert(startExtraRef, !expanded);
+  useInert(endExtraRef, !expanded);
+
   /*
-   * Compact auto-grow: one line at rest, grows with the content up to 200px,
-   * then scrolls internally. `field-sizing` alone is not enough because
-   * Safari does not support it yet, so the height is measured here.
+   * Compact auto-grow: single 24px line in the collapsed pill; when expanded,
+   * grows with the content up to 200px, then scrolls internally.
    */
   useIsoLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    if (!expanded) {
+      el.style.height = "24px";
+      el.style.overflowY = "hidden";
+      return;
+    }
     el.style.height = "auto";
     const next = Math.min(el.scrollHeight, 200);
     el.style.height = `${next}px`;
     el.style.overflowY = el.scrollHeight > 200 ? "auto" : "hidden";
-  }, [prompt, phase, disabled]);
+  }, [prompt, phase, disabled, expanded]);
 
   const chooseModel = (index: number) => {
     const model = models[index];
@@ -473,6 +635,12 @@ export default function PromptComposer({
       inputRef.current?.focus();
       return;
     }
+    if (submitHoldTimer.current !== null) window.clearTimeout(submitHoldTimer.current);
+    setJustSubmitted(true);
+    submitHoldTimer.current = window.setTimeout(() => {
+      submitHoldTimer.current = null;
+      setJustSubmitted(false);
+    }, 950);
     onSubmit?.({
       prompt: text,
       modelId: selectedModel.id,
@@ -716,252 +884,512 @@ export default function PromptComposer({
     });
   }, [models, modelNotes, selectedIndex, fa, freeLabel, paidLabel, routerLabel]);
 
+  const springTransition = reduced ? INSTANT_TRANSITION : COMPOSER_SPRING;
+  const stageRadius = expanded ? (compactViewport ? 20 : 22) : 24;
+
   return (
-    <div className={"ppc-root" + (className ? " " + className : "")} style={style}>
+    <div
+      className={"ppc-root" + (className ? " " + className : "")}
+      data-expanded={expanded ? "true" : "false"}
+      data-reserve-height={reserveExpandedHeight && phase === "idle" ? "true" : "false"}
+      style={style}
+    >
       <style>{PPC_CSS}</style>
-      <div className="ppc-stage">
-        <LiquidGlass
-          className="ppc-glass absolute inset-0 z-0 pointer-events-none rounded-[22px]"
-          style={{ borderRadius: 22 }}
-          aria-hidden="true"
-          material="clear"
-          appearance={dark ? "dark" : "light"}
-          refraction={32}
-          bezel={32}
-          blur={2}
-          saturation={1.4}
-          brightness={1.05}
-          dispersion={0}
-          fallbackBlur={10}
-          mode="auto"
-          interactive={false}
-          motion="full"
-          fluid={false}
-        />
-        <form
-          ref={cardRef}
-          className="ppc-card"
-          data-phase={phase}
-          data-nudge={nudge ? "true" : "false"}
-          onSubmit={submit}
-          aria-label={labels?.form ?? "Prompt"}
+      <LayoutGroup id={"ppc-" + uid}>
+        <motion.div
+          ref={stageRef}
+          className="ppc-stage"
+          data-expanded={expanded ? "true" : "false"}
+          layout
+          transition={springTransition}
+          style={{ borderRadius: stageRadius }}
+          onPointerEnter={(e) => {
+            void preloadChatSurfaces();
+            if (!disabled && e.pointerType === "mouse") setHovered(true);
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") setHovered(false);
+          }}
+          onPointerDown={(e) => {
+            lastPointerTypeRef.current = e.pointerType || "mouse";
+          }}
+          onDragEnter={() => {
+            if (!disabled) setDraggingFiles(true);
+          }}
+          onDragOver={(e) => {
+            if (!disabled && e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              setDraggingFiles(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (!next || !stageRef.current?.contains(next)) {
+              setDraggingFiles(false);
+            }
+          }}
+          onDrop={(e) => {
+            setDraggingFiles(false);
+            if (disabled) return;
+            const dropped = Array.from(e.dataTransfer?.files || []);
+            if (dropped.length > 0) {
+              e.preventDefault();
+              void onAttach?.(dropped);
+            }
+          }}
         >
-        {phase === "idle" && (
-          <>
-            <div
-              className="ppc-field ppc-enter"
-              onClick={() => {
-                if (!disabled) inputRef.current?.focus();
-              }}
+          {stageOverlay ? (
+            <motion.div
+              className="ppc-stage-overlay"
+              layout="position"
+              transition={springTransition}
             >
-              {slashOpen && (
-                <div className="ppc-slash" role="listbox" aria-label="Slash commands">
-                  {slashItems.slice(0, 8).map((cmd, i) => (
-                    <button
-                      key={(cmd.custom ? "custom:" : "") + cmd.name}
-                      type="button"
-                      role="option"
-                      aria-selected={i === slashIndex}
-                      className="ppc-slash-item"
-                      onMouseEnter={() => setSlashIndex(i)}
-                      onClick={() => pickSlash(cmd)}
-                    >
-                      <span className="ppc-slash-name" dir="auto">/{cmd.name}</span>
-                      <span className="ppc-slash-desc" dir="auto">
-                        {slashFa ? cmd.description.fa : cmd.description.en}
-                      </span>
-                      {cmd.custom && <span className="ppc-slash-badge">custom</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <label htmlFor={ids.input} className="ppc-sr">
-                {labels?.input ?? "Describe what you want to explore"}
-              </label>
-              <textarea
-                ref={inputRef}
-                id={ids.input}
-                className="ppc-input"
-                rows={1}
-                dir="auto"
-                maxLength={32_000}
-                value={prompt}
-                disabled={disabled}
-                onChange={(e) => updatePrompt(e.target.value)}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                onKeyDown={(e) => {
-                  if (slashOpen) {
-                    if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      setSlashIndex((i) => (i + 1) % slashItems.length);
-                      return;
-                    }
-                    if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
-                      return;
-                    }
-                    if (e.key === "Enter" || e.key === "Tab") {
-                      e.preventDefault();
-                      const cmd = slashItems[Math.min(slashIndex, slashItems.length - 1)];
-                      if (cmd) pickSlash(cmd);
-                      return;
-                    }
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      setSlashDismissed(true);
-                      return;
-                    }
-                  }
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
-                }}
-              />
-              {empty && (
-                <span className="ppc-ph" aria-hidden="true" dir="auto">
-                  {focused || prompts.length === 0 ? placeholder : typed}
-                  {!focused && prompts.length > 0 && <i className="ppc-caret" />}
-                </span>
-              )}
-            </div>
-
-            {attachments.length > 0 && (
-              <ul className="ppc-files ppc-enter" aria-label={labels?.files ?? "Attached files"}>
-                {attachments.map((file) => (
-                  <li key={file.id} className="ppc-file">
-                    <PixelIcon name="clip" />
-                    <span title={file.name}>{file.name}</span>
-                    <button
-                      type="button"
-                      aria-label={(labels?.remove ?? "Remove") + " " + file.name}
-                      onClick={() => onRemoveAttachment?.(file.id)}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <div className="ppc-tools ppc-enter">
-              <div className="ppc-left">
-                {leadingActions}
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <GlassButton
-                      variant="icon"
-                      aria-label={labels?.attach ?? "Attach files"}
-                      aria-busy={attachPending || undefined}
-                      onClick={() => fileRef.current?.click()}
-                    >
-                      {attachPending ? (
-                        <Loader2 size={14} strokeWidth={1.75} className="ppc-spin" aria-hidden="true" />
-                      ) : (
-                        <Paperclip size={14} strokeWidth={1.75} aria-hidden="true" />
-                      )}
-                    </GlassButton>
-                  </TooltipTrigger>
-                  <TooltipContent>{labels?.attach ?? "Attach files"}</TooltipContent>
-                </Tooltip>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  accept="image/*,video/*,application/pdf,text/*,.md,.json,.csv,.yaml,.yml,.ts,.tsx,.js,.jsx,.py,.css,.html,.sql,.log"
-                  className="ppc-sr"
-                  tabIndex={-1}
-                  onChange={handleFiles}
-                />
-
-                {trailingActions ? (
-                  <>
-                    <span className="ppc-sep" aria-hidden="true" />
-                    {trailingActions}
-                  </>
-                ) : null}
-
-                {showPlatforms && (
-                  <div className="ppc-chips" role="radiogroup" aria-label={labels?.platforms ?? "What are you building?"}>
-                    {platforms.map((p, i) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        role="radio"
-                        aria-checked={platform === i}
-                        className="ppc-chip"
-                        onClick={() => setPlatform(i)}
-                      >
-                        <PixelIcon name={p.icon} />
-                        <span>{p.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="ppc-right">
-                {modelLeading}
-                <div className="ppc-model-wrap">
-                  <MorphMenu
-                    open={menuOpen}
-                    onOpenChange={setMenuOpen}
-                    items={modelItems}
-                    label={labels?.model ?? "Model"}
-                    align="end"
-                    width={316}
-                    trigger={(props) => (
-                      <GlassButton
-                        {...props}
-                        variant="pill"
-                        wrapClassName="ppc-model"
-                        aria-label={labels?.model ?? "Model"}
-                        disabled={models.length === 0}
-                      >
-                        {selectedModel?.isRouter ? (
-                          <Route size={14} strokeWidth={1.75} className="ppc-pill-ic" aria-hidden="true" />
-                        ) : selectedModel?.isNativeBrand ? (
-                          <OpenHarnexModelIcon size={15} variant="mark" className="ppc-pill-ic" />
-                        ) : (
-                          <Cpu size={14} strokeWidth={1.75} className="ppc-pill-ic" aria-hidden="true" />
-                        )}
-                        <span className="ppc-model-name" dir="auto">{selectedModel?.label ?? "—"}</span>
-                        {selectedModel?.isRouter ? (
-                          <span className="inline-flex shrink-0 items-center rounded-full border border-[color-mix(in_oklab,var(--primary)_40%,transparent)] bg-[var(--primary-soft)] px-1.5 py-[1px] text-[9px] font-semibold leading-tight text-[var(--primary)]">
-                            {routerLabel}
-                          </span>
-                        ) : selectedModel?.userAdded && selectedModel.tier === "paid" ? (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[color-mix(in_oklab,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-1.5 py-[1px] text-[9px] font-semibold leading-tight text-[var(--warning)]">
-                            <Coins className="size-2.5" aria-hidden="true" />
-                            {paidLabel}
-                          </span>
-                        ) : null}
-                        <ChevronDown size={12} strokeWidth={1.8} className="ppc-chev" aria-hidden="true" />
-                      </GlassButton>
-                    )}
-                  />
-                </div>
-
-                <button
-                  ref={sendJellyRef}
-                  type={streaming ? "button" : "submit"}
-                  className="ppc-send"
-                  data-mode={streaming ? "stop" : "send"}
-                  data-ready={ready ? "true" : "false"}
-                  aria-label={streaming ? (stopLabel ?? "Stop generating") : (labels?.send ?? "Send")}
-                  disabled={!streaming && !canSend}
-                  onClick={streaming ? onStop : undefined}
+              {stageOverlay}
+            </motion.div>
+          ) : null}
+          <LiquidGlass
+            className="ppc-glass absolute inset-0 z-0 pointer-events-none"
+            style={{ borderRadius: stageRadius }}
+            aria-hidden="true"
+            material="clear"
+            appearance={dark ? "dark" : "light"}
+            refraction={32}
+            bezel={32}
+            blur={2}
+            saturation={1.4}
+            brightness={1.05}
+            dispersion={0}
+            fallbackBlur={10}
+            mode="auto"
+            interactive={false}
+            motion="full"
+            fluid={false}
+          />
+          <form
+            ref={cardRef}
+            className="ppc-card"
+            data-phase={phase}
+            data-expanded={expanded ? "true" : "false"}
+            data-has-files={attachments.length > 0 ? "true" : "false"}
+            data-nudge={nudge ? "true" : "false"}
+            onSubmit={submit}
+            aria-label={labels?.form ?? "Prompt"}
+            onFocusCapture={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target && target !== inputRef.current && target.matches?.(":focus-visible")) {
+                setFocusWithinKeyboard(true);
+              }
+            }}
+            onBlurCapture={(e) => {
+              const next = e.relatedTarget as Node | null;
+              if (!next || !cardRef.current?.contains(next)) {
+                setFocusWithinKeyboard(false);
+              }
+            }}
+            onClickCapture={() => {
+              if (!disabled && lastPointerTypeRef.current !== "mouse") {
+                setTouchOpen(true);
+              }
+            }}
+            onClick={(e) => {
+              if (disabled || phase !== "idle") return;
+              const target = e.target as HTMLElement | null;
+              if (!target) return;
+              if (
+                target.closest(
+                  'button:not(:disabled), input, textarea, a, [role="menu"], [role="listbox"], [data-morph-trigger]',
+                )
+              ) {
+                return;
+              }
+              if (!expanded) setTouchOpen(true);
+              inputRef.current?.focus();
+            }}
+          >
+            {phase === "idle" && (
+              <>
+                <motion.div
+                  className="ppc-field ppc-enter"
+                  layout="position"
+                  transition={springTransition}
+                  onClick={() => {
+                    if (!disabled) inputRef.current?.focus();
+                  }}
                 >
-                  {streaming ? (
-                    <span className="ppc-stop-mark" aria-hidden="true" />
-                  ) : (
-                    <ArrowUp strokeWidth={2.2} aria-hidden="true" />
+                  <AnimatePresence>
+                    {slashOpen && (
+                      <motion.div
+                        key="ppc-slash"
+                        className="ppc-slash"
+                        role="listbox"
+                        aria-label="Slash commands"
+                        style={{ transformOrigin: "bottom left" }}
+                        initial={reduced ? { opacity: 0 } : { opacity: 0, scaleX: 0.56, scaleY: 0.24 }}
+                        animate={
+                          reduced
+                            ? { opacity: 1 }
+                            : {
+                                opacity: 1,
+                                scaleX: 1,
+                                scaleY: 1,
+                                transition: {
+                                  scaleX: { duration: 0.3, ease: SORT_OPEN_EASE },
+                                  scaleY: { duration: 0.21, ease: SORT_OPEN_EASE },
+                                  opacity: { duration: 0.065, ease: "easeOut" },
+                                },
+                              }
+                        }
+                        exit={
+                          reduced
+                            ? { opacity: 0 }
+                            : {
+                                opacity: 0,
+                                scaleX: 0.56,
+                                scaleY: 0.24,
+                                transition: {
+                                  scaleX: { duration: 0.18, ease: SORT_CLOSE_EASE },
+                                  scaleY: { duration: 0.155, delay: 0.02, ease: SORT_CLOSE_EASE },
+                                  opacity: { duration: 0.065, delay: 0.115, ease: "easeOut" },
+                                },
+                              }
+                        }
+                      >
+                        {slashItems.slice(0, 8).map((cmd, i) => (
+                          <button
+                            key={(cmd.custom ? "custom:" : "") + cmd.name}
+                            type="button"
+                            role="option"
+                            aria-selected={i === slashIndex}
+                            className="ppc-slash-item"
+                            onMouseEnter={() => setSlashIndex(i)}
+                            onClick={() => pickSlash(cmd)}
+                          >
+                            <span className="ppc-slash-name" dir="auto">/{cmd.name}</span>
+                            <span className="ppc-slash-desc" dir="auto">
+                              {slashFa ? cmd.description.fa : cmd.description.en}
+                            </span>
+                            {cmd.custom && <span className="ppc-slash-badge">custom</span>}
+                          </button>
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                  <label htmlFor={ids.input} className="ppc-sr">
+                    {labels?.input ?? "Describe what you want to explore"}
+                  </label>
+                  <textarea
+                    ref={inputRef}
+                    id={ids.input}
+                    className="ppc-input"
+                    rows={1}
+                    dir="auto"
+                    maxLength={32_000}
+                    value={prompt}
+                    disabled={disabled}
+                    onChange={(e) => updatePrompt(e.target.value)}
+                    onPointerEnter={() => void preloadChatSurfaces()}
+                    onFocus={() => {
+                      setFocused(true);
+                      void preloadChatSurfaces();
+                    }}
+                    onBlur={() => setFocused(false)}
+                    onKeyDown={(e) => {
+                      if (slashOpen) {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          setSlashIndex((i) => (i + 1) % slashItems.length);
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === "Tab") {
+                          e.preventDefault();
+                          const cmd = slashItems[Math.min(slashIndex, slashItems.length - 1)];
+                          if (cmd) pickSlash(cmd);
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setSlashDismissed(true);
+                          return;
+                        }
+                      }
+                      if (e.key === "Escape" && !prompt) {
+                        e.preventDefault();
+                        setTouchOpen(false);
+                        setFocusWithinKeyboard(false);
+                        inputRef.current?.blur();
+                        return;
+                      }
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
+                    }}
+                  />
+                  {empty && (
+                    <span className="ppc-ph" aria-hidden="true" dir="auto">
+                      {focused || prompts.length === 0 ? placeholder : typed}
+                      {!focused && prompts.length > 0 && <i className="ppc-caret" />}
+                    </span>
                   )}
-                </button>
-              </div>
-            </div>
-          </>
-        )}
+                </motion.div>
+
+                {attachments.length > 0 && (
+                  <motion.ul
+                    className="ppc-files ppc-enter"
+                    aria-label={labels?.files ?? "Attached files"}
+                    layout="position"
+                    transition={springTransition}
+                  >
+                    {attachments.map((file) => (
+                      <li key={file.id} className="ppc-file">
+                        <PixelIcon name="clip" />
+                        <span title={file.name}>{file.name}</span>
+                        <button
+                          type="button"
+                          aria-label={(labels?.remove ?? "Remove") + " " + file.name}
+                          onClick={() => onRemoveAttachment?.(file.id)}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </motion.ul>
+                )}
+
+                <div className="ppc-left ppc-enter" data-expanded={expanded ? "true" : "false"}>
+                  {leadingActions ? (
+                    <motion.div
+                      ref={leadingExtraRef}
+                      className="ppc-extra ppc-extra-leading"
+                      data-expanded={expanded ? "true" : "false"}
+                      aria-hidden={!expanded || undefined}
+                      layout="position"
+                      transition={springTransition}
+                    >
+                      <motion.div
+                        className="ppc-extra-inner"
+                        initial={false}
+                        animate={
+                          expanded
+                            ? {
+                                opacity: 1,
+                                filter: "blur(0px)",
+                                transitionEnd: { filter: "none" },
+                              }
+                            : { opacity: 0, filter: "blur(4px)" }
+                        }
+                        transition={
+                          reduced
+                            ? INSTANT_TRANSITION
+                            : expanded
+                              ? { duration: 0.34, delay: 0.06, ease: [0.22, 1, 0.36, 1] }
+                              : { duration: 0.11, ease: [0.4, 0, 1, 1] }
+                        }
+                      >
+                        {leadingActions}
+                      </motion.div>
+                    </motion.div>
+                  ) : null}
+
+                  <motion.div
+                    className="ppc-attach-motion"
+                    layout="position"
+                    transition={springTransition}
+                  >
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <GlassButton
+                          variant="icon"
+                          aria-label={labels?.attach ?? "Attach files"}
+                          aria-busy={attachPending || undefined}
+                          onClick={() => {
+                            if (lastPointerTypeRef.current !== "mouse") setTouchOpen(true);
+                            fileRef.current?.click();
+                          }}
+                        >
+                          {attachPending ? (
+                            <Loader2 size={14} strokeWidth={1.75} className="ppc-spin" aria-hidden="true" />
+                          ) : (
+                            <Paperclip size={14} strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                        </GlassButton>
+                      </TooltipTrigger>
+                      <TooltipContent>{labels?.attach ?? "Attach files"}</TooltipContent>
+                    </Tooltip>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      multiple
+                      accept="image/*,video/*,application/pdf,text/*,.md,.json,.csv,.yaml,.yml,.ts,.tsx,.js,.jsx,.py,.css,.html,.sql,.log"
+                      className="ppc-sr"
+                      tabIndex={-1}
+                      onChange={handleFiles}
+                    />
+                  </motion.div>
+
+                  {trailingActions || showPlatforms ? (
+                    <motion.div
+                      ref={startExtraRef}
+                      className="ppc-extra ppc-extra-start"
+                      data-expanded={expanded ? "true" : "false"}
+                      aria-hidden={!expanded || undefined}
+                      layout="position"
+                      transition={springTransition}
+                    >
+                      <motion.div
+                        className="ppc-extra-inner"
+                        initial={false}
+                        animate={
+                          expanded
+                            ? {
+                                opacity: 1,
+                                filter: "blur(0px)",
+                                transitionEnd: { filter: "none" },
+                              }
+                            : { opacity: 0, filter: "blur(4px)" }
+                        }
+                        transition={
+                          reduced
+                            ? INSTANT_TRANSITION
+                            : expanded
+                              ? { duration: 0.35, delay: 0.08, ease: [0.22, 1, 0.36, 1] }
+                              : { duration: 0.11, ease: [0.4, 0, 1, 1] }
+                        }
+                      >
+                        {trailingActions ? (
+                          <>
+                            <span className="ppc-sep" aria-hidden="true" />
+                            {trailingActions}
+                          </>
+                        ) : null}
+
+                        {showPlatforms && (
+                          <div className="ppc-chips" role="radiogroup" aria-label={labels?.platforms ?? "What are you building?"}>
+                            {platforms.map((p, i) => (
+                              <button
+                                key={p.label}
+                                type="button"
+                                role="radio"
+                                aria-checked={platform === i}
+                                className="ppc-chip"
+                                onClick={() => setPlatform(i)}
+                              >
+                                <PixelIcon name={p.icon} />
+                                <span>{p.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </motion.div>
+                    </motion.div>
+                  ) : null}
+                </div>
+
+                <div className="ppc-right ppc-enter" data-expanded={expanded ? "true" : "false"}>
+                  <motion.div
+                    ref={endExtraRef}
+                    className="ppc-extra ppc-extra-end"
+                    data-expanded={expanded ? "true" : "false"}
+                    aria-hidden={!expanded || undefined}
+                    layout="position"
+                    transition={springTransition}
+                  >
+                    <motion.div
+                      className="ppc-extra-inner"
+                      initial={false}
+                      animate={
+                        expanded
+                          ? {
+                              opacity: 1,
+                              filter: "blur(0px)",
+                              transitionEnd: { filter: "none" },
+                            }
+                          : { opacity: 0, filter: "blur(4px)" }
+                      }
+                      transition={
+                        reduced
+                          ? INSTANT_TRANSITION
+                          : expanded
+                            ? { duration: 0.35, delay: 0.11, ease: [0.22, 1, 0.36, 1] }
+                            : { duration: 0.11, ease: [0.4, 0, 1, 1] }
+                      }
+                    >
+                      {modelLeading}
+                      <div className="ppc-model-wrap">
+                        <MorphMenu
+                          open={menuOpen}
+                          onOpenChange={setMenuOpen}
+                          items={modelItems}
+                          label={labels?.model ?? "Model"}
+                          align="end"
+                          width={316}
+                          trigger={(props) => (
+                            <GlassButton
+                              {...props}
+                              variant="pill"
+                              wrapClassName="ppc-model"
+                              aria-label={labels?.model ?? "Model"}
+                              disabled={models.length === 0}
+                            >
+                              {selectedModel?.isRouter ? (
+                                <Route size={14} strokeWidth={1.75} className="ppc-pill-ic" aria-hidden="true" />
+                              ) : selectedModel?.isNativeBrand ? (
+                                <OpenHarnexModelIcon size={15} variant="mark" className="ppc-pill-ic" />
+                              ) : (
+                                <Cpu size={14} strokeWidth={1.75} className="ppc-pill-ic" aria-hidden="true" />
+                              )}
+                              <span className="ppc-model-name" dir="auto">{selectedModel?.label ?? "—"}</span>
+                              {selectedModel?.isRouter ? (
+                                <span className="inline-flex shrink-0 items-center rounded-full border border-[color-mix(in_oklab,var(--primary)_40%,transparent)] bg-[var(--primary-soft)] px-1.5 py-[1px] text-[9px] font-semibold leading-tight text-[var(--primary)]">
+                                  {routerLabel}
+                                </span>
+                              ) : selectedModel?.userAdded && selectedModel.tier === "paid" ? (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[color-mix(in_oklab,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-1.5 py-[1px] text-[9px] font-semibold leading-tight text-[var(--warning)]">
+                                  <Coins className="size-2.5" aria-hidden="true" />
+                                  {paidLabel}
+                                </span>
+                              ) : null}
+                              <ChevronDown size={12} strokeWidth={1.8} className="ppc-chev" aria-hidden="true" />
+                            </GlassButton>
+                          )}
+                        />
+                      </div>
+                    </motion.div>
+                  </motion.div>
+
+                  <motion.div
+                    className="ppc-send-motion"
+                    layout="position"
+                    transition={springTransition}
+                    onClick={() => {
+                      if (!expanded && !disabled) {
+                        setTouchOpen(true);
+                        inputRef.current?.focus();
+                      }
+                    }}
+                  >
+                    <button
+                      ref={sendJellyRef}
+                      type={streaming ? "button" : "submit"}
+                      className="ppc-send"
+                      data-mode={streaming ? "stop" : "send"}
+                      data-ready={ready ? "true" : "false"}
+                      aria-label={streaming ? (stopLabel ?? "Stop generating") : (labels?.send ?? "Send")}
+                      disabled={!streaming && !canSend}
+                      onClick={streaming ? onStop : undefined}
+                    >
+                      {streaming ? (
+                        <span className="ppc-stop-mark" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp strokeWidth={2.2} aria-hidden="true" />
+                      )}
+                    </button>
+                  </motion.div>
+                </div>
+              </>
+            )}
 
         {phase === "building" && (
           <div className="ppc-build" role="status" aria-live="polite">
@@ -1042,7 +1470,8 @@ export default function PromptComposer({
           </div>
         )}
       </form>
-      </div>
+        </motion.div>
+      </LayoutGroup>
       {hint && (
         <div className="ppc-foot ppc-foot-solo">
           <p className="ppc-hint">
@@ -1082,6 +1511,14 @@ const PPC_CSS = `
   -webkit-font-smoothing:antialiased;
   text-align:start;
   line-height:1.5;
+  flex-shrink:0;
+  pointer-events:none;
+  touch-action:pan-y;
+  overscroll-behavior:contain;
+}
+.ppc-root[data-reserve-height="true"]{
+  min-height:132px;
+  justify-content:center;
 }
 .ppc-root :where(svg){display:block;max-width:none}
 .ppc-root :where(button){font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -1093,7 +1530,31 @@ const PPC_CSS = `
 .ppc-icon{fill:currentColor}
 .ppc-spacer{flex:1}
 
-.ppc-stage{position:relative;width:100%}
+.ppc-stage{
+  position:relative;
+  width:100%;
+  border-radius:22px;
+  pointer-events:auto;
+}
+.ppc-stage[data-expanded="false"]{
+  width:min(420px,100%);
+  border-radius:24px;
+}
+.ppc-stage-overlay{
+  position:absolute;
+  left:26px;
+  bottom:calc(100% - 6px);
+  width:48px;
+  height:32px;
+  pointer-events:none;
+  z-index:2;
+}
+.ppc-stage-overlay > .pix-mascot{
+  position:relative;
+  left:0;
+  bottom:auto;
+  width:100%;
+}
 /*
  * Apple Tahoe liquid glass (real refraction via backdrop-filter). It sits
  * behind the form so the lens samples the page (WarpGradient) rather than the
@@ -1101,17 +1562,44 @@ const PPC_CSS = `
  */
 .ppc-glass{
   position:absolute;inset:0;z-index:0;pointer-events:none;
-  border-radius:22px;
+  border-radius:inherit;
 }
 .ppc-card{
   position:relative;
   z-index:1;
   width:100%;
-  border-radius:22px;
+  border-radius:inherit;
   padding:15px 14px 12px;
   background:transparent;
   box-shadow:none;
   transition:box-shadow .35s ease;
+}
+.ppc-card[data-phase="idle"][data-expanded="true"]{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:
+    "input input"
+    "start end";
+  align-items:center;
+  column-gap:8px;
+  row-gap:0;
+}
+.ppc-card[data-phase="idle"][data-expanded="true"][data-has-files="true"]{
+  grid-template-areas:
+    "input input"
+    "files files"
+    "start end";
+}
+.ppc-card[data-phase="idle"][data-expanded="false"]{
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  grid-template-areas:"start input end";
+  align-items:center;
+  column-gap:8px;
+  row-gap:0;
+  padding-block:7px;
+  padding-inline:8px 7px;
+  cursor:text;
 }
 .ppc-card:focus-within{
   box-shadow:0 0 0 4px color-mix(in oklab,var(--primary) 10%,transparent);
@@ -1125,11 +1613,24 @@ const PPC_CSS = `
 }
 .ppc-card[data-nudge="true"]{animation:ppc-nudge .45s cubic-bezier(.36,.07,.19,.97)}
 @keyframes ppc-nudge{20%{transform:translateX(-7px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(2px)}}
-.ppc-field{position:relative;padding:2px 4px 12px;cursor:text}
+.ppc-field{grid-area:input;position:relative;min-width:0;padding:2px 4px 12px;cursor:text}
+.ppc-card[data-expanded="false"] .ppc-field{
+  padding:0 2px;
+  min-height:34px;
+  display:flex;
+  align-items:center;
+}
 .ppc-input{
   display:block;width:100%;min-height:46px;max-height:220px;resize:none;border:0;outline:0;background:transparent;
   color:var(--ppc-fg);font:inherit;font-size:15px;line-height:1.55;letter-spacing:.005em;padding:0 2px;
-  overflow-y:hidden;scrollbar-width:thin;
+  overflow-y:hidden;scrollbar-width:thin;touch-action:pan-y;overscroll-behavior:contain;
+}
+.ppc-card[data-expanded="false"] .ppc-input{
+  min-height:24px;
+  height:24px;
+  font-size:14.5px;
+  line-height:24px;
+  padding:0 2px;
 }
 .ppc-input:disabled{opacity:.55}
 .ppc-root .ppc-input:focus-visible{outline:none}
@@ -1143,13 +1644,21 @@ const PPC_CSS = `
   position:absolute;left:6px;right:6px;top:2px;font-size:15px;line-height:1.55;color:var(--ppc-faint);pointer-events:none;
   overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
 }
+.ppc-card[data-expanded="false"] .ppc-ph{
+  left:4px;
+  right:4px;
+  top:50%;
+  transform:translateY(-50%);
+  font-size:14.5px;
+  line-height:1.4;
+}
 .ppc-caret{
   display:inline-block;width:2px;height:1.05em;margin-inline-start:2px;vertical-align:-2px;
   background:var(--ppc-a2);animation:ppc-blink 1s steps(1) infinite;
 }
 @keyframes ppc-blink{50%{opacity:0}}
 
-.ppc-files{display:flex;flex-wrap:wrap;gap:6px;margin:0 2px 10px}
+.ppc-files{grid-area:files;display:flex;flex-wrap:wrap;gap:6px;margin:0 2px 10px}
 .ppc-file{
   display:inline-flex;align-items:center;gap:6px;height:28px;padding-inline:9px 6px;border-radius:9px;font-size:12px;
   color:var(--ppc-mute);background:var(--ppc-surface);box-shadow:inset 0 0 0 1px var(--ppc-line);max-width:220px;
@@ -1163,7 +1672,47 @@ const PPC_CSS = `
 .ppc-file button:hover{background:var(--ppc-hover);color:var(--ppc-fg)}
 
 .ppc-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;padding-top:4px}
-.ppc-left{display:flex;align-items:center;gap:7px;min-width:0;flex:0 1 auto}
+.ppc-left{grid-area:start;display:flex;align-items:center;gap:7px;min-width:0;margin-top:4px;padding-top:4px}
+.ppc-right{grid-area:end;display:flex;align-items:center;gap:7px;justify-self:end;min-width:0;margin-top:4px;padding-top:4px}
+.ppc-card[data-expanded="false"] .ppc-left,
+.ppc-card[data-expanded="false"] .ppc-right{
+  margin-top:0;
+  padding-top:0;
+  gap:0;
+}
+.ppc-attach-motion,.ppc-send-motion{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:none;
+}
+.ppc-extra{
+  display:inline-flex;
+  align-items:center;
+  flex:none;
+  min-width:0;
+}
+.ppc-extra-inner{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+  white-space:nowrap;
+}
+.ppc-extra[data-expanded="false"]{
+  position:absolute;
+  width:max-content;
+  pointer-events:none;
+  visibility:hidden;
+  transition:visibility 0s linear .12s;
+}
+.ppc-extra[data-expanded="true"]{
+  visibility:visible;
+  transition:visibility 0s linear 0s;
+}
+.ppc-extra-leading[data-expanded="false"]{inset-inline-start:8px;bottom:8px}
+.ppc-extra-start[data-expanded="false"]{inset-inline-start:48px;bottom:8px}
+.ppc-extra-end[data-expanded="false"]{inset-inline-end:49px;bottom:8px}
 .ppc-sep{width:1px;height:18px;flex:none;margin-inline:2px;background:color-mix(in oklab,var(--foreground) 12%,transparent);border-radius:1px}
 .ppc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-inline-start:2px}
 .ppc-chip{
@@ -1177,7 +1726,6 @@ const PPC_CSS = `
 .ppc-chip[aria-checked="true"] .ppc-icon{fill:var(--ppc-a2)}
 .ppc-chip:active{transform:scale(.96)}
 
-.ppc-right{display:flex;align-items:center;gap:7px;flex:none;margin-inline-start:auto;min-width:0}
 .ppc-model-wrap{display:inline-flex;align-items:center;position:relative;min-width:0}
 
 /* Unified toolbar control language: identical 34px height, 11px radius, 16px icons, subtle glass pill fill & shared ink */
@@ -1240,9 +1788,16 @@ const PPC_CSS = `
   box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 4px 16px var(--ppc-glow);
   transition:transform .2s cubic-bezier(.16,1,.3,1),filter .2s,opacity .2s;
 }
+.ppc-card[data-expanded="false"] .ppc-send{
+  width:34px;
+  height:34px;
+  margin-inline-start:0;
+}
 .ppc-send svg{width:17px;height:17px;color:var(--ppc-ink)}
+.ppc-card[data-expanded="false"] .ppc-send svg{width:16px;height:16px}
 .ppc-send[data-ready="false"]{filter:saturate(.35) brightness(.9);opacity:.55}
 .ppc-send:disabled{cursor:not-allowed}
+.ppc-card[data-expanded="false"] .ppc-send:disabled{cursor:pointer}
 .ppc-send:hover:not(:disabled):not([data-jelly-stretching="true"]){transform:scale(1.06)}
 .ppc-send:active:not(:disabled):not([data-jelly-stretching="true"]){transform:scale(.94)}
 .ppc-send[data-mode="stop"]{
@@ -1251,7 +1806,7 @@ const PPC_CSS = `
 }
 .ppc-stop-mark{width:10px;height:10px;border-radius:2.5px;background:#fff}
 
-.ppc-foot{display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ppc-foot{display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;pointer-events:auto}
 .ppc-foot-solo{justify-content:center}
 .ppc-foot-extra{display:flex;align-items:center;gap:2px;min-width:0}
 .ppc-tools-extra{flex:1;min-width:0}
@@ -1312,10 +1867,12 @@ const PPC_CSS = `
 .ppc-device-tabs i:first-child{background:var(--ppc-a2)}
 
 @media (max-width:760px){
-  .ppc-card{padding:12px 12px 10px;border-radius:20px}
-  .ppc-glass{border-radius:20px}
-  .ppc-field{padding:2px 2px 10px}
-  .ppc-input{min-height:42px}
+  .ppc-root[data-reserve-height="true"]{min-height:122px}
+  .ppc-stage[data-expanded="true"]{border-radius:20px}
+  .ppc-stage[data-expanded="false"]{width:min(320px,86%);border-radius:24px}
+  .ppc-card[data-expanded="true"]{padding:12px 12px 10px}
+  .ppc-card[data-expanded="true"] .ppc-field{padding:2px 2px 10px}
+  .ppc-card[data-expanded="true"] .ppc-input{min-height:42px}
   .ppc-done{grid-template-columns:1fr}
   .ppc-device{justify-self:center}
   .ppc-hint{display:none}
@@ -1324,8 +1881,9 @@ const PPC_CSS = `
   .ppc-chip{height:32px;padding-inline:8px 9px;font-size:12px}
   .ppc-input,.ppc-ph{font-size:14.5px}
   .ppc-tools{gap:5px}
-  .ppc-left{gap:5px}
-  .ppc-right{gap:5px}
+  .ppc-card[data-expanded="true"] .ppc-left,
+  .ppc-card[data-expanded="true"] .ppc-right,
+  .ppc-extra-inner{gap:5px}
   .ppc-action{width:32px;height:32px;border-radius:10px}
   .ppc-pill{height:32px;padding-inline:8px;border-radius:10px;font-size:12px;gap:5px}
   .ppc-model{max-width:128px}

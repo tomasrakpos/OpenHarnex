@@ -22,12 +22,16 @@ export async function flagInterruptedMessages(
   const flagged = messages.map((message) => {
     if (
       message.role === "assistant" &&
-      !message.stats &&
+      (!message.stats || message.status === "streaming" || message.status === "interrupted") &&
       !message.error &&
       message.id !== activeAssistantId
     ) {
       dirty = true;
-      return { ...message, error: { kind: "unknown" as ErrorKind, message: "error.interrupted" } };
+      return {
+        ...message,
+        status: "interrupted" as const,
+        error: { kind: "unknown" as ErrorKind, message: "error.interrupted" },
+      };
     }
     return message;
   });

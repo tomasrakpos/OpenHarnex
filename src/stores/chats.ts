@@ -12,6 +12,7 @@ import { streamChat } from "@/lib/chatClient";
 import { extractProjectFiles } from "@/lib/codefiles";
 import { flagInterruptedMessages } from "@/lib/interrupted";
 import { syncBeforeUnloadGuard } from "@/lib/streamGuard";
+import { createStreamSafetySanitizer, sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
 import { checkBackendPreviewIntent, streamServerChat } from "@/lib/serverChat";
 import { inferSkillFromMessages } from "@/lib/skillHeuristic";
 import {
@@ -31,7 +32,31 @@ import {
 } from "@/lib/modelRoutes";
 import { estimateMessages, estimateTokens, deriveTitle } from "@/lib/tokens";
 import { blobToBase64, processFile } from "@/lib/media";
-import { uid } from "@/lib/id";
+import { uid, uuidId } from "@/lib/id";
+import {
+  artifactToProjectVersion,
+  cloudDtoToArtifact,
+  cloudDtoToChat,
+  cloudDtoToMessage,
+  deleteCloudConversation,
+  fetchCloudConversationDetail,
+  patchCloudConversation,
+  sendCloudInterruptBeacon,
+  upsertCloudConversation,
+  upsertCloudMessage,
+} from "@/lib/cloudDb";
+import {
+  enrichChatInputsWithCodeState,
+  persistGeneratedArtifactVersion,
+  resolveLatestCodeState,
+} from "@/lib/iterativePayload";
+import { onUserSubmitStatus } from "@/lib/statusManager";
+import { currentAccessToken } from "@/lib/supabase";
+import {
+  navigateToConversation,
+  navigateToLobby,
+  parseChatIdFromPath,
+} from "@/lib/urlRouter";
 import {
   executeWithRouterFailover,
   ROUTER_MAX_FAILOVER_ATTEMPTS,
@@ -93,6 +118,13 @@ export interface StreamingState {
   content: string;
   reasoning: string;
   startedAt: number;
+  /**
+   * True ONLY when the active stream is billed against site signup credits
+   * (admin-panel catalog models, dev demo site models, or admin public routers).
+   * User-added BYOK providers and user BYOK routers set this to `false` so the
+   * credit gauge never drains optimistically during BYOK streaming.
+   */
+  consumesCredits?: boolean;
   skillId?: SkillId;
   skillSourcesCount?: number;
 }
@@ -103,8 +135,12 @@ interface ChatsState {
   messages: Message[];
   attachments: Attachment[];
   streaming: StreamingState | null;
+  /** Phase 7: Resettable per-prompt dynamic status message (never carries over stale text). */
+  statusMessage: string;
   loading: boolean;
   error: { kind: ErrorKind; message: string } | null;
+  setStatusMessage: (status: string) => void;
+  reset: () => void;
   load: () => Promise<void>;
   /**
    * Silent re-read after a background sync pull. Unlike `load()` it never
@@ -143,6 +179,7 @@ interface ChatsState {
 }
 
 let activeAbort: AbortController | null = null;
+let activeStreamAccessToken: string | null = null;
 
 // Progressive persistence: flush the in-flight assistant message to IndexedDB
 // every ~1s (and once more on pagehide) so a refresh or an accidental
@@ -451,18 +488,8 @@ const FENCED_BLOCK_RE = /```[^\n]*\n[\s\S]*?```/g;
  */
 async function autoVersionIfCode(chatId: string, messageId: string, content: string): Promise<void> {
   try {
-    const files = extractProjectFiles(content);
-    if (files.length === 0) return;
-    const count = await db.versions.where("chatId").equals(chatId).count();
-    await db.versions.put({
-      id: uid("ver"),
-      chatId,
-      messageId,
-      label: `v${count + 1}`,
-      files,
-      createdAt: Date.now(),
-    });
-    // Prune: keep the newest 50 snapshots per chat.
+    await persistGeneratedArtifactVersion(chatId, messageId, content);
+    // Prune: keep the newest 50 snapshots per chat in local Dexie cache.
     const rows = await db.versions.where("chatId").equals(chatId).toArray();
     if (rows.length > 50) {
       const sorted = rows.sort((a, b) => a.createdAt - b.createdAt);
@@ -514,10 +541,14 @@ function slimAssistantCodeBlocks(content: string): string {
 function buildProjectSnapshot(files: ElementEditFileSnapshot[]): ChatMessageInput | null {
   if (files.length === 0) return null;
   const fileList = files.map((file) => file.path).join(", ");
+  const fileTree = files.map((file) => `  - ${file.path}`).join("\n");
   const header = [
     SNAPSHOT_HEADER,
     `File(s): ${fileList}`,
+    "Project File Tree:",
+    fileTree,
     "Instruction: Apply the requested modifications incrementally. DO NOT rewrite from scratch unless explicitly requested.",
+    "دستورالعمل توسعه تدریجی: این پروژه در حال توسعه تدریجی است؛ کدهای موجود را حفظ کرده و تنها تغییرات درخواستی را روی فایل‌ها اعمال کن.",
     "",
   ].join("\n");
   let used = header.length;
@@ -697,8 +728,29 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
   messages: [],
   attachments: [],
   streaming: null,
+  statusMessage: "",
   loading: false,
   error: null,
+
+  setStatusMessage: (statusMessage) => set({ statusMessage }),
+
+  reset: () => {
+    if (activeAbort) {
+      activeAbort.abort();
+      activeAbort = null;
+    }
+    cancelPendingPartialFlush();
+    set({
+      chats: [],
+      activeChatId: null,
+      messages: [],
+      attachments: [],
+      streaming: null,
+      statusMessage: "",
+      loading: false,
+      error: null,
+    });
+  },
 
   load: async () => {
     set({ loading: true });
@@ -721,15 +773,45 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       void Promise.all(emptyIds.map((id) => deleteChatCascade(id))).catch(() => undefined);
     }
 
-    const first = chats[0];
-    if (first) {
+    // Phase 3: `/` ALWAYS opens the clean Lobby (`activeChatId = null`).
+    // Only `/c/:id` loads a specific conversation on startup/refresh/new tab!
+    const routeChatId = parseChatIdFromPath();
+    if (!routeChatId) {
+      set({ chats, activeChatId: null, messages: [], attachments: [], loading: false });
+      return;
+    }
+
+    let targetChat = chats.find((c) => c.id === routeChatId) ?? null;
+    if (!targetChat) {
+      const cloudDetail = await fetchCloudConversationDetail(routeChatId);
+      if (cloudDetail?.conversation) {
+        const hydratedMessages = cloudDetail.messages.map((m) => cloudDtoToMessage(m));
+        const leaf =
+          hydratedMessages.length > 0
+            ? hydratedMessages[hydratedMessages.length - 1]!.id
+            : null;
+        targetChat = { ...cloudDtoToChat(cloudDetail.conversation), currentLeafId: leaf };
+        await db.chats.put(targetChat);
+        if (hydratedMessages.length > 0) await db.messages.bulkPut(hydratedMessages);
+        if (cloudDetail.artifacts.length > 0) {
+          await db.versions.bulkPut(
+            cloudDetail.artifacts.map(cloudDtoToArtifact).map(artifactToProjectVersion),
+          );
+        }
+        chats.unshift(targetChat);
+      }
+    }
+
+    if (targetChat) {
       const [rawMessages, attachments] = await Promise.all([
-        getMessages(first.id),
-        db.attachments.where("chatId").equals(first.id).toArray(),
+        getMessages(targetChat.id),
+        db.attachments.where("chatId").equals(targetChat.id).toArray(),
       ]);
-      const messages = await flagInterruptedMessages(rawMessages, get().streaming?.messageId);
-      set({ chats, activeChatId: first.id, messages, attachments, loading: false });
+      const sortedRaw = [...rawMessages].sort((a, b) => a.createdAt - b.createdAt);
+      const messages = await flagInterruptedMessages(sortedRaw, get().streaming?.messageId);
+      set({ chats, activeChatId: targetChat.id, messages, attachments, loading: false });
     } else {
+      navigateToLobby({ replace: true });
       set({ chats, activeChatId: null, messages: [], attachments: [], loading: false });
     }
   },
@@ -739,17 +821,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     // persistent flush keeps the DB copy fresh and the next refresh catches up.
     if (get().streaming) return;
     const rawChats = await listChats();
-    // Same ordering/filter semantics as `load()`, but no pruning and no
-    // surprise navigation for the chat being read.
     const chats = rawChats.filter((chat) => chat.currentLeafId || chat.title.trim());
-    const current = get().activeChatId;
-    const keep = chats.some((chat) => chat.id === current) ? current : (chats[0]?.id ?? null);
+    const routeChatId = parseChatIdFromPath();
+    const current = get().activeChatId ?? routeChatId;
+    // Phase 3: If the user is in the `/` Lobby (`current === null`), KEEP them in the Lobby!
+    const keep = current && chats.some((chat) => chat.id === current) ? current : null;
     if (keep) {
       const [rawMessages, attachments] = await Promise.all([
         getMessages(keep),
         db.attachments.where("chatId").equals(keep).toArray(),
       ]);
-      const messages = await flagInterruptedMessages(rawMessages, get().streaming?.messageId);
+      const sortedRaw = [...rawMessages].sort((a, b) => a.createdAt - b.createdAt);
+      const messages = await flagInterruptedMessages(sortedRaw, get().streaming?.messageId);
       set({ chats, activeChatId: keep, messages, attachments });
     } else {
       set({ chats, activeChatId: null, messages: [], attachments: [] });
@@ -758,10 +841,9 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
   startNewChat: () => {
     if (get().streaming) get().stop();
+    navigateToLobby({ replace: false });
     const currentId = get().activeChatId;
     const current = currentId ? get().chats.find((c) => c.id === currentId) : null;
-    // If the user leaves an unsent empty draft (e.g. attached files then clicked
-    // New Chat without sending), drop that empty draft so no "…" ghosts accumulate.
     if (current && !current.currentLeafId && !current.title.trim() && get().messages.length === 0) {
       void deleteChatCascade(current.id).catch(() => undefined);
       set((state) => ({
@@ -769,6 +851,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         activeChatId: null,
         messages: [],
         attachments: [],
+        statusMessage: "",
         error: null,
         streaming: null,
       }));
@@ -778,6 +861,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       activeChatId: null,
       messages: [],
       attachments: [],
+      statusMessage: "",
       error: null,
       streaming: null,
     });
@@ -794,7 +878,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     const fallbackModel = models.find((m) => m.providerId === fallbackProvider?.id && m.enabled && !m.locked);
     const now = Date.now();
     const chat: Chat = {
-      id: uid("chat"),
+      id: uuidId(),
       title: "",
       systemPrompt: options?.systemPrompt ?? "",
       pinned: false,
@@ -811,6 +895,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       activeChatId: chat.id,
       messages: [],
       attachments: [],
+      statusMessage: "",
       error: null,
       streaming: null,
     }));
@@ -819,23 +904,38 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
   selectChat: async (id) => {
     if (get().streaming) get().stop();
-    const [rawMessages, attachments] = await Promise.all([
+    navigateToConversation(id);
+    let [rawMessages, attachments] = await Promise.all([
       getMessages(id),
       db.attachments.where("chatId").equals(id).toArray(),
     ]);
-    const messages = await flagInterruptedMessages(rawMessages, get().streaming?.messageId);
-    set({ activeChatId: id, messages, attachments, error: null });
+    if (rawMessages.length === 0) {
+      const cloudDetail = await fetchCloudConversationDetail(id);
+      if (cloudDetail?.messages?.length) {
+        const hydrated = cloudDetail.messages.map((m) => cloudDtoToMessage(m));
+        await db.messages.bulkPut(hydrated);
+        rawMessages = hydrated;
+        if (cloudDetail.artifacts.length > 0) {
+          await db.versions.bulkPut(
+            cloudDetail.artifacts.map(cloudDtoToArtifact).map(artifactToProjectVersion),
+          );
+        }
+      }
+    }
+    const sortedRaw = [...rawMessages].sort((a, b) => a.createdAt - b.createdAt);
+    const messages = await flagInterruptedMessages(sortedRaw, get().streaming?.messageId);
+    set({ activeChatId: id, messages, attachments, statusMessage: "", error: null });
   },
 
   deleteChat: async (id) => {
     if (get().streaming?.chatId === id) get().stop();
     await deleteChatCascade(id);
+    void deleteCloudConversation(id);
     const remaining = get().chats.filter((c) => c.id !== id);
     set({ chats: remaining });
     if (get().activeChatId === id) {
-      const next = remaining[0];
-      if (next) await get().selectChat(next.id);
-      else set({ activeChatId: null, messages: [], attachments: [] });
+      navigateToLobby({ replace: true });
+      set({ activeChatId: null, messages: [], attachments: [], statusMessage: "" });
     }
   },
 
@@ -844,6 +944,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     if (!chat) return;
     const next = { ...chat, title: title.trim() || chat.title, updatedAt: Date.now() };
     await db.chats.put(next);
+    void patchCloudConversation(id, { title: next.title });
     set((state) => ({ chats: state.chats.map((c) => (c.id === id ? next : c)) }));
   },
 
@@ -852,6 +953,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     if (!chat) return;
     const next = { ...chat, pinned: !chat.pinned, updatedAt: Date.now() };
     await db.chats.put(next);
+    void patchCloudConversation(id, { pinned: next.pinned });
     set((state) => ({ chats: state.chats.map((c) => (c.id === id ? next : c)) }));
   },
 
@@ -913,21 +1015,30 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       .attachments.filter((attachment) => !referenced.has(attachment.id))
       .map((attachment) => attachment.id);
     const editContext = options?.editContext;
+    const activeSkillMode = useUiStore.getState().skillMode;
+    const langNow = useSettingsStore.getState().settings.lang === "fa" ? "fa" : "en";
+    const statusMode = activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat";
+
+    // Phase 7: Reset previous status immediately & derive fresh status strictly from current user input!
+    onUserSubmitStatus(get(), trimmed, langNow, statusMode);
+
     const userMessage: Message = {
-      id: uid("msg"),
+      id: uuidId(),
       chatId: chat.id,
       role: "user",
       content: trimmed,
+      status: "completed",
       parentId: chat.currentLeafId,
       attachments: pendingAttachments,
       ...(editContext ? { editContext } : {}),
       createdAt: now,
     };
     const assistantMessage: Message = {
-      id: uid("msg"),
+      id: uuidId(),
       chatId: chat.id,
       role: "assistant",
       content: "",
+      status: "streaming",
       parentId: userMessage.id,
       attachments: [],
       providerId: provider.id,
@@ -935,7 +1046,6 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       ...(provider.id === "router" ? { modelDisplayName: model.displayName } : {}),
       createdAt: now + 1,
     };
-    const activeSkillMode = useUiStore.getState().skillMode;
     const pinnedPreviewSkill = activeSkillMode === "website" || activeSkillMode === "game";
     const title = chat.title.trim() ? chat.title : deriveTitle(trimmed);
     const updatedChat: Chat = {
@@ -954,6 +1064,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     };
     await db.messages.bulkPut([userMessage, assistantMessage]);
     await db.chats.put(updatedChat);
+    // Phase 3: Transition URL from `/` Lobby to `/c/:id` upon sending first message
+    navigateToConversation(updatedChat.id);
+    // Phase 1: Mirror conversation + user message + streaming placeholder to PostgreSQL
+    void upsertCloudConversation(updatedChat, activeSkillMode).then(() => {
+      void upsertCloudMessage(updatedChat.id, userMessage, "completed");
+      void upsertCloudMessage(updatedChat.id, assistantMessage, "streaming");
+    });
+
     const messages = [...get().messages, userMessage, assistantMessage];
     set((state) => ({
       chats: state.chats.map((c) => (c.id === chat!.id ? updatedChat : c)),
@@ -980,10 +1098,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       return;
     }
     const assistant: Message = {
-      id: uid("msg"),
+      id: uuidId(),
       chatId: chat.id,
       role: "assistant",
       content: "",
+      status: "streaming",
       parentId: targetMessage.parentId,
       attachments: [],
       providerId: target.provider.id,
@@ -995,8 +1114,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     const messages = [...get().messages, assistant];
     const updatedChat: Chat = { ...chat, currentLeafId: assistant.id, updatedAt: Date.now() };
     await db.chats.put(updatedChat);
-    set((state) => ({ messages, chats: state.chats.map((c) => (c.id === chat.id ? updatedChat : c)), error: null }));
     const parentThread = assistant.parentId ? buildThread(messages, assistant.parentId) : [];
+    const lastPrompt = [...parentThread].reverse().find((m) => m.role === "user")?.content ?? "";
+    const langNow = useSettingsStore.getState().settings.lang === "fa" ? "fa" : "en";
+    const activeSkillMode = useUiStore.getState().skillMode;
+    onUserSubmitStatus(
+      get(),
+      lastPrompt,
+      langNow,
+      activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat",
+    );
+    void upsertCloudMessage(chat.id, assistant, "streaming");
+    set((state) => ({ messages, chats: state.chats.map((c) => (c.id === chat.id ? updatedChat : c)), error: null }));
     await get().streamInto(updatedChat, target.provider, target.model, parentThread, assistant.id);
   },
 
@@ -1006,8 +1135,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     const target = get().messages.find((m) => m.id === messageId);
     if (!chat || !target || target.role !== "assistant") return;
     const partial = target.content;
-    // Continue only makes sense with something to resume from; otherwise use Retry.
-    if (!partial.trim()) return;
+    // Phase 9: If interrupted before any tokens arrived, seamlessly Retry from prompt!
+    if (!partial.trim()) {
+      await get().regenerate(messageId);
+      return;
+    }
     const resolve = resolveTarget(chat);
     if ("error" in resolve) {
       set({ error: { kind: "unknown", message: resolve.error } });
@@ -1034,6 +1166,15 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     };
     const cleared: Message = { ...target, error: undefined, stats: undefined };
     await db.messages.put(cleared);
+    const contPrompt = [...parentThread].reverse().find((m) => m.role === "user")?.content ?? "";
+    const langNow = useSettingsStore.getState().settings.lang === "fa" ? "fa" : "en";
+    const activeSkillMode = useUiStore.getState().skillMode;
+    onUserSubmitStatus(
+      get(),
+      contPrompt,
+      langNow,
+      activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat",
+    );
     set((state) => ({
       messages: state.messages.map((m) => (m.id === messageId ? cleared : m)),
       error: null,
@@ -1055,6 +1196,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       return;
     }
     const now = Date.now();
+    const langNow = useSettingsStore.getState().settings.lang === "fa" ? "fa" : "en";
+    const activeSkillMode = useUiStore.getState().skillMode;
+    onUserSubmitStatus(
+      get(),
+      text.trim(),
+      langNow,
+      activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat",
+    );
     const userMessage: Message = {
       ...original,
       id: uid("msg"),
@@ -1212,9 +1361,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     }
     const isSiteSelection = isCreditSiteProvider(provider.id);
     if (isSiteSelection && auth.profile && auth.profile.credits <= 0) {
-      set({ error: { kind: "rate-limit", message: "error.creditsExhausted" } });
+      set({ statusMessage: "", error: { kind: "rate-limit", message: "error.creditsExhausted" } });
       return;
     }
+
+    // Cache current access token so synchronous `beforeunload`/`pagehide` can send an interrupt beacon
+    void currentAccessToken()
+      .then((tok) => {
+        activeStreamAccessToken = tok;
+      })
+      .catch(() => {
+        activeStreamAccessToken = null;
+      });
 
     // Dev-only local mock chat: simulates a smooth ~3s streamed reply without
     // calling any AI API so the real-time credit drain UI can be previewed.
@@ -1223,7 +1381,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       activeAbort = controller;
       const startedAt = Date.now();
       set({
-        streaming: { chatId: chat.id, messageId: assistantId, content: seedContent, reasoning: seedReasoning, startedAt },
+        streaming: {
+          chatId: chat.id,
+          messageId: assistantId,
+          content: seedContent,
+          reasoning: seedReasoning,
+          startedAt,
+          consumesCredits: true,
+        },
         error: null,
       });
 
@@ -1565,6 +1730,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
         const finalContent = get().streaming?.content || "";
         const persisted = get().messages.find((m) => m.id === assistantId);
+        const wasAborted = controller.signal.aborted;
         const finished: Message = {
           ...(persisted ?? {
             id: assistantId,
@@ -1579,16 +1745,24 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           skillId: resolvedSkill,
           ...(resolvedSourcesCount > 0 ? { skillSourcesCount: resolvedSourcesCount } : {}),
           content: finalContent,
-          stats: {
-            latencyMs: Date.now() - startedAt,
-            tokensIn: estimateMessages(thread),
-            tokensOut: estimateTokens(finalContent),
-            finishReason: controller.signal.aborted ? "aborted" : "stop",
-          },
+          status: wasAborted ? "interrupted" : "completed",
+          ...(wasAborted
+            ? { error: { kind: "unknown" as ErrorKind, message: "error.interrupted" } }
+            : {
+                stats: {
+                  latencyMs: Date.now() - startedAt,
+                  tokensIn: estimateMessages(thread),
+                  tokensOut: estimateTokens(finalContent),
+                  finishReason: "stop",
+                },
+                error: undefined,
+              }),
         };
         await db.messages.put(finished);
-        void autoVersionIfCode(chat.id, assistantId, finished.content);
-        if (finalContent && !controller.signal.aborted) {
+        void upsertCloudMessage(chat.id, finished, finished.status);
+        if (!wasAborted && finalContent) {
+          void autoVersionIfCode(chat.id, assistantId, finished.content);
+          // Phase 8: Settle credit STRICTLY upon 100% stream completion!
           useAuthStore.getState().consumeLocalCredit(1);
           if (auth.profile) {
             void import("@/lib/devAdminMock").then(({ recordDevUserMessage }) =>
@@ -1607,6 +1781,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         set((state) => ({
           messages: state.messages.map((m) => (m.id === assistantId ? finished : m)),
           streaming: null,
+          statusMessage: "",
           error: null,
         }));
       } finally {
@@ -1656,23 +1831,34 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       activeAbort = controller;
       const startedAt = Date.now();
       let emitted = false;
+      const routerConsumesCredits =
+        router.billingSource === "site" && router.ownerScope === "public";
       set({
-        streaming: { chatId: chat.id, messageId: assistantId, content: seedContent, reasoning: seedReasoning, startedAt },
+        streaming: {
+          chatId: chat.id,
+          messageId: assistantId,
+          content: seedContent,
+          reasoning: seedReasoning,
+          startedAt,
+          consumesCredits: routerConsumesCredits,
+        },
         error: null,
       });
 
+      const routerSanitizer = createStreamSafetySanitizer(seedContent);
       const makeDeltaHandler = (onFirstDelta?: () => void) => (delta: { text?: string; reasoning?: string }) => {
         if (!delta.text && !delta.reasoning) return;
         if (!emitted) {
           emitted = true;
           onFirstDelta?.();
         }
+        const sanitizedContent = delta.text ? routerSanitizer.push(delta.text) : undefined;
         set((state) => {
           if (!state.streaming || state.streaming.messageId !== assistantId) return state;
           return {
             streaming: {
               ...state.streaming,
-              content: state.streaming.content + (delta.text ?? ""),
+              content: sanitizedContent !== undefined ? sanitizedContent : state.streaming.content,
               reasoning: state.streaming.reasoning + (delta.reasoning ?? ""),
             },
           };
@@ -1684,9 +1870,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       if (router.source === "server") {
         try {
           const inputs = await buildApiInputs(thread, attachmentMap, provider, model);
-          const withSystem = chat.systemPrompt.trim()
+          const codeState = await resolveLatestCodeState(chat.id, thread);
+          const baseWithSystem = chat.systemPrompt.trim()
             ? [{ role: "system" as const, content: chat.systemPrompt.trim() }, ...inputs]
             : inputs;
+          const withSystem = enrichChatInputsWithCodeState(baseWithSystem, codeState);
           const activeSkillMode = useUiStore.getState().skillMode;
           const result = await streamServerChat({
             modelId: routerId,
@@ -1708,8 +1896,13 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             },
           });
           const persisted = get().messages.find((m) => m.id === assistantId);
-          const finalContent = result.text || get().streaming?.content || "";
+          const sanitizedContent = routerSanitizer.finalize(result.text);
           const finalReasoning = result.reasoning || get().streaming?.reasoning || "";
+          const finalContent =
+            sanitizedContent ||
+            (!controller.signal.aborted && finalReasoning.trim()
+              ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
+              : "");
           if (result.previewIntent || (finalContent && extractProjectFiles(finalContent).length > 0)) {
             void get().setChatPreviewEnabled(chat.id, true);
           }
@@ -1916,6 +2109,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
             for (let k = 0; k < keyLimit; k++) {
               const apiKey = member.apiKeys[k] ?? "";
+              if (!emitted) routerSanitizer.reset();
               try {
                 const res = await streamChat({
                   provider: member.provider,
@@ -2012,8 +2206,13 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         const result = failover.value;
         const usedMember = failover.usedMember;
         const persisted = get().messages.find((m) => m.id === assistantId);
-        const finalContent = result.text || get().streaming?.content || "";
+        const sanitizedContent = routerSanitizer.finalize(result.text);
         const finalReasoning = result.reasoning || get().streaming?.reasoning || "";
+        const finalContent =
+          sanitizedContent ||
+          (!controller.signal.aborted && finalReasoning.trim()
+            ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
+            : "");
         if (finalContent && extractProjectFiles(finalContent).length > 0) {
           void get().setChatPreviewEnabled(chat.id, true);
         }
@@ -2096,26 +2295,37 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     if (provider.id === SERVER_PROVIDER_ID) {
       const attachmentMap = new Map(get().attachments.map((a) => [a.id, a]));
       const inputs = await buildApiInputs(thread, attachmentMap, provider, model);
-      const withSystem = chat.systemPrompt.trim()
+      const codeState = await resolveLatestCodeState(chat.id, thread);
+      const baseWithSystem = chat.systemPrompt.trim()
         ? [{ role: "system" as const, content: chat.systemPrompt.trim() }, ...inputs]
         : inputs;
+      const withSystem = enrichChatInputsWithCodeState(baseWithSystem, codeState);
 
       const controller = new AbortController();
       activeAbort = controller;
       const startedAt = Date.now();
       set({
-        streaming: { chatId: chat.id, messageId: assistantId, content: seedContent, reasoning: seedReasoning, startedAt },
+        streaming: {
+          chatId: chat.id,
+          messageId: assistantId,
+          content: seedContent,
+          reasoning: seedReasoning,
+          startedAt,
+          consumesCredits: true,
+        },
         error: null,
       });
 
+      const serverSanitizer = createStreamSafetySanitizer(seedContent);
       const appendDelta = (delta: { text?: string; reasoning?: string }) => {
         if (!delta.text && !delta.reasoning) return;
+        const sanitizedContent = delta.text ? serverSanitizer.push(delta.text) : undefined;
         set((state) => {
           if (!state.streaming || state.streaming.messageId !== assistantId) return state;
           return {
             streaming: {
               ...state.streaming,
-              content: state.streaming.content + (delta.text ?? ""),
+              content: sanitizedContent !== undefined ? sanitizedContent : state.streaming.content,
               reasoning: state.streaming.reasoning + (delta.reasoning ?? ""),
             },
           };
@@ -2150,11 +2360,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           },
         });
         const persisted = get().messages.find((m) => m.id === assistantId);
-        const finalContent = result.text || get().streaming?.content || "";
+        const sanitizedContent = serverSanitizer.finalize(result.text);
         const finalReasoning = result.reasoning || get().streaming?.reasoning || "";
+        const wasAbortedEarly = controller.signal.aborted || result.finishReason === "aborted";
+        const finalContent =
+          sanitizedContent ||
+          (!wasAbortedEarly && finalReasoning.trim()
+            ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
+            : "");
         if (result.previewIntent || (finalContent && extractProjectFiles(finalContent).length > 0)) {
           void get().setChatPreviewEnabled(chat.id, true);
         }
+        const wasAborted = controller.signal.aborted || result.finishReason === "aborted";
         const finished: Message = {
           ...(persisted ?? {
             id: assistantId,
@@ -2170,45 +2387,64 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           ...(result.skillSourcesCount ? { skillSourcesCount: result.skillSourcesCount } : {}),
           content: finalContent,
           reasoning: finalReasoning || undefined,
-          stats: {
-            latencyMs: result.latencyMs,
-            tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
-            tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
-            finishReason: result.finishReason,
-          },
-          error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
+          status: wasAborted ? "interrupted" : finalContent ? "completed" : "error",
+          ...(wasAborted
+            ? { error: { kind: "unknown" as ErrorKind, message: "error.interrupted" } }
+            : {
+                stats: {
+                  latencyMs: result.latencyMs,
+                  tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
+                  tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
+                  finishReason: result.finishReason,
+                },
+                error: finalContent ? undefined : { kind: "unknown" as ErrorKind, message: "error.empty" },
+              }),
         };
         await db.messages.put(finished);
-        void autoVersionIfCode(chat.id, assistantId, finished.content);
-        if (finalContent) void useAuthStore.getState().refresh();
+        void upsertCloudMessage(chat.id, finished, finished.status);
+        if (!wasAborted && finalContent) {
+          void autoVersionIfCode(chat.id, assistantId, finished.content);
+          void useAuthStore.getState().refresh();
+        } else if (wasAborted) {
+          window.setTimeout(() => void useAuthStore.getState().refresh(), 300);
+        }
         set((state) => ({
           messages: state.messages.map((m) => (m.id === assistantId ? finished : m)),
           streaming: null,
-          error: finished.error ? { kind: "unknown", message: "error.empty" } : null,
+          statusMessage: "",
+          error: !wasAborted && finished.error ? { kind: "unknown", message: "error.empty" } : null,
         }));
       } catch (err) {
         const apiError = err as { kind?: ErrorKind; message?: string; code?: string };
         const partial = get().streaming?.content ?? "";
-        if (apiError.code === "credits_exhausted" || partial) {
+        if (apiError.code === "credits_exhausted") {
           void useAuthStore.getState().refresh();
+        } else if (partial) {
+          window.setTimeout(() => void useAuthStore.getState().refresh(), 300);
         }
+        const isMidStream = Boolean(partial.trim() || controller.signal.aborted);
+        const errMessage = isMidStream ? "error.interrupted" : (apiError.message ?? "error.serverBusy");
         const persisted = get().messages.find((m) => m.id === assistantId);
         if (persisted) {
           const failed: Message = {
             ...persisted,
             content: partial,
-            error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" },
+            status: isMidStream ? "interrupted" : "error",
+            error: { kind: apiError.kind ?? "unknown", message: errMessage },
           };
           await db.messages.put(failed);
+          void upsertCloudMessage(chat.id, failed, failed.status);
           set((state) => ({
             messages: state.messages.map((m) => (m.id === assistantId ? failed : m)),
             streaming: null,
-            error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" },
+            statusMessage: "",
+            error: isMidStream ? null : { kind: apiError.kind ?? "unknown", message: errMessage },
           }));
         } else {
           set({
             streaming: null,
-            error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" },
+            statusMessage: "",
+            error: { kind: apiError.kind ?? "unknown", message: errMessage },
           });
         }
       } finally {
@@ -2238,18 +2474,27 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     const startedAt = Date.now();
     let emitted = false;
     set({
-      streaming: { chatId: chat.id, messageId: assistantId, content: seedContent, reasoning: seedReasoning, startedAt },
+      streaming: {
+        chatId: chat.id,
+        messageId: assistantId,
+        content: seedContent,
+        reasoning: seedReasoning,
+        startedAt,
+        consumesCredits: Boolean(devAdminMeta),
+      },
       error: null,
     });
 
+    const byokSanitizer = createStreamSafetySanitizer(seedContent);
     const appendDelta = (delta: { text?: string; reasoning?: string }) => {
       if (delta.text || delta.reasoning) emitted = true;
+      const sanitizedContent = delta.text ? byokSanitizer.push(delta.text) : undefined;
       set((state) => {
         if (!state.streaming || state.streaming.messageId !== assistantId) return state;
         return {
           streaming: {
             ...state.streaming,
-            content: state.streaming.content + (delta.text ?? ""),
+            content: sanitizedContent !== undefined ? sanitizedContent : state.streaming.content,
             reasoning: state.streaming.reasoning + (delta.reasoning ?? ""),
           },
         };
@@ -2296,9 +2541,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       let lastError: unknown = null;
       let usedRoute = routes[0]!;
       let attempts = 0;
+      const latestByokCodeState = await resolveLatestCodeState(chat.id, thread);
       const withSystemFor = (inputs: ChatMessageInput[]): ChatMessageInput[] => {
         const combined = [chat.systemPrompt.trim(), skillInstruction].filter(Boolean).join("\n\n");
-        return combined ? [{ role: "system", content: combined }, ...inputs] : inputs;
+        const base = combined ? [{ role: "system" as const, content: combined }, ...inputs] : inputs;
+        return enrichChatInputsWithCodeState(base, latestByokCodeState);
       };
 
       for (let r = 0; r < routes.length && attempts < MAX_ROUTE_ATTEMPTS; r += 1) {
@@ -2349,6 +2596,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         for (let k = 0; k < keyAttempts && attempts < MAX_ROUTE_ATTEMPTS; k += 1) {
           attempts += 1;
           const apiKey = keys[k]!;
+          if (!emitted) byokSanitizer.reset();
           try {
             result = await streamChat({
               provider: routeProvider,
@@ -2387,8 +2635,13 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
       if (!result) throw lastError ?? new Error("error.generic");
       const persisted = get().messages.find((m) => m.id === assistantId);
-      const finalContent = result.text || get().streaming?.content || "";
+      const sanitizedContent = byokSanitizer.finalize(result.text);
       const finalReasoning = result.reasoning || get().streaming?.reasoning || "";
+      const finalContent =
+        sanitizedContent ||
+        (!controller.signal.aborted && finalReasoning.trim()
+          ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
+          : "");
       if (finalContent && extractProjectFiles(finalContent).length > 0) {
         void get().setChatPreviewEnabled(chat.id, true);
       }

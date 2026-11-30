@@ -10,6 +10,8 @@
 // with the footer removed — including a trailing *partial* footer while the
 // stream is still in flight, so users never see the raw tag.
 
+import { sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
+
 const COMPLETE_TAG_RE =
   /<openbeni-suggestions\b[^>]*>([\s\S]*?)<\/openbeni-suggestions\s*>/gi;
 const PARTIAL_TRAILING_TAG_RE = /<openbeni-suggestions\b[\s\S]*$/i;
@@ -61,8 +63,12 @@ function parseSuggestionsJson(inner: string): unknown[] {
 export function extractFollowUpSuggestions(
   content: string,
 ): FollowUpSuggestionsResult {
-  if (!content || !content.includes("<openbeni-suggestions")) {
+  if (!content) {
     return { text: content, suggestions: [] };
+  }
+  if (!content.includes("<openbeni-suggestions")) {
+    const cleaned = sanitizeScratchpadLeakage(content, { isStreaming: false });
+    return { text: cleaned, suggestions: [] };
   }
 
   let inner: string | null = null;
@@ -72,7 +78,9 @@ export function extractFollowUpSuggestions(
 
   const withoutComplete = content.replace(COMPLETE_TAG_RE, "");
   const withoutPartial = withoutComplete.replace(PARTIAL_TRAILING_TAG_RE, "");
-  const text = withoutPartial.replace(/[ \t]+\n/g, "\n").trimEnd();
+  const text = sanitizeScratchpadLeakage(withoutPartial, { isStreaming: false })
+    .replace(/[ \t]+\n/g, "\n")
+    .trimEnd();
 
   let suggestions: string[] = [];
   if (inner !== null) {
@@ -95,3 +103,50 @@ export function extractFollowUpSuggestions(
 export function stripFollowUpSuggestions(content: string): string {
   return extractFollowUpSuggestions(content).text;
 }
+
+/**
+ * Phase 11.3: Contextual fallback generator ensuring every completed reply
+ * displays 3 actionable Follow-up Suggestion Chips even when the upstream LLM
+ * did not emit `<openbeni-suggestions>`.
+ */
+export function deriveFallbackFollowUpSuggestions(
+  assistantContent: string,
+  userPrompt = "",
+  uiLang: "en" | "fa" = "fa",
+): string[] {
+  const combined = `${userPrompt}\n${assistantContent}`;
+  const isFa = uiLang === "fa" || /[\u0600-\u06FF]/.test(userPrompt || assistantContent);
+  const hasCode = /```(?:html|tsx|jsx|ts|js|css)/i.test(assistantContent);
+  const isGame = /(canvas|requestAnimationFrame|بازی|اسکور|score|player)/i.test(combined);
+  const isAuth = /(لاگین|ورود|ثبت‌?نام|login|signup|auth)/i.test(combined);
+  const isChatroom = /(چت‌?روم|پیام‌?رسان|chatroom|messenger)/i.test(combined);
+
+  if (isGame) {
+    return isFa
+      ? ["افزودن جدول امتیازات و رکورد", "اضافه کردن افکت صوتی و ذرات", "افزودن مرحله بعدی و افزایش سختی"]
+      : ["Add high-score leaderboard", "Add sound & particle effects", "Add progressive difficulty levels"];
+  }
+
+  if (isChatroom) {
+    return isFa
+      ? ["افزودن وضعیت آنلاین و تایپینگ", "امکان ارسال فایل و ایموجی", "اضافه کردن جستجو در پیام‌ها"]
+      : ["Add online & typing indicators", "Support emoji & file attachments", "Add instant message search"];
+  }
+
+  if (isAuth && hasCode) {
+    return isFa
+      ? ["افزودن اعتبارسنجی هم‌زمان فیلدها", "اضافه کردن دکمه ورود با گوگل", "ساخت داشبورد کاربری پس از ورود"]
+      : ["Add live form validation", "Add Continue with Google button", "Build post-login user dashboard"];
+  }
+
+  if (hasCode) {
+    return isFa
+      ? ["ریسپانسیو کامل موبایل و تبلت", "افزودن حالت تاریک و روشن", "بهبود انیمیشن‌ها و جزئیات بصری"]
+      : ["Polish mobile & tablet layout", "Add dark/light theme toggle", "Enhance micro-interactions & animations"];
+  }
+
+  return isFa
+    ? ["توضیح بیشتر با مثال عملی", "خلاصه‌سازی نکات کلیدی", "ارائه کد یا پیاده‌سازی گام‌به‌گام"]
+    : ["Give a practical example", "Summarize the key takeaways", "Provide step-by-step implementation"];
+}
+

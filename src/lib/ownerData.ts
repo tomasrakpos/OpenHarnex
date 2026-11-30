@@ -184,3 +184,23 @@ export function enforceLocalDataOwnership(nextOwner: string | null): OwnershipOu
   writeDataOwner("guest");
   return "adopted";
 }
+
+/**
+ * Atomic, zero-leak secure logout (`performSecureLogout`):
+ * 1. Ends the active Supabase session (`supabase.auth.signOut()`).
+ * 2. Resets all Zustand stores (`auth`, `chats`, `providers`, `routers`, `ui`) to `initialState`.
+ * 3. Wipes all user-owned IndexedDB tables (`chats`, `messages`, `attachments`, `versions`, `providers`, `meta`)
+ *    and clears `dataOwner` / `guestRetains` isolation markers.
+ * 4. Clears `sessionStorage` and chat/session `localStorage` keys completely.
+ */
+export async function performSecureLogout(options?: {
+  skipNavigation?: boolean;
+  skipFlush?: boolean;
+}): Promise<void> {
+  writeDataOwner(null);
+  writeGuestRetains(null);
+  clearOwnerLocalStorageKeys();
+  const { executeSafeSignOut } = await import("@/lib/authService");
+  await executeSafeSignOut(options);
+}
+

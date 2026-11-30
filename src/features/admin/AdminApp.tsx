@@ -125,7 +125,7 @@ export function AdminApp() {
 
   if (phase !== "ready") {
     return (
-      <div className="flex min-h-dvh flex-col bg-[var(--background)] text-foreground">
+      <div className="flex h-dvh min-h-dvh flex-col overflow-y-auto overscroll-contain bg-[var(--background)] text-foreground">
         {topbar}
         <main className="flex flex-1 items-center justify-center px-4 py-10">
           {phase === "checking" ? (
@@ -150,7 +150,7 @@ export function AdminApp() {
   }
 
   return (
-    <div className="min-h-dvh bg-[var(--background)] text-foreground">
+    <div className="h-dvh min-h-dvh overflow-y-auto overscroll-contain bg-[var(--background)] text-foreground">
       {topbar}
       {notice ? (
         <div className="mx-auto max-w-[1120px] px-4 pt-3 sm:px-6">

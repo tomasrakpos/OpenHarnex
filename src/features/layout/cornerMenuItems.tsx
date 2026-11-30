@@ -95,6 +95,7 @@ export function useCornerMenuSections(
         id: `pin-${chatId}`,
         label: pinned ? t("common.unpin") : t("common.pin"),
         icon: Pin,
+        keepOpen: true,
         onClick: () => void togglePin(chatId),
       },
       {

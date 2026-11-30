@@ -55,7 +55,15 @@ const KNOWN_HOST_API_PREFIX: Record<string, string> = {
   "www.coarena.ai": "/api/v1",
   "openrouter.ai": "/api/v1",
   "www.openrouter.ai": "/api/v1",
+  "api.numes.ai": "/api/v1",
+  "numes.ai": "/api/v1",
+  "www.numes.ai": "/api/v1",
   "api.groq.com": "/openai/v1",
+};
+
+const CANONICAL_API_HOST_REWRITE: Record<string, string> = {
+  "numes.ai": "api.numes.ai",
+  "www.numes.ai": "api.numes.ai",
 };
 
 /**
@@ -88,6 +96,11 @@ export function normalizeProviderBaseUrl(raw: string, format: ProviderFormat = "
   }
   path = path.replace(/\/models\/[^/]+:(?:stream)?generatecontent$/i, "");
   path = path.replace(/\/(v1beta|v1|v2|v3)\/\1\b/gi, "/$1");
+
+  const rewrittenHost = CANONICAL_API_HOST_REWRITE[url.hostname.toLowerCase()];
+  if (rewrittenHost && format !== "custom") {
+    url.hostname = rewrittenHost;
+  }
 
   const hostPrefix = KNOWN_HOST_API_PREFIX[url.hostname.toLowerCase()];
   if (hostPrefix && format !== "custom") {

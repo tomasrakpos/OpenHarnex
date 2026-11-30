@@ -2,17 +2,20 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
-import { isLowEndDevice } from "@/lib/device";
+import {
+  SORT_CLOSE_EASE,
+  SORT_CLOSE_MS,
+  SORT_OPEN_EASE,
+  SORT_OPEN_MS,
+} from "@/lib/sortMenuMotion";
 import { cn } from "@/lib/utils";
 
 /**
  * CornerMenu — a round button in the top-left corner that morphs into a card
- * of navigation items and grows downward.
- *
- * The open/close animation, 30 fps keyframe tables (`OPEN` / `CLOSE`),
- * `sample()`, `applyM()`, scrim opacity sync, and queued toggle behavior are
- * rebuilt verbatim from the reference prototype (`Sidebar v2.html`).
+ * of navigation items and grows downward using pure GPU-composited transitions
+ * (`translate3d` / `scale3d` + `opacity` on the compositor thread at 60fps+).
  *
  * Keep the layout LTR everywhere — Persian labels keep RTL reading direction
  * (`rtl` class / `dir="rtl"`) inside an LTR row, never mirrored.
@@ -163,59 +166,8 @@ export interface CornerMenuProps {
   searchPlaceholder?: string;
 }
 
-const Z = [0, 0, 0, 0, 0, 1];
-const BT = [1, 1, 0, 0, 0, 1];
-const F = [313, 73, 869, 668, 75, 75, 1, 0, 1, 0, 1];
-const K = (f: number, a: number[], b: number[]) => [f, ...a, ...b];
-
-const OPEN: number[][] = [
-  K(97.5, [692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0], BT),
-  K(98, [692, 545, 836, 689, 72, 72, 0.5, 8, 0, 0, 0], [0, 0.85, 1.5, 0, 0, 1.2]),
-  K(99, [581, 361, 805, 604, 112, 14, 0.69, 8, 0.5, 0, 1], [0, 0, 2, 0, 0, 1.2]),
-  K(100, [474, 196, 833, 580, 180, 30, 1.06, 7, 0.6, 0, 1], Z),
-  K(101, [394, 87, 852, 560, 230, 70, 1.19, 6, 0.75, 0, 1], Z),
-  K(102, [337, 41, 862, 588, 250, 110, 1.21, 5, 0.85, 9, 1], Z),
-  K(103, [314, 31, 869, 620, 170, 125, 1.19, 3.2, 0.95, 7, 1], Z),
-  K(104, [302, 39, 872, 646, 115, 110, 1.12, 0.9, 1, 2.5, 1], Z),
-  K(105, [299, 50, 872, 661, 95, 95, 1.06, 0, 1, 0, 1], Z),
-  K(106, [301, 60, 872, 669, 85, 85, 1.03, 0, 1, 0, 1], Z),
-  K(107, [304, 67, 871, 672, 80, 80, 1.01, 0, 1, 0, 1], Z),
-  K(108, [308, 73, 870, 671, 76, 76, 1, 0, 1, 0, 1], Z),
-  K(109.5, F, Z),
-];
-
-const CLOSE: number[][] = [
-  K(132, F, Z),
-  K(133, [319, 65, 868, 648, 75, 75, 1.02, 0, 1, 0, 1], Z),
-  K(134, [369, 67, 857, 580, 100, 75, 1.08, 4, 0.75, 0, 1], Z),
-  K(135, [441, 145, 845, 590, 115, 40, 1, 5, 0.38, 0, 1], Z),
-  K(136, [518, 255, 831, 621, 120, 25, 0.75, 6, 0.18, 0, 1], [0, 0.25, 3, -20, 6, 1.1]),
-  K(137, [585, 360, 818, 663, 116, 18, 0.5, 6, 0.06, 0, 1], [0, 0.5, 2.5, -16, 10, 1.1]),
-  K(138, [640, 447, 808, 675, 85, 20, 0.35, 6, 0, 0, 1], [0, 0.8, 1.5, -11, 18, 1.05]),
-  K(139, [679, 509, 802, 688, 70, 30, 0.3, 0, 0, 0, 1], [0, 1, 0.8, -6, 10, 1.03]),
-  K(140, [692, 548, 836, 692, 72, 72, 0.3, 0, 0, 0, 1], [0.6, 1, 0.4, 0, 0, 1]),
-  K(141, [692, 545, 836, 689, 72, 72, 0.3, 0, 0, 0, 0], BT),
-];
-
-const SAMPLE_BUF = new Array<number>(18).fill(0);
-
-/** Allocation-free linear keyframe sampler. */
-function sample(k: number[][], f: number) {
-  let i = 0;
-  while (i < k.length - 2 && f >= k[i + 1][0]) i += 1;
-  const a = k[i];
-  const b = k[i + 1];
-  const t = Math.max(0, Math.min(1, (f - a[0]) / (b[0] - a[0])));
-  for (let j = 0; j < a.length; j += 1) {
-    SAMPLE_BUF[j] = a[j] + (b[j] - a[j]) * t;
-  }
-  return SAMPLE_BUF;
-}
-
-/** Snappy 42 fps playback rate with 48px trigger geometry. */
-// Playback speed: the 12-frame open cycle lasts ~0.7s at FPS=17 (was 42,
-// which read as rushed). Closing takes ~0.53s. Frame tables are untouched.
-const FPS = 17;
+const SETTLED_F_R = 869;
+const SETTLED_F_B = 668;
 const TRIGGER_SIZE = 48;
 
 const openCoordinators = new Map<string, () => void>();
@@ -252,13 +204,16 @@ const CSS = `
 .cm-nav{display:flex;flex-direction:column;gap:2px}
 .cm-sec{margin:18px 0 6px;padding:0 10px;color:var(--muted-foreground);font-size:13px;font-weight:400}
 .cm-sec:first-child{margin-top:4px}
-.cm-row-wrap{border-radius:10px;transition:background .15s}
-.cm-row-wrap[data-actions-open="true"]{background:color-mix(in oklab,var(--foreground) 7%,transparent)}
-.cm-row{display:flex;align-items:center;gap:2px;width:100%}
+.cm-row-wrap{position:relative}
+.cm-row{position:relative;display:flex;align-items:center;width:100%;border-radius:10px;transition:background .14s ease}
+.cm-row:hover,.cm-row:focus-within{background:color-mix(in oklab,var(--foreground) 5.5%,transparent)}
+.cm-row[data-active="true"]{background:color-mix(in oklab,var(--foreground) 8%,transparent)}
+.cm-row[data-actions-open="true"]{background:color-mix(in oklab,var(--foreground) 8.5%,transparent)}
 .cm-item{display:flex;align-items:center;gap:12px;flex:1;min-width:0;width:100%;height:40px;padding:0 10px;border:0;border-radius:10px;
   background:none;cursor:pointer;text-align:left;color:inherit;font:inherit;font-size:14.5px;line-height:1.4;text-decoration:none;transition:background .15s}
 .cm-item:hover{background:color-mix(in oklab,var(--foreground) 6%,transparent)}
 .cm-item[aria-current="true"]{background:color-mix(in oklab,var(--foreground) 9%,transparent)}
+.cm-row .cm-item,.cm-row .cm-item:hover,.cm-row .cm-item[aria-current="true"]{background:transparent;padding-right:34px}
 .cm-item:focus-visible{outline:2px solid #8f84ff;outline-offset:-2px}
 .cm-item-chat{height:36px}
 .cm-item-more{color:var(--muted-foreground);height:34px;font-size:13.5px}
@@ -291,35 +246,62 @@ const CSS = `
 .cm-sbox input::placeholder{color:var(--muted-foreground)}
 .cm-sbox input:focus{border-color:#8f84ff}
 .cm-empty{padding:6px 10px;color:var(--muted-foreground);font-size:13px}
-/* Compact trailing three-dots & expandable actions tray */
-.cm-more{display:grid;place-items:center;width:28px;height:28px;margin-right:4px;flex:none;border:0;border-radius:8px;background:none;
-  color:var(--muted-foreground);cursor:pointer;opacity:0;transition:background .15s ease,opacity .15s ease,color .15s ease}
-.cm-row-wrap:hover .cm-more,.cm-row-wrap:focus-within .cm-more,.cm-more:hover,.cm-more[aria-expanded="true"]{opacity:.85}
-.cm-more:hover{background:color-mix(in oklab,var(--foreground) 10%,transparent);color:var(--foreground);opacity:1}
-.cm-more[aria-expanded="true"]{background:color-mix(in oklab,var(--foreground) 14%,transparent);color:var(--foreground);opacity:1}
+/* Subtle trailing three-dots & floating context popover */
+.cm-more{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:grid;place-items:center;
+  width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;
+  color:var(--muted-foreground);cursor:pointer;opacity:0;
+  transition:background .14s ease,opacity .14s ease,color .14s ease}
+.cm-row:hover .cm-more,.cm-row:focus-within .cm-more,.cm-more[aria-expanded="true"]{opacity:.72}
+.cm-more:hover,.cm-more[aria-expanded="true"]{opacity:1;color:var(--foreground);background:color-mix(in oklab,var(--foreground) 8%,transparent)}
+@media(hover:none){.cm-more{opacity:.58}}
 .cm-more:focus-visible{outline:2px solid #8f84ff;outline-offset:-1px;opacity:1}
-.cm-more svg{width:14px;height:14px;transition:transform .22s cubic-bezier(.16,1,.3,1)}
-.cm-more[aria-expanded="true"] svg{transform:rotate(90deg)}
-.cm-actions-tray{display:flex;align-items:center;gap:4px;margin:0 6px 6px;padding:4px;border-radius:9px;
-  border:1px solid color-mix(in oklab,var(--foreground) 10%,transparent);
-  background:color-mix(in oklab,var(--surface-1) 76%,transparent);
-  box-shadow:inset 0 1px 0 color-mix(in oklab,var(--foreground) 6%,transparent)}
-.cm-action-btn{display:flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;height:30px;padding:0 7px;border:0;border-radius:7px;
-  background:none;cursor:pointer;color:var(--foreground);font:inherit;font-size:11.5px;white-space:nowrap;
-  transition:background .14s ease,color .14s ease}
-.cm-action-btn:hover{background:color-mix(in oklab,var(--foreground) 9%,transparent)}
-.cm-action-btn:active{transform:scale(.97)}
-.cm-action-btn[data-danger="true"]{color:var(--destructive)}
-.cm-action-btn[data-danger="true"]:hover{background:var(--destructive-soft)}
-.cm-action-btn[data-danger="true"] svg{color:var(--destructive)}
-.cm-action-btn:focus-visible{outline:2px solid #8f84ff;outline-offset:-1px}
-.cm-action-btn svg{width:13px;height:13px;flex:none;color:var(--muted-foreground)}
-.cm-action-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm-more svg{width:15px;height:15px;display:block}
+.cm-ctx-menu{position:fixed;z-index:95;width:168px;padding:5px;border-radius:13px;
+  border:1px solid var(--border-strong,var(--border));
+  background:color-mix(in oklab,var(--surface-1) 96%,transparent);
+  backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%);
+  box-shadow:0 12px 30px -8px rgba(0,0,0,.26),0 2px 8px rgba(0,0,0,.08),inset 0 1px 0 rgba(255,255,255,.14);
+  color:var(--foreground);font-family:var(--font-sans,system-ui,-apple-system,sans-serif);user-select:none;
+  will-change:transform,opacity}
+@media(max-width:768px),(hover:none) and (pointer:coarse){
+  .cm-card,.cm-ctx-menu{
+    backdrop-filter:none!important;
+    -webkit-backdrop-filter:none!important;
+  }
+  .dark .cm-card,.dark .cm-ctx-menu{
+    background:rgba(23,23,23,.90)!important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 16px 32px rgba(0,0,0,.42);
+  }
+  :root:not(.dark) .cm-card,:root:not(.dark) .cm-ctx-menu{
+    background:rgba(250,250,252,.94)!important;
+    box-shadow:0 14px 28px rgba(0,0,0,.14);
+  }
+}
+html[data-perf-tier="low"] .cm-card,
+html[data-perf-tier="low"] .cm-ctx-menu,
+html.low-end-device .cm-card,
+html.low-end-device .cm-ctx-menu{
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+}
+.cm-ctx-inner{display:flex;flex-direction:column;gap:1px}
+.cm-ctx-sep{height:1px;margin:4px 6px;background:var(--border)}
+.cm-ctx-btn{display:flex;align-items:center;gap:9px;width:100%;height:33px;padding:0 9px;border:0;border-radius:8px;
+  background:transparent;cursor:pointer;color:var(--foreground);font:inherit;font-size:13px;font-weight:450;
+  letter-spacing:-.005em;text-align:start;white-space:nowrap;transition:background .12s ease,color .12s ease}
+.cm-ctx-btn:hover,.cm-ctx-btn:focus-visible{background:color-mix(in oklab,var(--foreground) 7%,transparent);outline:none}
+.cm-ctx-btn:active{background:color-mix(in oklab,var(--foreground) 10.5%,transparent)}
+.cm-ctx-btn svg{width:14.5px;height:14.5px;flex:none;color:var(--muted-foreground);transition:color .12s ease}
+.cm-ctx-btn:hover svg{color:var(--foreground)}
+.cm-ctx-btn[data-danger="true"]{color:var(--destructive)}
+.cm-ctx-btn[data-danger="true"] svg{color:var(--destructive);opacity:.9}
+.cm-ctx-btn[data-danger="true"]:hover,.cm-ctx-btn[data-danger="true"]:focus-visible{background:var(--destructive-soft);color:var(--destructive)}
+.cm-ctx-btn span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .cm-chev{width:15px;height:15px;flex:none;color:var(--muted-foreground);transition:transform .2s ease}
 .cm-item[aria-expanded="true"] .cm-chev{transform:rotate(180deg)}
 .cm-subpanel{margin:2px 6px 6px;padding:6px 8px 8px;border-radius:12px;background:color-mix(in oklab,var(--foreground) 4%,transparent);border:1px solid var(--border)}
 @media(prefers-reduced-motion:reduce){
-  .cm-item,.cm-chip,.cm-chip svg,.cm-pt,.cm-dot,.cm-more,.cm-chev{transition:none!important}
+  .cm-item,.cm-chip,.cm-chip svg,.cm-pt,.cm-dot,.cm-more,.cm-ctx-btn,.cm-chev{transition:none!important}
 }
 `;
 
@@ -357,8 +339,6 @@ export const CornerMenu = React.memo(function CornerMenu({
 }: CornerMenuProps) {
   const [expanded, setExpanded] = React.useState(false);
   const reducedMotion = useReducedMotion();
-  // Weak hardware: plain slide+fade instead of the 42fps keyframe morph.
-  const light = React.useMemo(() => isLowEndDevice(), []);
   const menuId = React.useId();
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
@@ -367,11 +347,13 @@ export const CornerMenu = React.memo(function CornerMenu({
   const iconRef = React.useRef<HTMLSpanElement | null>(null);
   const scrimRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const ctxMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const ctxTriggerElRef = React.useRef<HTMLButtonElement | null>(null);
+  const hasOpenCtxRef = React.useRef(false);
+  const closeCtxRef = React.useRef<() => void>(() => undefined);
 
   const stateRef = React.useRef<"closed" | "opening" | "open" | "closing">("closed");
-  const animRef = React.useRef<{ kind: "open" | "close"; t0: number; elapsed: number; prev: number } | null>(null);
-  const queuedRef = React.useRef(false);
-  const rafRef = React.useRef(0);
+  const settleTimerRef = React.useRef<number>(0);
   const sizeRef = React.useRef({ width: 300, height: 600 });
 
   const openPropRef = React.useRef(open);
@@ -438,7 +420,6 @@ export const CornerMenu = React.memo(function CornerMenu({
     let measured = false;
     let settledDrift = 0;
     let settledTop = 0;
-    let lastTriggerAlpha = -1;
 
     const measure = () => {
       const top = root.getBoundingClientRect().top;
@@ -447,72 +428,74 @@ export const CornerMenu = React.memo(function CornerMenu({
       sizeRef.current = { width, height };
       const k = width / 556;
       const ky = height / 595;
-      // Match the exact settled open position of keyframe F so transform settles at identity.
-      settledDrift = -(F[2] - 836) * k * 0.3;
-      settledTop = (734 - F[3] - 45) * ky * 0.5;
+      // Preserve exact settled open coordinates, dimensions, and radius.
+      settledDrift = -(SETTLED_F_R - 836) * k * 0.3;
+      settledTop = (734 - SETTLED_F_B - 45) * ky * 0.5;
       const isRight = anchorRef.current === "right";
-      card.style.left = `${isRight ? TRIGGER_SIZE - (settledDrift + width) : settledDrift}px`;
+      const cardLeft = isRight ? TRIGGER_SIZE - (settledDrift + width) : settledDrift;
+      const originX = TRIGGER_SIZE * 0.5 - cardLeft;
+      const originY = TRIGGER_SIZE * 0.5 - settledTop;
+
+      card.style.left = `${cardLeft}px`;
       card.style.top = `${settledTop}px`;
       card.style.width = `${width}px`;
       card.style.height = `${height}px`;
       card.style.borderRadius = "22.5px";
-      card.style.transformOrigin = isRight ? "100% 0%" : "0% 0%";
+      card.style.transformOrigin = `${originX.toFixed(2)}px ${originY.toFixed(2)}px`;
       cont.style.width = `${width}px`;
       cont.style.height = `${height}px`;
+      cont.style.transformOrigin = `${originX.toFixed(2)}px ${originY.toFixed(2)}px`;
       measured = true;
     };
 
-    /** GPU-composited frame mapper: only mutates transform & opacity per frame (0 layout/blur/shadow reflows). */
-    const applyM = (v: number[]) => {
-      const L = v[1];
-      const T = 734 - v[4];
-      const R = v[3];
-      const B = 734 - v[2];
-      const s = v[7];
-      const co = v[11];
+    const getClosedScale = () => {
       const { width: FW, height: FH } = sizeRef.current;
-      const k = FW / 556;
-      const ky = FH / 595;
-      const w = Math.max(6, TRIGGER_SIZE + (FW - TRIGGER_SIZE) * ((R - L - 144) / 412));
-      const h = Math.max(6, TRIGGER_SIZE + (FH - TRIGGER_SIZE) * ((B - T - 144) / 451));
-      const drift = -(R - 836) * k * 0.3;
-      const isRight = anchorRef.current === "right";
-      const tx = isRight ? -(drift - settledDrift) : drift - settledDrift;
-      const ty = (T - 45) * ky * 0.5 - settledTop;
-      const sx = Math.max(0.08, w / Math.max(1, FW));
-      const sy = Math.max(0.08, h / Math.max(1, FH));
+      const sx = Math.max(0.14, TRIGGER_SIZE / Math.max(1, FW));
+      const sy = Math.max(0.08, TRIGGER_SIZE / Math.max(1, FH));
+      return { sx: sx.toFixed(4), sy: sy.toFixed(4) };
+    };
 
-      card.style.transform = `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-      card.style.opacity = String(co);
-      scrim.style.opacity = String(0.45 * co);
-      cont.style.opacity = String(Math.max(0, Math.min(1, (s - 0.3) * 2)));
-
-      const ta = v[12];
-      if (ta !== lastTriggerAlpha) {
-        lastTriggerAlpha = ta;
-        trigger.style.opacity = String(ta);
-      }
-      icon.style.opacity = String(v[13]);
-      icon.style.transform = `translate3d(${(v[15] * 0.5).toFixed(2)}px,${(-v[16] * 0.5).toFixed(2)}px,0) scale(${v[17].toFixed(4)})`;
+    const clearTransitions = () => {
+      card.style.transition = "";
+      cont.style.transition = "";
+      scrim.style.transition = "";
+      trigger.style.transition = "";
+      icon.style.transition = "";
     };
 
     const settleVisuals = (isOpen: boolean) => {
+      clearTransitions();
       card.style.willChange = "";
       card.style.contain = "";
+      cont.style.willChange = "";
       scrim.style.willChange = "";
+      trigger.style.willChange = "";
+      icon.style.willChange = "";
       if (isOpen) {
         card.style.display = "block";
         scrim.style.display = "block";
-        card.style.transform = "";
+        card.style.transform = "translate3d(0,0,0) scale3d(1,1,1)";
         card.style.opacity = "1";
+        scrim.style.opacity = "0.45";
+        cont.style.transform = "translate3d(0,0,0) scale3d(1,1,1)";
         cont.style.opacity = "1";
+        trigger.style.opacity = "0";
+        icon.style.opacity = "0";
+        icon.style.transform = "translate3d(0,0,0) scale3d(0.85,0.85,1)";
         card.style.overflow = hasFooterRef.current ? "visible" : "hidden";
       } else {
+        const { sx, sy } = getClosedScale();
         card.style.overflow = "hidden";
         card.style.display = "none";
         scrim.style.display = "none";
-        card.style.transform = "";
-        icon.style.transform = "";
+        card.style.transform = `translate3d(0,0,0) scale3d(${sx},${sy},1)`;
+        card.style.opacity = "0";
+        scrim.style.opacity = "0";
+        cont.style.transform = "translate3d(0,0,0) scale3d(0.92,0.92,1)";
+        cont.style.opacity = "0";
+        trigger.style.opacity = "1";
+        icon.style.opacity = "1";
+        icon.style.transform = "translate3d(0,0,0) scale3d(1,1,1)";
       }
     };
 
@@ -521,7 +504,16 @@ export const CornerMenu = React.memo(function CornerMenu({
       first?.focus({ preventScroll: true });
     };
 
+    /**
+     * Pure compositor-thread 60fps+ hardware-accelerated open/close transition.
+     * Eliminates 30fps JS `requestAnimationFrame` keyframe loops on mobile.
+     */
     const start = (kind: "open" | "close") => {
+      if (settleTimerRef.current) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = 0;
+      }
+
       if (kind === "open") {
         if (!measured) measure();
         card.style.display = "block";
@@ -534,13 +526,6 @@ export const CornerMenu = React.memo(function CornerMenu({
       }
 
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        if (rafRef.current) {
-          cancelAnimationFrame(rafRef.current);
-          rafRef.current = 0;
-        }
-        animRef.current = null;
-        const k = kind === "open" ? OPEN : CLOSE;
-        applyM(k[k.length - 1]);
         const isOpen = kind === "open";
         stateRef.current = isOpen ? "open" : "closed";
         settleVisuals(isOpen);
@@ -549,103 +534,75 @@ export const CornerMenu = React.memo(function CornerMenu({
         return;
       }
 
-      // Weak devices: soft slide+fade from the corner — compositor-friendly,
-      // no keyframe sampling, so the menu opens smoothly even on tiny CPUs.
-      if (light) {
-        const isRight = anchorRef.current === "right";
-        const slideX = isRight ? 1 : -1;
-        card.style.overflow = "hidden";
-        card.style.willChange = "transform, opacity";
-        if (kind === "open") {
-          setOpenDom(true);
-        } else {
-          card.style.pointerEvents = "none";
-          scrim.style.pointerEvents = "none";
-        }
-        const duration = kind === "open" ? 260 : 180;
-        const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
-        const started = performance.now();
-        animRef.current = { kind, t0: started, elapsed: 0, prev: started };
-        stateRef.current = kind === "open" ? "opening" : "closing";
-
-        const applyLight = (o: number) => {
-          card.style.opacity = String(o);
-          card.style.transform = `translate3d(${((1 - o) * 16 * slideX).toFixed(2)}px,${((1 - o) * -10).toFixed(2)}px,0)`;
-          scrim.style.opacity = String(0.45 * o);
-          cont.style.opacity = "1";
-          icon.style.opacity = "1";
-          icon.style.transform = "";
-        };
-
-        const finishLight = () => {
-          stateRef.current = kind === "open" ? "open" : "closed";
-          settleVisuals(kind === "open");
-          setOpen(kind === "open");
-          animRef.current = null;
-          if (kind === "open") {
-            focusFirstItem();
-          } else {
-            if (searchOpenRef.current) {
-              onSearchOpenChangeRef.current?.(false);
-              onSearchQueryChangeRef.current?.("");
-            }
-            if (!hideTriggerRef.current) trigger.focus({ preventScroll: true });
-          }
-          if (queuedRef.current) {
-            queuedRef.current = false;
-            toggleInternal();
-          }
-        };
-
-        const tickLight = (now: number) => {
-          const raw = Math.min(1, Math.max(0, (now - started) / duration));
-          const eased = easeOutCubic(raw);
-          applyLight(kind === "open" ? eased : 1 - eased);
-          if (raw >= 1) {
-            finishLight();
-            return;
-          }
-          rafRef.current = requestAnimationFrame(tickLight);
-        };
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        applyLight(kind === "open" ? 0 : 1);
-        rafRef.current = requestAnimationFrame(tickLight);
-        return;
-      }
+      const { sx, sy } = getClosedScale();
+      const durationMs = kind === "open" ? Math.min(260, SORT_OPEN_MS) : Math.min(180, SORT_CLOSE_MS);
+      const easeCss =
+        kind === "open"
+          ? "cubic-bezier(0.22, 1, 0.36, 1)"
+          : "cubic-bezier(0.32, 0, 0.15, 1)";
 
       card.style.overflow = "hidden";
       card.style.willChange = "transform, opacity";
       card.style.contain = "layout style paint";
+      cont.style.willChange = "transform, opacity";
       scrim.style.willChange = "opacity";
-      const lightStart = performance.now();
-      animRef.current = { kind, t0: lightStart, elapsed: 0, prev: lightStart };
-      stateRef.current = kind === "open" ? "opening" : "closing";
+      trigger.style.willChange = "opacity";
+      icon.style.willChange = "transform, opacity";
+
       if (kind === "open") {
-        // Update DOM interactivity immediately without triggering a React re-render on frame 1.
+        if (stateRef.current === "closed") {
+          clearTransitions();
+          card.style.transform = `translate3d(0,0,0) scale3d(${sx},${sy},1)`;
+          card.style.opacity = "0";
+          cont.style.transform = "translate3d(0,0,0) scale3d(0.92,0.92,1)";
+          cont.style.opacity = "0";
+          scrim.style.opacity = "0";
+          // Commit starting GPU layer state before triggering compositor transition
+          void card.offsetWidth;
+        }
+        stateRef.current = "opening";
         setOpenDom(true);
+        card.style.transition = `transform ${durationMs}ms ${easeCss}, opacity ${Math.round(durationMs * 0.45)}ms ease-out`;
+        cont.style.transition = `transform ${durationMs}ms ${easeCss}, opacity ${Math.round(durationMs * 0.65)}ms ease-out 20ms`;
+        scrim.style.transition = `opacity ${durationMs}ms ease-out`;
+        trigger.style.transition = `opacity 120ms ease-out`;
+        icon.style.transition = `transform 160ms ${easeCss}, opacity 120ms ease-out`;
+
+        card.style.transform = "translate3d(0,0,0) scale3d(1,1,1)";
+        card.style.opacity = "1";
+        cont.style.transform = "translate3d(0,0,0) scale3d(1,1,1)";
+        cont.style.opacity = "1";
+        scrim.style.opacity = "0.45";
+        trigger.style.opacity = "0";
+        icon.style.opacity = "0";
+        icon.style.transform = "translate3d(0,0,0) scale3d(0.85,0.85,1)";
       } else {
+        stateRef.current = "closing";
         card.style.pointerEvents = "none";
         scrim.style.pointerEvents = "none";
-      }
-      if (!rafRef.current) rafRef.current = requestAnimationFrame(tick);
-    };
 
-    const tick = (now: number) => {
-      rafRef.current = 0;
-      const anim = animRef.current;
-      if (!anim) return;
-      const k = anim.kind === "open" ? OPEN : CLOSE;
-      const step = Math.min(Math.max(now - anim.prev, 0), 1000 / FPS);
-      anim.prev = now;
-      anim.elapsed += step;
-      const f = k[0][0] + (anim.elapsed / 1000) * FPS;
-      if (f >= k[k.length - 1][0]) {
-        applyM(k[k.length - 1]);
-        const isOpen = anim.kind === "open";
+        card.style.transition = `transform ${durationMs}ms ${easeCss}, opacity ${Math.round(durationMs * 0.55)}ms ease-in ${Math.round(durationMs * 0.35)}ms`;
+        cont.style.transition = `transform ${durationMs}ms ${easeCss}, opacity ${Math.round(durationMs * 0.5)}ms ease-in`;
+        scrim.style.transition = `opacity ${durationMs}ms ease-in`;
+        trigger.style.transition = `opacity 140ms ease-out 40ms`;
+        icon.style.transition = `transform 170ms ${easeCss}, opacity 140ms ease-out 40ms`;
+
+        card.style.transform = `translate3d(0,0,0) scale3d(${sx},${sy},1)`;
+        card.style.opacity = "0";
+        cont.style.transform = "translate3d(0,0,0) scale3d(0.92,0.92,1)";
+        cont.style.opacity = "0";
+        scrim.style.opacity = "0";
+        trigger.style.opacity = "1";
+        icon.style.opacity = "1";
+        icon.style.transform = "translate3d(0,0,0) scale3d(1,1,1)";
+      }
+
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = 0;
+        const isOpen = kind === "open";
         stateRef.current = isOpen ? "open" : "closed";
         settleVisuals(isOpen);
         setOpen(isOpen);
-        animRef.current = null;
         if (isOpen) {
           focusFirstItem();
         } else {
@@ -655,25 +612,14 @@ export const CornerMenu = React.memo(function CornerMenu({
           }
           if (!hideTriggerRef.current) trigger.focus({ preventScroll: true });
         }
-        if (queuedRef.current) {
-          queuedRef.current = false;
-          toggleInternal();
-        }
-      } else {
-        applyM(sample(k, f));
-        rafRef.current = requestAnimationFrame(tick);
-      }
+      }, durationMs + 16);
     };
 
     const toggleInternal = () => {
-      if (animRef.current) {
-        queuedRef.current = true;
-        return;
-      }
-      if (stateRef.current === "closed") {
+      if (stateRef.current === "closed" || stateRef.current === "closing") {
         closeOtherCornerMenus(menuId);
         start("open");
-      } else if (stateRef.current === "open") {
+      } else {
         start("close");
       }
     };
@@ -703,10 +649,8 @@ export const CornerMenu = React.memo(function CornerMenu({
         onOpenChangeRef.current?.(false);
         return;
       }
-      if (stateRef.current === "open") {
+      if (stateRef.current === "open" || stateRef.current === "opening") {
         start("close");
-      } else if (stateRef.current === "opening") {
-        queuedRef.current = true;
       }
     };
 
@@ -714,10 +658,12 @@ export const CornerMenu = React.memo(function CornerMenu({
     openCoordinators.set(menuId, close);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (stateRef.current !== "open") return;
+      if (stateRef.current !== "open" && stateRef.current !== "opening") return;
       if (event.key === "Escape") {
         event.preventDefault();
-        if (searchOpenRef.current && onSearchOpenChangeRef.current) {
+        if (hasOpenCtxRef.current) {
+          closeCtxRef.current();
+        } else if (searchOpenRef.current && onSearchOpenChangeRef.current) {
           onSearchOpenChangeRef.current(false);
           onSearchQueryChangeRef.current?.("");
         } else {
@@ -737,6 +683,7 @@ export const CornerMenu = React.memo(function CornerMenu({
     };
 
     const onResize = () => {
+      closeCtxRef.current();
       if (stateRef.current === "open") {
         measure();
         settleVisuals(true);
@@ -751,15 +698,24 @@ export const CornerMenu = React.memo(function CornerMenu({
 
     const detachOutside = attachOutsideDismiss({
       isActive: () => stateRef.current === "open" || stateRef.current === "opening",
-      isInside: (target, path) =>
-        card.contains(target) ||
-        trigger.contains(target) ||
-        Boolean(path && (path.includes(card) || path.includes(trigger))),
+      isInside: (target, path) => {
+        const ctxEl = ctxMenuRef.current;
+        return (
+          card.contains(target) ||
+          trigger.contains(target) ||
+          Boolean(ctxEl && ctxEl.contains(target)) ||
+          Boolean(
+            path &&
+              (path.includes(card) ||
+                path.includes(trigger) ||
+                Boolean(ctxEl && path.includes(ctxEl))),
+          )
+        );
+      },
       onDismiss: close,
     });
 
     measure();
-    applyM(OPEN[0]);
     settleVisuals(false);
     setOpen(false);
     window.addEventListener("keydown", onKeyDown);
@@ -768,10 +724,8 @@ export const CornerMenu = React.memo(function CornerMenu({
 
     return () => {
       detachOutside();
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = 0;
-      animRef.current = null;
-      queuedRef.current = false;
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = 0;
       openCoordinators.delete(menuId);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
@@ -784,22 +738,117 @@ export const CornerMenu = React.memo(function CornerMenu({
     apiRef.current.syncOpen(open);
   }, [open]);
 
-  const [openActionId, setOpenActionId] = React.useState<string | null>(null);
+  const [actionMenu, setActionMenu] = React.useState<{
+    itemId: string;
+    menuLabel: string;
+    items: CornerMenuItem[];
+    left: number;
+    top?: number;
+    bottom?: number;
+    originX: "left" | "right";
+    originY: "top" | "bottom";
+  } | null>(null);
   const [openSubmenuId, setOpenSubmenuId] = React.useState<string | null>(null);
+
+  hasOpenCtxRef.current = Boolean(actionMenu);
+  closeCtxRef.current = () => {
+    ctxTriggerElRef.current = null;
+    setActionMenu(null);
+  };
   resetSubmenusRef.current = () => {
-    setOpenActionId(null);
+    ctxTriggerElRef.current = null;
+    setActionMenu(null);
     setOpenSubmenuId(null);
   };
 
   React.useEffect(() => {
     if (!expanded) {
-      setOpenActionId(null);
+      ctxTriggerElRef.current = null;
+      setActionMenu(null);
       setOpenSubmenuId(null);
     }
   }, [expanded]);
 
+  React.useEffect(() => {
+    if (!actionMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (ctxMenuRef.current?.contains(target)) return;
+      if (ctxTriggerElRef.current?.contains(target)) return;
+      ctxTriggerElRef.current = null;
+      setActionMenu(null);
+    };
+    const onScroll = (e: Event) => {
+      if (ctxMenuRef.current && e.target instanceof Node && ctxMenuRef.current.contains(e.target)) {
+        return;
+      }
+      ctxTriggerElRef.current = null;
+      setActionMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [actionMenu]);
+
+  const toggleActionMenu = (
+    item: CornerMenuItem,
+    buttonEl: HTMLButtonElement,
+  ) => {
+    if (!item.menuItems?.length) return;
+    if (actionMenu?.itemId === item.id) {
+      ctxTriggerElRef.current = null;
+      setActionMenu(null);
+      return;
+    }
+    ctxTriggerElRef.current = buttonEl;
+    const rect = buttonEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const MENU_W = 168;
+    const estH = item.menuItems.length * 34 + 18;
+
+    let left: number;
+    let originX: "left" | "right";
+    if (rect.left - 4 + MENU_W <= vw - 12) {
+      left = Math.max(10, Math.round(rect.left - 4));
+      originX = "left";
+    } else {
+      left = Math.max(10, Math.min(vw - MENU_W - 10, Math.round(rect.right - MENU_W)));
+      originX = "right";
+    }
+
+    const spaceBelow = vh - rect.bottom;
+    const flipUp = spaceBelow < estH + 14 && rect.top > spaceBelow;
+    if (flipUp) {
+      setActionMenu({
+        itemId: item.id,
+        menuLabel: item.menuLabel ?? "More",
+        items: item.menuItems,
+        left,
+        bottom: Math.round(vh - rect.top + 5),
+        originX,
+        originY: "bottom",
+      });
+    } else {
+      setActionMenu({
+        itemId: item.id,
+        menuLabel: item.menuLabel ?? "More",
+        items: item.menuItems,
+        left,
+        top: Math.round(rect.bottom + 5),
+        originX,
+        originY: "top",
+      });
+    }
+  };
+
   const activate = (item: CornerMenuItem) => {
-    setOpenActionId(null);
+    ctxTriggerElRef.current = null;
+    setActionMenu(null);
     if (!item.keepOpen) {
       apiRef.current.close();
     }
@@ -807,8 +856,11 @@ export const CornerMenu = React.memo(function CornerMenu({
   };
 
   const runItemAction = (item: CornerMenuItem) => {
-    setOpenActionId(null);
-    apiRef.current.close();
+    ctxTriggerElRef.current = null;
+    setActionMenu(null);
+    if (!item.keepOpen) {
+      apiRef.current.close();
+    }
     item.onClick?.();
   };
 
@@ -859,14 +911,14 @@ export const CornerMenu = React.memo(function CornerMenu({
               );
 
               if (item.menuItems?.length) {
-                const isTrayOpen = openActionId === item.id;
+                const isTrayOpen = actionMenu?.itemId === item.id;
                 return (
-                  <div
-                    key={item.id}
-                    className="cm-row-wrap"
-                    data-actions-open={isTrayOpen ? "true" : undefined}
-                  >
-                    <div className="cm-row">
+                  <div key={item.id} className="cm-row-wrap">
+                    <div
+                      className="cm-row"
+                      data-active={item.active ? "true" : undefined}
+                      data-actions-open={isTrayOpen ? "true" : undefined}
+                    >
                       <button
                         type="button"
                         role="menuitem"
@@ -882,58 +934,20 @@ export const CornerMenu = React.memo(function CornerMenu({
                         type="button"
                         className="cm-more"
                         aria-label={item.menuLabel ?? "More"}
+                        aria-haspopup="menu"
                         aria-expanded={isTrayOpen}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOpenActionId(isTrayOpen ? null : item.id);
+                          toggleActionMenu(item, e.currentTarget);
                         }}
                       >
                         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <circle cx="5" cy="12" r="1.9" />
-                          <circle cx="12" cy="12" r="1.9" />
-                          <circle cx="19" cy="12" r="1.9" />
+                          <circle cx="5.5" cy="12" r="1.65" />
+                          <circle cx="12" cy="12" r="1.65" />
+                          <circle cx="18.5" cy="12" r="1.65" />
                         </svg>
                       </button>
                     </div>
-                    <AnimatePresence initial={false}>
-                      {isTrayOpen ? (
-                        <motion.div
-                          key={`${item.id}-actions`}
-                          role="group"
-                          aria-label={item.menuLabel ?? "More"}
-                          initial={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0, y: -4 }}
-                          animate={reducedMotion ? { opacity: 1 } : { height: "auto", opacity: 1, y: 0 }}
-                          exit={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0, y: -4 }}
-                          transition={
-                            reducedMotion
-                              ? { duration: 0.1 }
-                              : { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
-                          }
-                          style={{ overflow: "hidden" }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="cm-actions-tray">
-                            {item.menuItems.map((action) => {
-                              const AIcon = action.icon;
-                              return (
-                                <button
-                                  key={action.id}
-                                  type="button"
-                                  role="menuitem"
-                                  data-danger={action.hue === 0 ? "true" : undefined}
-                                  className="cm-action-btn"
-                                  title={action.label}
-                                  onClick={() => runItemAction(action)}
-                                >
-                                  {AIcon ? <AIcon strokeWidth={1.7} /> : null}
-                                  <span dir="auto">{action.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </motion.div>
-                      ) : null}
-                    </AnimatePresence>
                   </div>
                 );
               }
@@ -958,15 +972,28 @@ export const CornerMenu = React.memo(function CornerMenu({
                       {subOpen ? (
                         <motion.div
                           key={`${item.id}-sub`}
-                          initial={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0, y: -4 }}
-                          animate={reducedMotion ? { opacity: 1 } : { height: "auto", opacity: 1, y: 0 }}
-                          exit={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0, y: -4 }}
-                          transition={
+                          initial={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0, scale: 0.94 }}
+                          animate={
                             reducedMotion
-                              ? { duration: 0.1 }
-                              : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }
+                              ? { opacity: 1 }
+                              : {
+                                  height: "auto",
+                                  opacity: 1,
+                                  scale: 1,
+                                  transition: { duration: 0.21, ease: SORT_OPEN_EASE },
+                                }
                           }
-                          style={{ overflow: "hidden" }}
+                          exit={
+                            reducedMotion
+                              ? { opacity: 0 }
+                              : {
+                                  height: 0,
+                                  opacity: 0,
+                                  scale: 0.94,
+                                  transition: { duration: 0.155, ease: SORT_CLOSE_EASE },
+                                }
+                          }
+                          style={{ overflow: "hidden", transformOrigin: "top center" }}
                         >
                           <div className="cm-subpanel">{item.submenu}</div>
                         </motion.div>
@@ -1032,6 +1059,20 @@ export const CornerMenu = React.memo(function CornerMenu({
 
   const renderedFooter = typeof footer === "function" ? footer(() => apiRef.current.close()) : footer;
 
+  const activeCtxItems = React.useMemo(() => {
+    if (!actionMenu) return null;
+    for (const sec of sections) {
+      for (const it of sec.items) {
+        if (it.id === actionMenu.itemId && it.menuItems?.length) {
+          return it.menuItems;
+        }
+      }
+    }
+    return actionMenu.items;
+  }, [actionMenu, sections]);
+
+  const ctxRtl = Boolean(activeCtxItems?.[0] && isPersianText(activeCtxItems[0].label));
+
   return (
     <>
       <div ref={scrimRef} className="cm-scrim" aria-hidden="true" />
@@ -1063,9 +1104,6 @@ export const CornerMenu = React.memo(function CornerMenu({
             ref={contRef}
             className={cn("cm-cont", footer && "cm-cont-footer")}
             dir="ltr"
-            onClick={() => {
-              if (openActionId) setOpenActionId(null);
-            }}
           >
             {header ? <div className="cm-brand">{header}</div> : null}
             {footer ? (
@@ -1079,6 +1117,118 @@ export const CornerMenu = React.memo(function CornerMenu({
           </div>
         </div>
       </div>
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {actionMenu && activeCtxItems ? (
+                <motion.div
+                  ref={ctxMenuRef}
+                  key={actionMenu.itemId}
+                  role="menu"
+                  aria-label={actionMenu.menuLabel}
+                  dir={ctxRtl ? "rtl" : "ltr"}
+                  className="cm-ctx-menu"
+                  initial={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, scaleX: 0.56, scaleY: 0.24 }
+                  }
+                  animate={
+                    reducedMotion
+                      ? { opacity: 1 }
+                      : {
+                          opacity: 1,
+                          scaleX: 1,
+                          scaleY: 1,
+                          transition: {
+                            scaleX: { duration: 0.3, ease: SORT_OPEN_EASE },
+                            scaleY: { duration: 0.21, ease: SORT_OPEN_EASE },
+                            opacity: { duration: 0.065, ease: "easeOut" },
+                          },
+                        }
+                  }
+                  exit={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : {
+                          opacity: 0,
+                          scaleX: 0.56,
+                          scaleY: 0.24,
+                          transition: {
+                            scaleX: { duration: 0.18, ease: SORT_CLOSE_EASE },
+                            scaleY: { duration: 0.155, delay: 0.02, ease: SORT_CLOSE_EASE },
+                            opacity: { duration: 0.065, delay: 0.115, ease: "easeIn" },
+                          },
+                        }
+                  }
+                  style={{
+                    left: actionMenu.left,
+                    top: actionMenu.top,
+                    bottom: actionMenu.bottom,
+                    transformOrigin: `${actionMenu.originY} ${actionMenu.originX}`,
+                  }}
+                >
+                  <motion.div
+                    className="cm-ctx-inner"
+                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+                    animate={
+                      reducedMotion
+                        ? { opacity: 1 }
+                        : {
+                            opacity: 1,
+                            scale: 1,
+                            transition: {
+                              scale: { duration: 0.295, ease: SORT_OPEN_EASE },
+                              opacity: { duration: 0.21, delay: 0.025, ease: SORT_OPEN_EASE },
+                            },
+                          }
+                    }
+                    exit={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : {
+                            opacity: 0,
+                            scale: 0.6,
+                            transition: {
+                              scale: { duration: 0.17, ease: SORT_CLOSE_EASE },
+                              opacity: { duration: 0.085, ease: SORT_CLOSE_EASE },
+                            },
+                          }
+                    }
+                    style={{
+                      transformOrigin: `${actionMenu.originY} ${actionMenu.originX}`,
+                    }}
+                  >
+                    {activeCtxItems.map((action, idx) => {
+                      const AIcon = action.icon;
+                      const isDanger = action.hue === 0;
+                      const showSep = isDanger && idx > 0;
+                      return (
+                        <React.Fragment key={action.id}>
+                          {showSep ? <div className="cm-ctx-sep" role="separator" /> : null}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-danger={isDanger ? "true" : undefined}
+                            className="cm-ctx-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              runItemAction(action);
+                            }}
+                          >
+                            {AIcon ? <AIcon strokeWidth={1.65} /> : null}
+                            <span dir="auto">{action.label}</span>
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </motion.div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </>
   );
 });

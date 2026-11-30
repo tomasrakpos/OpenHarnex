@@ -22,6 +22,7 @@ import {
   type SmokeColors,
 } from "@/components/ui/smoky-button";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
+import { SORT_CLOSE_EASE, SORT_OPEN_EASE } from "@/lib/sortMenuMotion";
 import { cn } from "@/lib/utils";
 
 export type AccountUser = { name: string; email?: string; avatarUrl?: string | null };
@@ -177,92 +178,159 @@ export function AccountCard({ user, items, onSignIn, className }: AccountCardPro
             className="acc-pop"
             role="menu"
             aria-label={t.menu}
-            style={FRAME}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduce ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 420, damping: 30 }}
+            style={{ ...FRAME, overflow: "hidden" }}
+            initial={reduce ? { opacity: 0 } : { opacity: 0, scaleX: 0.56, scaleY: 0.24 }}
+            animate={
+              reduce
+                ? { opacity: 1 }
+                : {
+                    opacity: 1,
+                    scaleX: 1,
+                    scaleY: 1,
+                    transition: {
+                      scaleX: { duration: 0.3, ease: SORT_OPEN_EASE },
+                      scaleY: { duration: 0.21, ease: SORT_OPEN_EASE },
+                      opacity: { duration: 0.065, ease: "easeOut" },
+                    },
+                  }
+            }
+            exit={
+              reduce
+                ? { opacity: 0 }
+                : {
+                    opacity: 0,
+                    scaleX: 0.56,
+                    scaleY: 0.24,
+                    transition: {
+                      scaleX: { duration: 0.18, ease: SORT_CLOSE_EASE },
+                      scaleY: { duration: 0.155, delay: 0.02, ease: SORT_CLOSE_EASE },
+                      opacity: { duration: 0.065, delay: 0.115, ease: "easeOut" },
+                    },
+                  }
+            }
           >
-            <div className="acc-head">
-              <span className="acc-av">
-                {user?.avatarUrl && imgOk ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" onError={() => setImgOk(false)} /> : initial}
-              </span>
-              <span className="acc-meta">
-                <span className="acc-name">{name}</span>
-                {user?.email ? <span className="acc-sub">{user.email}</span> : null}
-              </span>
-            </div>
-            <div className="acc-sep" />
+            <motion.div
+              style={{ transformOrigin: "bottom center" }}
+              initial={reduce ? false : { opacity: 0, scale: 0.6 }}
+              animate={
+                reduce
+                  ? { opacity: 1 }
+                  : {
+                      opacity: 1,
+                      scale: 1,
+                      transition: {
+                        scale: { duration: 0.295, ease: SORT_OPEN_EASE },
+                        opacity: { duration: 0.21, delay: 0.025, ease: [0.22, 0.9, 0.32, 1] },
+                      },
+                    }
+              }
+              exit={
+                reduce
+                  ? { opacity: 0 }
+                  : {
+                      opacity: 0,
+                      scale: 0.6,
+                      transition: {
+                        scale: { duration: 0.17, ease: SORT_CLOSE_EASE },
+                        opacity: { duration: 0.085, ease: "easeOut" },
+                      },
+                    }
+              }
+            >
+              <div className="acc-head">
+                <span className="acc-av">
+                  {user?.avatarUrl && imgOk ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" onError={() => setImgOk(false)} /> : initial}
+                </span>
+                <span className="acc-meta">
+                  <span className="acc-name">{name}</span>
+                  {user?.email ? <span className="acc-sub">{user.email}</span> : null}
+                </span>
+              </div>
+              <div className="acc-sep" />
 
-            {items.map((it) => {
-              const subOpen = openSubId === it.id;
-              return (
-                <div key={it.id} style={{ display: "contents" }}>
-                  {it.separatorBefore && <div className="acc-sep" />}
-                  {it.submenu ? (
-                    <>
-                      <button
-                        type="button"
+              {items.map((it) => {
+                const subOpen = openSubId === it.id;
+                return (
+                  <div key={it.id} style={{ display: "contents" }}>
+                    {it.separatorBefore && <div className="acc-sep" />}
+                    {it.submenu ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-expanded={subOpen}
+                          className={"acc-item" + (it.danger ? " danger" : "")}
+                          onClick={() => setOpenSubId((cur) => (cur === it.id ? null : it.id))}
+                        >
+                          {it.icon}
+                          <span className="acc-item-label">{it.label}</span>
+                          <ChevronDown className="acc-chev" aria-hidden="true" />
+                        </button>
+                        <AnimatePresence initial={false}>
+                          {subOpen ? (
+                            <motion.div
+                              key={`${it.id}-sub`}
+                              initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0, scale: 0.94 }}
+                              animate={
+                                reduce
+                                  ? { opacity: 1 }
+                                  : {
+                                      height: "auto",
+                                      opacity: 1,
+                                      scale: 1,
+                                      transition: { duration: 0.21, ease: SORT_OPEN_EASE },
+                                    }
+                              }
+                              exit={
+                                reduce
+                                  ? { opacity: 0 }
+                                  : {
+                                      height: 0,
+                                      opacity: 0,
+                                      scale: 0.94,
+                                      transition: { duration: 0.155, ease: SORT_CLOSE_EASE },
+                                    }
+                              }
+                              style={{ overflow: "hidden", transformOrigin: "top center" }}
+                            >
+                              <div className="acc-subpanel">{it.submenu}</div>
+                            </motion.div>
+                          ) : null}
+                        </AnimatePresence>
+                      </>
+                    ) : it.href ? (
+                      <a
+                        href={it.href}
+                        target="_blank"
+                        rel="noreferrer"
                         role="menuitem"
-                        aria-expanded={subOpen}
                         className={"acc-item" + (it.danger ? " danger" : "")}
-                        onClick={() => setOpenSubId((cur) => (cur === it.id ? null : it.id))}
+                        onClick={() => {
+                          setOpen(false);
+                          it.onClick?.();
+                        }}
                       >
                         {it.icon}
                         <span className="acc-item-label">{it.label}</span>
-                        <ChevronDown className="acc-chev" aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={"acc-item" + (it.danger ? " danger" : "")}
+                        onClick={() => {
+                          setOpen(false);
+                          it.onClick?.();
+                        }}
+                      >
+                        {it.icon}
+                        <span className="acc-item-label">{it.label}</span>
                       </button>
-                      <AnimatePresence initial={false}>
-                        {subOpen ? (
-                          <motion.div
-                            key={`${it.id}-sub`}
-                            initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0, y: -4 }}
-                            animate={reduce ? { opacity: 1 } : { height: "auto", opacity: 1, y: 0 }}
-                            exit={reduce ? { opacity: 0 } : { height: 0, opacity: 0, y: -4 }}
-                            transition={
-                              reduce
-                                ? { duration: 0.1 }
-                                : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }
-                            }
-                            style={{ overflow: "hidden" }}
-                          >
-                            <div className="acc-subpanel">{it.submenu}</div>
-                          </motion.div>
-                        ) : null}
-                      </AnimatePresence>
-                    </>
-                  ) : it.href ? (
-                    <a
-                      href={it.href}
-                      target="_blank"
-                      rel="noreferrer"
-                      role="menuitem"
-                      className={"acc-item" + (it.danger ? " danger" : "")}
-                      onClick={() => {
-                        setOpen(false);
-                        it.onClick?.();
-                      }}
-                    >
-                      {it.icon}
-                      <span className="acc-item-label">{it.label}</span>
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className={"acc-item" + (it.danger ? " danger" : "")}
-                      onClick={() => {
-                        setOpen(false);
-                        it.onClick?.();
-                      }}
-                    >
-                      {it.icon}
-                      <span className="acc-item-label">{it.label}</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                    )}
+                  </div>
+                );
+              })}
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

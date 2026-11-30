@@ -198,7 +198,7 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "pause",
       "replay"
     ],
-    "estimatedTokens": 1052,
+    "estimatedTokens": 1034,
     "skillPath": "arcade-game-loops/SKILL.md",
     "references": []
   },
@@ -1185,7 +1185,7 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "website",
       "react"
     ],
-    "estimatedTokens": 927,
+    "estimatedTokens": 914,
     "skillPath": "framer-motion-delight/SKILL.md",
     "references": []
   },
@@ -1826,7 +1826,7 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "bug",
       "typescript"
     ],
-    "estimatedTokens": 1039,
+    "estimatedTokens": 1026,
     "skillPath": "import-safeguard-and-self-healing/SKILL.md",
     "references": []
   },
@@ -3068,7 +3068,7 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "react",
       "website"
     ],
-    "estimatedTokens": 1070,
+    "estimatedTokens": 1053,
     "skillPath": "shadcn-ui-patterns/SKILL.md",
     "references": []
   },
@@ -3114,7 +3114,7 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "website",
       "react"
     ],
-    "estimatedTokens": 880,
+    "estimatedTokens": 869,
     "skillPath": "sonner-feedback-and-loading/SKILL.md",
     "references": []
   },
@@ -3840,7 +3840,7 @@ export const SKILLS_METADATA_INDEX: SkillMetadata[] = [
       "sound-effect",
       "arcade"
     ],
-    "estimatedTokens": 1019,
+    "estimatedTokens": 997,
     "skillPath": "web-audio-procedural-sound/SKILL.md",
     "references": []
   }

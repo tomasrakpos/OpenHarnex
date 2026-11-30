@@ -4,19 +4,21 @@ import { Toaster, toast } from "sonner";
 import { ChatView } from "@/app/ChatView";
 import { resetProvidersOnce } from "@/db/defaults";
 import { ArrowLeft } from "lucide-react";
+import type { SmokeLoginStage } from "@/components/ui/smoke-login";
+import { PlasmaShaderBackground } from "@/components/ui/plasma-shader-background";
 import { HeaderBlur } from "@/features/layout/HeaderBlur";
 import { MobilePreviewPager } from "@/features/layout/MobilePreviewPager";
 import { TopBar } from "@/features/layout/TopBar";
 import { UnlockGate } from "@/features/settings/UnlockGate";
 import { localizeError } from "@/lib/errors";
 import { isLowEndDevice } from "@/lib/device";
+import { parseChatIdFromPath } from "@/lib/urlRouter";
 import { getPerformanceTier, initPerformanceTier } from "@/lib/performanceTier";
 import { startAccountSync, stopAccountSync } from "@/lib/accountSync";
 import {
   loadAuthPanel,
   loadCommandPalette,
   loadGlassIntro,
-  loadHalftoneFlowHero,
   loadModelPicker,
   loadProvidersPage,
   loadProviderWizard,
@@ -51,7 +53,6 @@ const AuthPanel = React.lazy(loadAuthPanel);
 const SmokeLogin = React.lazy(loadSmokeLogin);
 const RightPanel = React.lazy(loadRightPanel);
 const RightPanelBody = React.lazy(loadRightPanelBody);
-const HalftoneFlowHero = React.lazy(loadHalftoneFlowHero);
 const GlassIntro = React.lazy(loadGlassIntro);
 
 function ViewLoadingFallback() {
@@ -140,40 +141,96 @@ export default function App() {
   // visitor can take from the menu whenever they want, not a gate in front of
   // the product. The page also never shows for a signed-in visitor.
   const showLogin = !signedIn && authGateOpen;
-  const closeAuthGate = React.useCallback(() => setAuthGateOpen(false), [setAuthGateOpen]);
+  const [loginStage, setLoginStage] = React.useState<SmokeLoginStage>("idle");
+  const [postAuthVeil, setPostAuthVeil] = React.useState<"hidden" | "solid" | "fading">("hidden");
+  React.useEffect(() => {
+    if (!showLogin) setLoginStage("idle");
+  }, [showLogin]);
+  React.useEffect(() => {
+    if (postAuthVeil === "hidden") return;
+    if (postAuthVeil === "solid") {
+      const raf = window.requestAnimationFrame(() => setPostAuthVeil("fading"));
+      return () => window.cancelAnimationFrame(raf);
+    }
+    const timer = window.setTimeout(() => setPostAuthVeil("hidden"), 560);
+    return () => window.clearTimeout(timer);
+  }, [postAuthVeil]);
+  const closeAuthGate = React.useCallback(() => {
+    setLoginStage("idle");
+    setAuthGateOpen(false);
+  }, [setAuthGateOpen]);
+  const handleAuthBack = React.useCallback(() => {
+    if (loginStage !== "idle") {
+      setLoginStage("idle");
+      return;
+    }
+    closeAuthGate();
+  }, [loginStage, closeAuthGate]);
   const googleSignIn = React.useCallback(async () => {
     const wasSignedIn = useAuthStore.getState().signedIn;
     await useAuthStore.getState().signInWithGoogle();
     if (!wasSignedIn && useAuthStore.getState().signedIn) {
+      setPostAuthVeil("solid");
       setAuthGateOpen(false);
       toast.success(t("auth.welcomeCreditsToast"));
     }
   }, [setAuthGateOpen, t]);
 
-  // Escape leaves the sign-up page, like any other overlay.
+  // Escape steps back from the white cover if active, otherwise leaves the sign-up page.
   React.useEffect(() => {
     if (!showLogin) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeAuthGate();
+      if (event.key === "Escape") handleAuthBack();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showLogin, closeAuthGate]);
+  }, [showLogin, handleAuthBack]);
 
   const chats = useChatsStore((s) => s.chats);
   const messages = useChatsStore((s) => s.messages);
   const activeChatId = useChatsStore((s) => s.activeChatId);
+  const isStreaming = useChatsStore((s) => Boolean(s.streaming));
+  const lobbySubmitting = useUiStore((s) => s.lobbySubmitting);
+  const [routeChatId, setRouteChatId] = React.useState<string | null>(() => parseChatIdFromPath());
   const activeChat = React.useMemo(
     () => chats.find((item) => item.id === activeChatId) ?? null,
     [chats, activeChatId],
   );
-  // The colorful background belongs to the landing state. As soon as a real
-  // conversation exists it settles into a dark, quiet canvas behind the thread,
-  // which keeps the text readable and the glass composer calm.
-  const inConversation = React.useMemo(
-    () => view === "chat" && activeThread(messages, activeChat).length > 0,
-    [messages, activeChat, view],
+  const hasActiveChatMessages = React.useMemo(
+    () => Boolean(activeChatId && messages.some((item) => item.chatId === activeChatId)),
+    [activeChatId, messages],
   );
+  // The background halo belongs strictly to the Lobby / Home empty state.
+  // As soon as a message is sent (entering the chat thread), a `/c/:id` route
+  // is active, or the user leaves the Lobby, it fades smoothly to opacity-0
+  // and completely unmounts so zero WebGL/GPU/DOM halo remains in Chat.
+  const inConversation = React.useMemo(
+    () =>
+      view === "chat" &&
+      (activeThread(messages, activeChat).length > 0 ||
+        hasActiveChatMessages ||
+        Boolean(routeChatId) ||
+        isStreaming ||
+        lobbySubmitting),
+    [messages, activeChat, hasActiveChatMessages, routeChatId, view, isStreaming, lobbySubmitting],
+  );
+  const isLobby = view === "chat" && !inConversation && !showLogin;
+  const [backdropMounted, setBackdropMounted] = React.useState(isLobby);
+  const [backdropVisible, setBackdropVisible] = React.useState(isLobby);
+  React.useEffect(() => {
+    if (isLobby) {
+      setBackdropMounted(true);
+      const raf = window.requestAnimationFrame(() => {
+        setBackdropVisible(true);
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    setBackdropVisible(false);
+    const timer = window.setTimeout(() => {
+      setBackdropMounted(false);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [isLobby]);
   const previewAvailable = React.useMemo(
     () => view === "chat" && isChatPreviewAvailable(activeChat, messages),
     [view, activeChat, messages],
@@ -186,7 +243,6 @@ export default function App() {
   }, [isDesktopPanel, previewAvailable, mobilePanelOpen, setMobilePanelOpen]);
 
   const [booted, setBooted] = React.useState(false);
-  const [heroReady, setHeroReady] = React.useState(false);
   const lowEnd = React.useMemo(() => isLowEndDevice() || getPerformanceTier() === "low", []);
   // The glass intro plays on every full page load (skippable via click/keys);
   // `prefers-reduced-motion` settles it instantly inside GlassIntro itself.
@@ -198,18 +254,37 @@ export default function App() {
   // Adaptive performance tier: optimistic High, downgraded only on weak evidence.
   React.useEffect(() => {
     initPerformanceTier();
-  }, []);
+    if (lowEnd && typeof document !== "undefined") {
+      document.documentElement.classList.add("low-end-device");
+      document.documentElement.dataset.lowEnd = "true";
+    } else if (typeof document !== "undefined") {
+      document.documentElement.classList.remove("low-end-device");
+      delete document.documentElement.dataset.lowEnd;
+    }
+  }, [lowEnd]);
 
-  // Mount the WebGL backdrop right after first paint so initial FCP/TTI stays instant.
+  // Phase 3: Sync browser Back / Forward (`popstate`) & programmatic route transitions between `/` Lobby and `/c/:id`
   React.useEffect(() => {
-    let raf = 0;
-    let timer = 0;
-    raf = window.requestAnimationFrame(() => {
-      timer = window.setTimeout(() => setHeroReady(true), 80);
-    });
+    const syncRouteState = () => {
+      setRouteChatId(parseChatIdFromPath());
+    };
+    const onPopState = () => {
+      const targetId = parseChatIdFromPath();
+      setRouteChatId(targetId);
+      const store = useChatsStore.getState();
+      if (!targetId) {
+        if (store.activeChatId !== null) {
+          store.startNewChat();
+        }
+      } else if (store.activeChatId !== targetId) {
+        void store.selectChat(targetId);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("openharnex:route", syncRouteState);
     return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("openharnex:route", syncRouteState);
     };
   }, []);
 
@@ -252,7 +327,7 @@ export default function App() {
   React.useEffect(() => {
     const unsubscribe = useChatsStore.subscribe((state, previous) => {
       if (state.error && state.error !== previous.error) {
-        toast.error(localizeError(state.error.message, t));
+        toast.error(localizeError(state.error.message, t, state.error.kind));
       }
     });
     return unsubscribe;
@@ -340,53 +415,53 @@ export default function App() {
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-color-scheme: light)").matches === true);
   const accent = useAccent();
-  const backgroundPalette = lightBackground
-    ? {
-        ground: "#ffffff",
-        flow: accent === "ember" ? "#e0531a" : "#3d46e8",
-        hot: accent === "ember" ? "#ffa066" : "#a8c0ff",
-        text: "#171923",
-      }
-    : accent === "ember"
-      ? "ember"
-      : "cobalt";
-  const fallbackBg = lightBackground
-    ? accent === "ember"
-      ? "radial-gradient(ellipse 80% 70% at 50% 40%, rgba(224,83,26,0.16), #ffffff 72%)"
-      : "radial-gradient(ellipse 80% 70% at 50% 40%, rgba(61,70,232,0.16), #ffffff 72%)"
-    : accent === "ember"
-      ? "radial-gradient(ellipse 80% 70% at 50% 40%, rgba(217,82,29,0.22), #110d0b 75%)"
-      : "radial-gradient(ellipse 80% 70% at 50% 40%, rgba(51,96,242,0.24), #070a16 75%)";
 
-  const showBackground = settings.showBackground ? (
-    <div
-      aria-hidden="true"
-      data-slot="warp-backdrop"
-      style={{ background: fallbackBg }}
-      className={cn(
-        "pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-[1200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-        inConversation ? "opacity-[0.12] dark:opacity-[0.08]" : "opacity-80 dark:opacity-70",
-      )}
-    >
-      {heroReady && !lowEnd ? (
-        <React.Suspense fallback={null}>
-          <HalftoneFlowHero palette={backgroundPalette} height="100%" backgroundOnly />
-        </React.Suspense>
-      ) : null}
-    </div>
-  ) : null;
+  // Strictly Lobby-only WebGL1 "Plasma" backdrop:
+  // - Syncs automatically with the site accent ("ember" orange | "violet" purple) and light/dark theme.
+  // - Pauses RAF immediately when leaving the Lobby or while GlassIntro is active, fades smoothly to
+  //   opacity-0 on entering Chat, and unmounts completely so zero halo/WebGL remains in ChatView.
+  const showBackground =
+    settings.showBackground && backdropMounted ? (
+      <div
+        aria-hidden="true"
+        data-slot="warp-backdrop"
+        style={{ contain: "strict" }}
+        className={cn(
+          "pointer-events-none absolute inset-0 z-0 overflow-hidden transition-opacity duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          backdropVisible ? "opacity-100" : "opacity-0",
+        )}
+      >
+        <PlasmaShaderBackground
+          accent={accent}
+          light={lightBackground}
+          active={isLobby && introDone}
+          lowEnd={lowEnd}
+          className="absolute inset-0 block h-full w-full"
+        />
+      </div>
+    ) : null;
 
   return (
     <>
       {showLogin ? (
           <div className="relative min-h-dvh w-full">
             <React.Suspense fallback={<ViewLoadingFallback />}>
-              <SmokeLogin onGoogleSignIn={googleSignIn} />
+              <SmokeLogin
+                onGoogleSignIn={googleSignIn}
+                stage={loginStage}
+                onStageChange={setLoginStage}
+              />
             </React.Suspense>
             <button
               type="button"
-              onClick={closeAuthGate}
-              className="absolute start-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[12px] font-medium text-white/70 backdrop-blur transition-colors hover:bg-white/10 hover:text-white focus-visible:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/40"
+              data-slot="auth-back-button"
+              onClick={handleAuthBack}
+              className={cn(
+                "fixed start-3 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium backdrop-blur transition-all duration-500 focus-visible:outline-2 focus-visible:outline-offset-2",
+                loginStage === "idle"
+                  ? "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white focus-visible:text-white focus-visible:outline-white/40"
+                  : "border-black/12 bg-black/[0.04] text-neutral-800 shadow-xs hover:bg-black/[0.08] hover:text-black focus-visible:text-black focus-visible:outline-black/35",
+              )}
             >
               <ArrowLeft className="size-3.5 rtl:rotate-180" />
               {t("common.back")}
@@ -418,10 +493,7 @@ export default function App() {
                   <TopBar />
                   <div className="flex min-h-0 flex-1">
                     <main
-                      className={cn(
-                        "relative flex min-h-0 min-w-0 flex-1 flex-col",
-                        view === "providers" && "pt-[calc(var(--header-h)+36px)]",
-                      )}
+                      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
                       aria-label={view === "chat" ? t("nav.chats") : t("providers.title")}
                     >
                       {view === "chat" ? (
@@ -431,7 +503,7 @@ export default function App() {
                           <ProvidersPage />
                         </React.Suspense>
                       )}
-                      <HeaderBlur />
+                      {!isLobby ? <HeaderBlur /> : null}
                     </main>
                   </div>
                 </>
@@ -447,13 +519,7 @@ export default function App() {
               <TopBar />
               <div className="flex min-h-0 flex-1">
                 <main
-                  className={cn(
-                    "relative flex min-h-0 min-w-0 flex-1 flex-col",
-                    // Chat pads itself inside the scroller so messages slide under
-                    // the header (and the blur); the provider page is a normal
-                    // scroller and just needs the header height reserved.
-                    view === "providers" && "pt-[calc(var(--header-h)+36px)]",
-                  )}
+                  className="relative flex min-h-0 min-w-0 flex-1 flex-col"
                   aria-label={view === "chat" ? t("nav.chats") : t("providers.title")}
                 >
                   {view === "chat" ? (
@@ -463,7 +529,7 @@ export default function App() {
                       <ProvidersPage />
                     </React.Suspense>
                   )}
-                  <HeaderBlur />
+                  {!isLobby ? <HeaderBlur /> : null}
                 </main>
                 {previewAvailable && showRightPanel ? (
                   <React.Suspense fallback={null}>
@@ -506,6 +572,17 @@ export default function App() {
           {locked ? <div className="sr-only" aria-live="polite">{t("settings.lockedBadge")}</div> : null}
         </div>
       )}
+
+      {postAuthVeil !== "hidden" ? (
+        <div
+          aria-hidden="true"
+          data-slot="post-auth-white-veil"
+          className={cn(
+            "pointer-events-none fixed inset-0 z-50 bg-white transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+            postAuthVeil === "solid" ? "opacity-100" : "opacity-0",
+          )}
+        />
+      ) : null}
 
       {!introDone ? (
         <React.Suspense

@@ -172,7 +172,7 @@ function buildDevRuntimeProvider(providerRow: MockProvider): Provider {
     },
     extraHeaders: {},
     timeoutMs: 30_000,
-    useProxy: true,
+    useProxy: false,
     enabled: true,
     favorite: false,
     order: 0,
@@ -372,7 +372,7 @@ export async function devChatTarget(
         },
         extraHeaders: {},
         timeoutMs: 120_000,
-        useProxy: true,
+        useProxy: false,
         enabled: true,
         favorite: false,
         order: 0,
@@ -943,12 +943,19 @@ async function discoverModels(
   const url = `${base}/models`;
   let response: Response;
   try {
-    response = await fetch(`/api/proxy?url=${encodeURIComponent(url)}`, {
+    response = await fetch(url, {
       headers: upstreamHeaders(provider, key),
       cache: "no-store",
     });
   } catch {
-    return { ok: false, message: "Could not reach the provider. Check the Base URL." };
+    try {
+      response = await fetch(`/api/proxy?url=${encodeURIComponent(url)}`, {
+        headers: upstreamHeaders(provider, key),
+        cache: "no-store",
+      });
+    } catch {
+      return { ok: false, message: "Could not reach the provider. Check the Base URL." };
+    }
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as UpstreamErrorBody | null;
@@ -974,7 +981,11 @@ async function discoverModels(
     if (!id) continue;
     models.push({
       id: format === "gemini" ? id.replace(/^models\//, "") : id,
-      displayName: str(row.display_name, 120) || str(row.displayName, 120) || undefined,
+      displayName:
+        str(row.display_name, 120) ||
+        str(row.displayName, 120) ||
+        (format !== "gemini" && str(row.name, 120) !== id ? str(row.name, 120) : "") ||
+        undefined,
       contextWindow:
         typeof row.context_length === "number"
           ? row.context_length

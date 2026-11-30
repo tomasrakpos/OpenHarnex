@@ -2,28 +2,28 @@
 import * as React from "react";
 
 /**
- * Progressive blur under the transparent header.
+ * Progressive blur under the transparent header (6 stacked backdrop-filter bands).
  *
- * Each `<i>` is a full-height backdrop-filter layer masked to a shorter band:
- * the strongest blur reaches least far down, the weakest reaches the whole
- * region. Stacking them fades content out smoothly instead of drawing a hard
- * line. `HeaderBlur` sits below the header in z-order and ignores pointer
- * events, so the pill and buttons stay sharp and clickable.
- *
- * The layer is pinned to the top of the main column rather than the viewport:
- * the column itself never scrolls (only the message list inside it does), so
- * the result is identical to `position: fixed` while the sidebar keeps its own
- * unblurred header area.
+ * Each `<i>` is a full-height backdrop-filter layer masked to a shorter band
+ * (`--e` = edge height, `--b` = blur radius): stronger blur reaches least far
+ * down, weaker blur reaches the full region, so scrolled content dissolves
+ * progressively the closer it gets to the top edge while header controls above
+ * stay completely sharp and clickable.
  */
 export function HeaderBlur({ className }: { className?: string }) {
   return (
-    <div className={className ? `header-blur ${className}` : "header-blur"} aria-hidden="true">
-      <i style={{ "--blur": "0.6px", "--edge": "100%" } as React.CSSProperties} />
-      <i style={{ "--blur": "1.2px", "--edge": "84%" } as React.CSSProperties} />
-      <i style={{ "--blur": "2.4px", "--edge": "68%" } as React.CSSProperties} />
-      <i style={{ "--blur": "4px", "--edge": "54%" } as React.CSSProperties} />
-      <i style={{ "--blur": "6px", "--edge": "42%" } as React.CSSProperties} />
-      <i style={{ "--blur": "9px", "--edge": "32%" } as React.CSSProperties} />
+    <div
+      className={className ? `header-blur ${className}` : "header-blur"}
+      data-slot="header-progressive-blur"
+      aria-hidden="true"
+    >
+      <i style={{ "--b": "1.5px", "--s": "78%", "--e": "100%" } as React.CSSProperties} />
+      <i style={{ "--b": "3px", "--s": "66%", "--e": "88%" } as React.CSSProperties} />
+      <i style={{ "--b": "6px", "--s": "54%", "--e": "76%" } as React.CSSProperties} />
+      <i style={{ "--b": "10px", "--s": "44%", "--e": "66%" } as React.CSSProperties} />
+      <i style={{ "--b": "16px", "--s": "34%", "--e": "56%" } as React.CSSProperties} />
+      <i style={{ "--b": "24px", "--s": "22%", "--e": "44%" } as React.CSSProperties} />
     </div>
   );
 }
+

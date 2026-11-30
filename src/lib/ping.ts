@@ -1,6 +1,14 @@
 // Shared logic ping; change this helper here and update callers if its contract changes.
 import { testModel } from "@/lib/chatClient";
-import { classifyException, classifyHttpStatus, extractErrorMessage, proxiedUrl, readJsonSafe, resolveProxyUrl } from "@/lib/http";
+import {
+  classifyException,
+  classifyHttpStatus,
+  extractErrorMessage,
+  proxiedUrl,
+  readJsonSafe,
+  resolveProxyUrl,
+  withSameOriginProxyInit,
+} from "@/lib/http";
 import { modelsUrl } from "@/lib/chatClient";
 import { joinUrl } from "@/lib/normalize";
 import type { AIModel, ErrorKind, PingResult, Provider } from "@/lib/types";
@@ -24,8 +32,8 @@ export async function pingProvider(ctx: PingContext): Promise<PingResult> {
     headers["anthropic-version"] ??= "2023-06-01";
     headers["anthropic-dangerous-direct-browser-access"] = "true";
   }
-  const target =
-    provider.managed || !provider.useProxy ? url : proxiedUrl(url, resolveProxyUrl(ctx.proxyUrl));
+  const proxyTarget = proxiedUrl(url, resolveProxyUrl(ctx.proxyUrl));
+  const target = provider.managed || !provider.useProxy ? url : proxyTarget;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
@@ -33,7 +41,21 @@ export async function pingProvider(ctx: PingContext): Promise<PingResult> {
   signal?.addEventListener("abort", onAbort, { once: true });
   const started = performance.now();
   try {
-    const response = await fetch(target, { headers, signal: controller.signal, cache: "no-store" });
+    const baseInit: RequestInit = { headers, signal: controller.signal, cache: "no-store" };
+    let response: Response;
+    try {
+      response = await fetch(target, withSameOriginProxyInit(target, baseInit));
+    } catch (err) {
+      if (
+        provider.managed ||
+        provider.useProxy ||
+        controller.signal.aborted ||
+        classifyException(err, false) !== "cors"
+      ) {
+        throw err;
+      }
+      response = await fetch(proxyTarget, withSameOriginProxyInit(proxyTarget, baseInit));
+    }
     const latencyMs = Math.round(performance.now() - started);
     const payload = await readJsonSafe(response);
     const kind: ErrorKind = classifyHttpStatus(response.status);
