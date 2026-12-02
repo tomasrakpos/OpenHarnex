@@ -5,10 +5,12 @@
 -- Safe & Idempotent: Can be executed cleanly in Supabase SQL Editor.
 --
 -- SECURITY: this file is identical to migrations/0012. Always run
--- migrations/0013_security_hardening.sql afterwards — 0013 closes the
--- profiles / user_providers / platform_providers RLS gaps introduced here and
--- restores ledger-backed signup credits. Fresh databases should apply
--- migrations 0001 → 0013 in order rather than this file alone.
+-- migrations/0013_security_hardening.sql and
+-- migrations/0014_schema_reconciliation.sql afterwards — 0013 closes the
+-- profiles / user_providers / platform_providers RLS gaps introduced here, and
+-- 0014 restores the ledger-backed one-time 5-credit signup grant shared by
+-- /api/session and public.ensure_user_credits(). Fresh databases should apply
+-- migrations 0001 → 0014 in order rather than this file alone.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -21,7 +23,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     email TEXT,
     full_name TEXT,
     avatar_url TEXT,
-    credits NUMERIC(12, 2) DEFAULT 100,
+    -- DEFAULT 5.00 matches app_settings.default_signup_credits and the
+    -- ledger-backed grant in 0007 / 0014. Never 100.
+    credits NUMERIC(12, 2) DEFAULT 5.00,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -29,7 +33,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 ALTER TABLE public.profiles
     ADD COLUMN IF NOT EXISTS full_name TEXT,
     ADD COLUMN IF NOT EXISTS avatar_url TEXT,
-    ADD COLUMN IF NOT EXISTS credits NUMERIC(12, 2) DEFAULT 100,
+    ADD COLUMN IF NOT EXISTS credits NUMERIC(12, 2) DEFAULT 5.00,
     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 -- ----------------------------------------------------------------------------
@@ -309,7 +313,8 @@ REVOKE ALL ON FUNCTION public.settle_completed_stream_credit(UUID, UUID, NUMERIC
 GRANT EXECUTE ON FUNCTION public.settle_completed_stream_credit(UUID, UUID, NUMERIC, TEXT) TO service_role;
 
 -- ----------------------------------------------------------------------------
--- تریگر خودکار ساخت پروفایل با ۱۰۰ کردیت هدیه در اولین ورود
+-- تریگر خودکار ساخت پروفایل با ۵ کردیت هدیه در اولین ورود
+-- (نسخه‌ی نهایی و ledger-backed در 0014_schema_reconciliation.sql است)
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger
@@ -332,7 +337,7 @@ BEGIN
         COALESCE(new.email, new.id::text || '@users.openharnex.local'),
         v_full_name,
         COALESCE(new.raw_user_meta_data->>'avatar_url', new.raw_user_meta_data->>'picture'),
-        100
+        5
     )
     ON CONFLICT (id) DO UPDATE
     SET email = COALESCE(EXCLUDED.email, public.profiles.email),
@@ -349,12 +354,13 @@ BEGIN
         USING v_full_name, new.id;
     END IF;
 
-    -- همگام‌سازی موجودی اولیه در جدول user_credits (در صورت وجود)
+    -- همگام‌سازی موجودی اولیه در جدول user_credits: فقط ۵ کردیت، یک‌بار،
+    -- همراه با ثبت در credit_ledger. تابع رسمی در 0014 تعریف شده است.
     IF EXISTS (
         SELECT 1 FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = 'user_credits'
     ) THEN
-        EXECUTE 'INSERT INTO public.user_credits (user_id, balance) VALUES ($1, 100) ON CONFLICT (user_id) DO NOTHING'
+        EXECUTE 'INSERT INTO public.user_credits (user_id, balance) VALUES ($1, 5.00) ON CONFLICT (user_id) DO NOTHING'
         USING new.id;
     END IF;
 
