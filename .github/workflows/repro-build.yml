@@ -1,0 +1,37 @@
+name: repro-build
+on:
+  push:
+    paths:
+      - '.github/workflows/repro-build.yml'
+permissions:
+  contents: write
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --silent
+      - name: Build with the project's production Supabase env
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          curl -sS -o /tmp/live.js https://openharnex.pages.dev/assets/index-CLRSsonZ.js
+          URL=$(grep -oE 'https://[a-z0-9]{20}\.supabase\.co' /tmp/live.js | head -1)
+          KEY=$(grep -oE 'sb_publishable_[A-Za-z0-9_-]+' /tmp/live.js | head -1)
+          echo "using public url=$URL keylen=${#KEY}"
+          VITE_SUPABASE_URL="$URL" VITE_SUPABASE_ANON_KEY="$KEY" npx vite build --logLevel warn
+          ls -1 dist/assets | grep -E '^index-.*\.js$'
+          SHA=$(sha256sum dist/assets/index-*.js | awk '{print $1}')
+          LIVE=$(sha256sum /tmp/live.js | awk '{print $1}')
+          OUT=/tmp/o.md
+          printf '| check | result |\n|---|---|\n| built index asset | %s |\n| built sha256 | %s |\n| live sha256 | %s |\n| identical | %s |\n' "$(ls -1 dist/assets | grep -E '^index-.*\.js$')" "$SHA" "$LIVE" "$([ "$SHA" = "$LIVE" ] && echo YES || echo NO)" > $OUT
+          cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
