@@ -75,6 +75,16 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 
   if (!response.ok) {
     const error = (payload as { error?: { message?: string; code?: string } } | null)?.error;
+    // A rejected admin token mid-session must lock the panel at once (the
+    // `/admin` guard listens for this). The login call reports its own result.
+    if (
+      (response.status === 401 || response.status === 403) &&
+      path.startsWith("/api/admin/") &&
+      !path.startsWith("/api/admin/login") &&
+      typeof window !== "undefined"
+    ) {
+      window.dispatchEvent(new CustomEvent("openharnex:admin-unauthorized"));
+    }
     throw new ApiError({
       status: response.status,
       message: error?.message ?? `HTTP ${response.status}`,

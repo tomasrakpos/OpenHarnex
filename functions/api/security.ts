@@ -44,25 +44,42 @@ function parseOrigins(env: SecurityEnv): string[] {
  * own origin (same-origin deployment) plus the two Vite dev origins are
  * allowed. There is no wildcard fallback.
  */
-export function allowedOrigin(request: Request, env: SecurityEnv): string | null {
-  const origin = request.headers.get("Origin");
-  if (!origin) return null;
-  const configured = parseOrigins(env);
-  if (configured.length > 0) return configured.includes(origin) ? origin : null;
-  const requestUrl = new URL(request.url);
-  if (origin === requestUrl.origin) return origin;
+/**
+ * True when the Origin header names the very host serving this request. A site
+ * calling its own API is never a cross-site request, so this is always allowed
+ * (a custom domain, its www/apex twin served by the same deployment, or a
+ * `*.pages.dev` preview URL each match their own host).
+ */
+export function isSameOriginRequest(request: Request, origin: string): boolean {
+  let requestUrl: URL;
+  try {
+    requestUrl = new URL(request.url);
+  } catch {
+    return false;
+  }
+  if (origin === requestUrl.origin) return true;
   // Behind TLS-terminating reverse proxies (e.g. e2b.app, Cloudflare Tunnel,
   // nginx) that forward plain HTTP without X-Forwarded-Proto, the browser's
   // Origin is https://<host> while request.url sees http://<host>. Matching
   // the exact host over https:// is strictly same-origin.
   try {
     const originUrl = new URL(origin);
-    if (originUrl.protocol === "https:" && originUrl.host.toLowerCase() === requestUrl.host.toLowerCase()) {
-      return origin;
-    }
+    return originUrl.protocol === "https:" && originUrl.host.toLowerCase() === requestUrl.host.toLowerCase();
   } catch {
     // Malformed Origin header — reject.
+    return false;
   }
+}
+
+export function allowedOrigin(request: Request, env: SecurityEnv): string | null {
+  const origin = request.headers.get("Origin");
+  if (!origin) return null;
+  // Same-origin first: previously a configured ALLOWED_ORIGIN that missed the
+  // exact deployed origin (www vs apex, a *.pages.dev preview, trailing
+  // differences) made every admin/API call from the site itself fail with 403.
+  if (isSameOriginRequest(request, origin)) return origin;
+  const configured = parseOrigins(env);
+  if (configured.length > 0) return configured.includes(origin) ? origin : null;
   if (LOCAL_ORIGINS.includes(origin)) return origin;
   return null;
 }

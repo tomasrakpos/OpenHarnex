@@ -51,7 +51,14 @@ import {
   updateAdminRouter,
 } from "./routersHandler";
 import { authHeadersFor } from "./upstream";
-import { broadcastCatalogChange, eq, sbJson, supabaseConfigured } from "./supabase";
+import {
+  broadcastCatalogChange,
+  eq,
+  sbJson,
+  serviceKeyKind,
+  supabaseConfigured,
+  SupabaseRequestError,
+} from "./supabase";
 import { validateProviderBaseUrl, normalizeProviderBaseUrl, type ProviderFormat } from "./urlGuard";
 import { apiHeaders, jsonError, readJsonBody, rejectedOrigin } from "../security";
 
@@ -1274,14 +1281,46 @@ interface CheckResult {
   latencyMs?: number;
 }
 
-async function pingTable(env: AdminEnv, table: string): Promise<CheckResult> {
+/**
+ * Turn a failed Supabase call into a safe, actionable admin error. The service
+ * key is never part of the message (PostgREST does not echo it back).
+ */
+export function describeSupabaseFailure(error: unknown): { status: number; code: string; message: string } | null {
+  if (!(error instanceof SupabaseRequestError)) return null;
+  const upstream = error.message.slice(0, 200);
+  if (error.status === 401 || error.status === 403) {
+    return {
+      status: 502,
+      code: "supabase_auth_failed",
+      message:
+        `Supabase rejected the server key (HTTP ${error.status}${error.code ? `, ${error.code}` : ""}). ` +
+        "Set SUPABASE_SERVICE_ROLE_KEY to the project's secret key (sb_secret_…) or legacy service_role key, " +
+        "for both Production and Preview, then redeploy.",
+    };
+  }
+  if (error.status === 404 || error.code === "PGRST205" || error.code === "42P01" || error.code === "42703") {
+    return {
+      status: 502,
+      code: "supabase_schema_missing",
+      message: `The database schema is incomplete (${error.code ?? `HTTP ${error.status}`}: ${upstream}). Run supabase/migrations 0001–0013 in order.`,
+    };
+  }
+  return {
+    status: 502,
+    code: "supabase_error",
+    message: `Database request failed (HTTP ${error.status}${error.code ? `, ${error.code}` : ""}): ${upstream}`,
+  };
+}
+
+async function pingTable(env: AdminEnv, table: string, column = "id"): Promise<CheckResult> {
   const started = Date.now();
   try {
-    await sbJson<unknown[]>(env, `${table}?select=id&limit=1`);
+    await sbJson<unknown[]>(env, `${table}?select=${column}&limit=1`);
     return { ok: true, detail: "reachable", latencyMs: Date.now() - started };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "unreachable";
-    return { ok: false, detail: message.slice(0, 160), latencyMs: Date.now() - started };
+    const described = describeSupabaseFailure(error);
+    const message = described?.message ?? (error instanceof Error ? error.message : "unreachable");
+    return { ok: false, detail: message.slice(0, 300), latencyMs: Date.now() - started };
   }
 }
 
@@ -1298,17 +1337,29 @@ async function diagnostics(request: Request, env: AdminEnv, authMode: string): P
   };
 
   if (configured) {
-    const [providers, models, settings, usage] = await Promise.all([
+    const [providers, models, settings, usage, profiles, credits] = await Promise.all([
       pingTable(env, "providers"),
       pingTable(env, "catalog_models"),
       pingTable(env, "app_settings"),
       pingTable(env, "usage_events"),
+      pingTable(env, "profiles"),
+      pingTable(env, "user_credits", "user_id"),
     ]);
+    const all = [providers, models, settings, usage, profiles, credits];
     database = {
-      ok: providers.ok && models.ok && settings.ok && usage.ok,
-      detail: providers.ok && models.ok ? "connected" : (providers.detail || models.detail),
+      ok: all.every((check) => check.ok),
+      detail: all.every((check) => check.ok)
+        ? "connected"
+        : (all.find((check) => !check.ok)?.detail ?? "unreachable"),
       latencyMs: providers.latencyMs,
-      tables: { providers, catalog_models: models, app_settings: settings, usage_events: usage },
+      tables: {
+        providers,
+        catalog_models: models,
+        app_settings: settings,
+        usage_events: usage,
+        profiles,
+        user_credits: credits,
+      },
     };
   }
 
@@ -1334,6 +1385,11 @@ async function diagnostics(request: Request, env: AdminEnv, authMode: string): P
     authMode,
     checks: {
       adminAuth: { ok: true, detail: authMode },
+      // Only the key *type* is reported, never any part of the key.
+      serviceKey: {
+        ok: ["secret", "legacy_jwt"].includes(serviceKeyKind(env)),
+        detail: serviceKeyKind(env),
+      },
       database,
       encryption: {
         ok: Boolean((env.MASTER_ENCRYPTION_KEY ?? "").trim()),
@@ -1490,6 +1546,8 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise
   } catch (error) {
     const message = error instanceof Error ? error.message : "The admin request failed.";
     console.error(`[admin] ${message.slice(0, 300)}`);
+    const described = describeSupabaseFailure(error);
+    if (described) return jsonError(request, env, described.status, described.message, described.code);
     return jsonError(request, env, 500, "The admin request failed. Check the server logs.");
   }
 }

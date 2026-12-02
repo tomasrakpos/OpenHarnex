@@ -1,14 +1,20 @@
 /**
- * Standalone admin page (`/admin`).
+ * Standalone admin page (`/admin`) with a strict Admin Guard.
  *
  * This module is only ever loaded by `src/main.tsx` when the address starts with
- * `/admin`, so the public chat app never imports it. The page has its own
- * password gate: the password is verified by `POST /api/admin/login`, which
- * returns a short-lived signed token, and the panel talks to `/api/admin/*`
- * only. It does not use (or need) a visitor account.
+ * `/admin`, so the public chat app never imports it. The password is verified
+ * by `POST /api/admin/login`, which returns a short-lived signed token; the
+ * panel talks to `/api/admin/*` only.
  *
- * Nothing in the public app links here; a visitor cannot discover it by
- * browsing. Knowing the URL is not enough without the password.
+ * Guard rules:
+ * - Until the server has confirmed the token, the page renders ONLY the
+ *   password form: no top bar, no tabs, no skeleton. The dashboard module
+ *   (`AdminPage`) is not even downloaded before that.
+ * - A wrong password, or a stored token the server rejects, clears the token
+ *   and sends the visitor back to `/`.
+ * - If the server cannot confirm the token (offline / 5xx) the page stays
+ *   locked; it never falls through to the dashboard.
+ * - The token expiring, or any admin call answering 401/403, locks the page.
  */
 
 import { ArrowLeft, Eye, EyeOff, KeyRound, Languages, Loader2, LogOut, Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
@@ -16,14 +22,29 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AdminPage, type AdminDiagnostics } from "@/features/admin/AdminPage";
+import type { AdminDiagnostics } from "@/features/admin/AdminPage";
+import {
+  ADMIN_UNAUTHORIZED_EVENT,
+  classifyLoginFailure,
+  classifyVerifyFailure,
+  msUntilExpiry,
+  redirectHome,
+} from "@/features/admin/adminGuard";
 import { useAdminT } from "@/features/admin/adminStrings";
 import { clearAdminSession, getAdminSession, saveAdminSession, type AdminSession } from "@/lib/adminSession";
-import { ApiError, apiFetch } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { useDocumentLanguage } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settings";
 
+// Loaded only after the server confirmed the admin token.
+const AdminPage = React.lazy(() =>
+  import("@/features/admin/AdminPage").then((module) => ({ default: module.AdminPage })),
+);
+
 type Phase = "checking" | "locked" | "ready";
+
+/** setTimeout cannot hold more than ~24.8 days; tokens live 8 hours. */
+const MAX_TIMER_MS = 2_147_000_000;
 
 export function AdminApp() {
   const t = useAdminT();
@@ -55,6 +76,15 @@ export function AdminApp() {
     setNotice(message ?? null);
   }, []);
 
+  /** Unauthorized: forget the token and leave the admin route. */
+  const expel = React.useCallback(() => {
+    clearAdminSession();
+    setSession(null);
+    setDiagnostics(null);
+    setPhase("locked");
+    redirectHome();
+  }, []);
+
   // A stored token is only trusted after the server confirms it.
   const verify = React.useCallback(
     async (token: AdminSession) => {
@@ -63,18 +93,19 @@ export function AdminApp() {
         const result = await apiFetch<AdminDiagnostics>("/api/admin/diagnostics");
         if (!getAdminSession()) saveAdminSession(token);
         setDiagnostics(result);
+        setNotice(null);
         setPhase("ready");
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-          lock(t("admin.sessionExpired"));
+        if (classifyVerifyFailure(error) === "redirect") {
+          expel();
           return;
         }
-        // Server unreachable: keep the token, show the panel's own error strip.
-        setNotice(error instanceof Error ? error.message : t("admin.diagUnavailable"));
-        setPhase("ready");
+        // The server could not confirm the token: stay locked. The dashboard is
+        // never shown on an unconfirmed token.
+        lock(error instanceof Error && error.message !== "network" ? error.message : t("admin.diagUnavailable"));
       }
     },
-    [lock, t],
+    [expel, lock, t],
   );
 
   React.useEffect(() => {
@@ -83,10 +114,57 @@ export function AdminApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, session]);
 
+  // Lock the moment the token expires.
+  React.useEffect(() => {
+    if (!session) return;
+    const remaining = msUntilExpiry(session.expiresAt);
+    if (remaining <= 0) {
+      lock(t("admin.sessionExpired"));
+      return;
+    }
+    const timer = window.setTimeout(() => lock(t("admin.sessionExpired")), Math.min(remaining, MAX_TIMER_MS));
+    return () => window.clearTimeout(timer);
+  }, [session, lock, t]);
+
+  // Any admin call rejected as unauthorized mid-session locks the page.
+  React.useEffect(() => {
+    const onUnauthorized = () => {
+      if (phase === "ready") lock(t("admin.sessionExpired"));
+    };
+    window.addEventListener(ADMIN_UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(ADMIN_UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [phase, lock, t]);
+
   const signOut = () => {
     lock();
     setNotice(t("admin.signedOut"));
   };
+
+  if (phase !== "ready") {
+    // Nothing but the password form (or a bare spinner while the server
+    // confirms a stored token). No navigation, no panel chrome.
+    return (
+      <div
+        data-admin-gate="locked"
+        className="flex h-dvh min-h-dvh items-center justify-center overflow-y-auto overscroll-contain bg-[var(--background)] px-4 py-10 text-foreground"
+      >
+        {phase === "checking" ? (
+          <Loader2 aria-label={t("admin.diagChecking")} className="size-5 animate-spin text-[var(--muted-foreground)]" />
+        ) : (
+          <LoginCard
+            notice={notice}
+            onUnlock={(next) => {
+              saveAdminSession(next);
+              setSession(next);
+              setNotice(null);
+              setPhase("checking");
+            }}
+            onUnauthorized={expel}
+          />
+        )}
+      </div>
+    );
+  }
 
   const topbar = (
     <header className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
@@ -113,53 +191,29 @@ export function AdminApp() {
         <Button size="icon" variant="ghost" aria-label={t("palette.toggleLang")} onClick={() => void toggleLang()}>
           <Languages className="size-4" />
         </Button>
-        {session ? (
-          <Button size="sm" variant="secondary" onClick={signOut}>
-            <LogOut className="size-4" />
-            <span className="hidden sm:inline">{t("admin.signOut")}</span>
-          </Button>
-        ) : null}
+        <Button size="sm" variant="secondary" onClick={signOut}>
+          <LogOut className="size-4" />
+          <span className="hidden sm:inline">{t("admin.signOut")}</span>
+        </Button>
       </div>
     </header>
   );
 
-  if (phase !== "ready") {
-    return (
-      <div className="flex h-dvh min-h-dvh flex-col overflow-y-auto overscroll-contain bg-[var(--background)] text-foreground">
-        {topbar}
-        <main className="flex flex-1 items-center justify-center px-4 py-10">
-          {phase === "checking" ? (
-            <div className="flex flex-col items-center gap-2 text-[var(--muted-foreground)]">
-              <Loader2 className="size-5 animate-spin" />
-              <p className="text-[12px]">{t("admin.diagChecking")}</p>
-            </div>
-          ) : (
-            <LoginCard
-              notice={notice}
-              onUnlock={(next) => {
-                saveAdminSession(next);
-                setSession(next);
-                setNotice(null);
-                setPhase("checking");
-              }}
-            />
-          )}
-        </main>
-      </div>
-    );
-  }
-
   return (
-    <div className="h-dvh min-h-dvh overflow-y-auto overscroll-contain bg-[var(--background)] text-foreground">
+    <div
+      data-admin-gate="ready"
+      className="h-dvh min-h-dvh overflow-y-auto overscroll-contain bg-[var(--background)] text-foreground"
+    >
       {topbar}
-      {notice ? (
-        <div className="mx-auto max-w-[1120px] px-4 pt-3 sm:px-6">
-          <p className="rounded-[11px] border border-[var(--warning)]/35 bg-[var(--warning-soft)] px-3 py-2 text-[11.5px] text-[var(--warning)]">
-            {notice}
-          </p>
-        </div>
-      ) : null}
-      <AdminPage initialDiagnostics={diagnostics ?? undefined} />
+      <React.Suspense
+        fallback={
+          <div className="flex justify-center py-16 text-[var(--muted-foreground)]">
+            <Loader2 className="size-5 animate-spin" />
+          </div>
+        }
+      >
+        <AdminPage initialDiagnostics={diagnostics ?? undefined} />
+      </React.Suspense>
     </div>
   );
 }
@@ -171,9 +225,11 @@ export function AdminApp() {
 function LoginCard({
   notice,
   onUnlock,
+  onUnauthorized,
 }: {
   notice: string | null;
   onUnlock: (session: AdminSession) => void;
+  onUnauthorized: () => void;
 }) {
   const t = useAdminT();
   const [password, setPassword] = React.useState("");
@@ -200,14 +256,17 @@ function LoginCard({
       setPassword("");
       onUnlock(session);
     } catch (cause) {
-      if (cause instanceof ApiError) {
-        if (cause.status === 401) setError(t("admin.wrongPassword"));
-        else if (cause.status === 429) setError(t("admin.tooManyAttempts"));
-        else if (cause.status === 503 || cause.code === "admin_not_configured") setError(t("admin.notConfigured"));
-        else setError(cause.message);
-      } else {
-        setError(t("error.generic"));
+      setPassword("");
+      const failure = classifyLoginFailure(cause);
+      if (failure.kind === "redirect") {
+        // Wrong password / unauthorized: leave the admin route.
+        onUnauthorized();
+        return;
       }
+      if (failure.reason === "rate_limited") setError(t("admin.tooManyAttempts"));
+      else if (failure.reason === "not_configured") setError(t("admin.notConfigured"));
+      else if (failure.message && failure.message !== "network") setError(failure.message);
+      else setError(t("error.generic"));
     } finally {
       setBusy(false);
     }

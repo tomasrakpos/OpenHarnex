@@ -20,14 +20,63 @@ export function supabaseConfigured(env: SupabaseEnv): boolean {
   return Boolean(supabaseUrl(env) && (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim());
 }
 
-function serviceHeaders(env: SupabaseEnv): Headers {
+/**
+ * Legacy Supabase keys (`anon` / `service_role`) are JWTs ("eyJ…"). The new
+ * `sb_secret_…` / `sb_publishable_…` keys are opaque and are NOT JWTs.
+ */
+export function isLegacyJwtKey(key: string): boolean {
+  const trimmed = key.trim();
+  return trimmed.startsWith("eyJ") && trimmed.split(".").length === 3;
+}
+
+/**
+ * Headers for a service-role REST/Realtime call.
+ *
+ * The key always goes in `apikey`. `Authorization: Bearer <key>` is added only
+ * for a legacy JWT service_role key: Supabase rejects an opaque `sb_secret_…`
+ * key in the Bearer slot (it is not a JWT), which previously made every admin
+ * database read fail — empty user list, empty usage, "unconnected" providers.
+ * See https://supabase.com/docs/guides/api/api-keys.
+ */
+export function supabaseServiceHeaders(env: SupabaseEnv): Headers {
   const key = (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
-  return new Headers({
+  const headers = new Headers({
     apikey: key,
-    Authorization: `Bearer ${key}`,
     "Content-Type": "application/json",
   });
+  if (isLegacyJwtKey(key)) headers.set("Authorization", `Bearer ${key}`);
+  return headers;
 }
+
+/** Non-secret description of the configured service key, for diagnostics. */
+export function serviceKeyKind(env: SupabaseEnv): "missing" | "secret" | "legacy_jwt" | "publishable" | "unknown" {
+  const key = (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
+  if (!key) return "missing";
+  if (key.startsWith("sb_secret_")) return "secret";
+  if (key.startsWith("sb_publishable_")) return "publishable";
+  if (isLegacyJwtKey(key)) return "legacy_jwt";
+  return "unknown";
+}
+
+/**
+ * A failed PostgREST call. `message` keeps the upstream text (never the key);
+ * `status` / `code` let handlers return an actionable error instead of a
+ * generic 500.
+ */
+export class SupabaseRequestError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  readonly hint: string | null;
+  constructor(message: string, status: number, code: string | null = null, hint: string | null = null) {
+    super(message);
+    this.name = "SupabaseRequestError";
+    this.status = status;
+    this.code = code;
+    this.hint = hint;
+  }
+}
+
+const serviceHeaders = supabaseServiceHeaders;
 
 const SB_REST_TIMEOUT_MS = 10_000;
 const SB_AUTH_TIMEOUT_MS = 8_000;
@@ -79,11 +128,17 @@ export async function sbJson<T>(
     }
   }
   if (!response.ok) {
+    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
     const message =
-      payload && typeof payload === "object" && typeof (payload as { message?: unknown }).message === "string"
-        ? (payload as { message: string }).message
+      typeof body.message === "string"
+        ? body.message
         : `Supabase request failed (${response.status}).`;
-    throw new Error(message);
+    throw new SupabaseRequestError(
+      message,
+      response.status,
+      typeof body.code === "string" ? body.code : null,
+      typeof body.hint === "string" ? body.hint : null,
+    );
   }
   return payload as T;
 }

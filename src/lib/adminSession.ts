@@ -34,6 +34,8 @@ export function getAdminToken(): string | null {
 }
 
 export function saveAdminSession(session: AdminSession): void {
+  // Keep an in-memory copy so a tab with storage disabled still works.
+  memory = session;
   try {
     window.sessionStorage.setItem(TOKEN_KEY, session.token);
     window.sessionStorage.setItem(EXPIRY_KEY, session.expiresAt);
@@ -43,6 +45,7 @@ export function saveAdminSession(session: AdminSession): void {
 }
 
 export function clearAdminSession(): void {
+  memory = null;
   try {
     window.sessionStorage.removeItem(TOKEN_KEY);
     window.sessionStorage.removeItem(EXPIRY_KEY);
