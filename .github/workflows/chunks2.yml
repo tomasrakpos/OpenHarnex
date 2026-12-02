@@ -1,0 +1,32 @@
+name: chunks2
+on:
+  push:
+    paths:
+      - '.github/workflows/chunks2.yml'
+permissions:
+  contents: write
+jobs:
+  c:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          B=https://openharnex.pages.dev/assets
+          FILES="AdminApp-UoP4by46.js AuthPanel-DFolKdP0.js CapabilityChips-CTaSBeYh.js ChatSettingsDialog-CTFO1yqR.js CommandPalette-DybKTIus.js GlassIntro-CRvDqpRa.js Logo3D-DCIYH1Yw.js MessageItem-C-EwFotM.css MessageItem-CEPZsLSX.js ModelPicker-B8N_Lzke.js ProviderWizard-C3FFTljM.js ProvidersPage-7e68eXSB.css ProvidersPage-BBV6EvEy.js RightPanel-BQ6WSTOG.js SearchDialog-DfStFoSa.js SettingsDialog-CFx30cdr.js StudioWorkspace-CgRYv7nP.js ThreadComposer-BzeYGu-Z.js core-CCr0HmHi.js db-CuaJ_lt6.js dist-B4IpFy1D.js javascript-wDzz0qaB.js markdown-Cvjx9yec.js pdf-DwFNQ7fH.js previewHtml-DVUWZtuJ.js purify.es-DQ1PFpVK.js ui-SzZQJKrC.js vendor-CDncjY7n.js index-BUItMcGr.css"
+          OUT=/tmp/o.md
+          echo "| file | status | bytes | looks_like_html |" > $OUT
+          echo "|---|---|---|---|"
+          BAD=0
+          for f in $FILES; do
+            CODE=$(curl -sS -o /tmp/c -w '%{http_code}' "$B/$f")
+            SZ=$(stat -c%s /tmp/c)
+            HTML=$(head -c 20 /tmp/c | grep -c '<!doctype html>' || true)
+            echo "| $f | $CODE | $SZ | $HTML |" >> $OUT
+            [ "$HTML" = "1" ] && BAD=$((BAD+1))
+          done
+          echo "" >> $OUT
+          echo "**HTML-fallback (broken) chunks: $BAD**" >> $OUT
+          cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

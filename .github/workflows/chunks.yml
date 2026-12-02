@@ -1,4 +1,4 @@
-name: chunks
+name: chunks2
 on:
   push:
     paths:
