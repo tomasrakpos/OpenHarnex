@@ -10,17 +10,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          curl -sS -o /tmp/app.js https://openharnex.pages.dev/assets/index-CLRSsonZ.js
-          C1=$(grep -c 'import\.meta\.env' /tmp/app.js || true)
-          C2=$(grep -c 'from"@supabase/supabase-js"\|@supabase/supabase-js' /tmp/app.js || true)
-          C3=$(grep -oE 'storageKey:[^,]{0,30}' /tmp/app.js | head -2 | tr '\n' ';' )
-          C4=$(grep -c 'consume_user_credit' /tmp/app.js || true)
-          C5=$(grep -oE 'VITE_SUPABASE_[A-Z_]+' /tmp/app.js | sort -u | tr '\n' ' ')
-          C6=$(date -r /tmp/app.js -u +%FT%TZ)
+          B=https://openharnex.pages.dev
           OUT=/tmp/o.md
-          printf '| check | result |\n|---|---|\n| import.meta.env refs | %s |\n| supabase-js refs | %s |\n| storageKey literals | %s |\n| consume_user_credit refs | %s |\n| VITE_* literals | %s |\n| bundle Last-Modified (proxy) | %s |\n' "$C1" "$C2" "$C3" "$C4" "$C5" "$C6" > $OUT
-          curl -sS -D /tmp/h.h -o /dev/null https://openharnex.pages.dev/assets/index-CLRSsonZ.js
-          grep -iE '^(last-modified|age|date|cf-)' /tmp/h.h | tr -d '\r' >> $OUT
+          printf '| check | result |\n|---|---|\n' > $OUT
+          for p in assets/index-CLRSsonZ.js.map assets/index-CS1_0eMF.js.map; do
+            echo "| GET $p | $(curl -sS -o /tmp/m -w '%{http_code}' $B/$p) bytes=$(stat -c%s /tmp/m) first=$(head -c 40 /tmp/m | tr -d '\n') |" >> $OUT
+          done
+          # does the served bundle contain markers that only exist in the reviewed source?
+          curl -sS -o /tmp/app.js $B/assets/index-CLRSsonZ.js
+          for s in "openharnex.guest.v1" "network_warning" "Supabase env missing" "credit" "hasStoredSupabaseSession" "devMockSession" "signupOpen"; do
+            echo "| marker \`$s\` | $(grep -c "$s" /tmp/app.js) |" >> $OUT
+          done
+          # find any 8-char base36 source-file-ish hints
+          echo "| inline sourceComments | $(grep -c 'sourceMappingURL' /tmp/app.js) |" >> $OUT
           cat $OUT
           gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
         env:
