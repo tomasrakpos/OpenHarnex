@@ -22,7 +22,6 @@ import {
   cloudDtoToChat,
   cloudDtoToMessage,
   fetchCloudConversationDetail,
-  fetchCloudConversations,
 } from "@/lib/cloudDb";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
 import { navigateToLobby, parseChatIdFromPath } from "@/lib/urlRouter";
@@ -400,6 +399,12 @@ const hydratedForUser = new Map<string, number>();
  * Hydrates conversations, active conversation messages + artifacts, and BYOK
  * providers from PostgreSQL upon login so a second device immediately sees
  * 100% of the user's cloud workspace.
+ *
+ * Account sync owns the list-level metadata pull (chats/messages/settings/
+ * providers) and is started once by `App`; this function never starts a second
+ * engine. It only does what the engine cannot: fetch the open conversation's
+ * full message tree + artifact versions, then refresh the stores a second
+ * device needs to paint immediately.
  */
 export async function hydrateUserData(
   userId: string,
@@ -410,26 +415,10 @@ export async function hydrateUserData(
   if (!options?.force && Date.now() - lastAt < 4_000) return;
   hydratedForUser.set(userId, Date.now());
 
-  // Start encrypted BYOK + account sync in parallel
-  void import("@/lib/accountSync")
-    .then(async ({ startAccountSync, pullAccountSync, reconcileKeysAfterSync }) => {
-      if (isSigningOut()) return;
-      startAccountSync();
-      await pullAccountSync().catch(() => undefined);
-      await reconcileKeysAfterSync().catch(() => undefined);
-    })
-    .catch(() => undefined);
-
   try {
-    const cloudRows = await fetchCloudConversations(80);
-    if (isSigningOut()) return;
-    if (cloudRows.length > 0) {
-      const existingChats = await db.chats.toArray();
-      const existingMap = new Map(existingChats.map((c) => [c.id, c]));
-      const mergedChats = cloudRows.map((row) => cloudDtoToChat(row, existingMap.get(row.id)));
-      await db.chats.bulkPut(mergedChats);
-    }
-
+    // The open conversation is the one thing the list-level sync cannot restore:
+    // its messages and artifact versions are fetched in full so a reload on a
+    // second device lands on the same point in the tree.
     const routeChatId = parseChatIdFromPath();
     if (routeChatId) {
       const detail = await fetchCloudConversationDetail(routeChatId);

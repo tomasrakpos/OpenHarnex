@@ -34,7 +34,11 @@ describe("sign-out ordering (executeSafeSignOut)", () => {
   });
 
   it("hydration never writes while a sign-out is wiping", () => {
-    expect(src).toContain("if (isSigningOut()) return;\n    if (cloudRows.length > 0)");
+    // The list-level pull moved to the single account-sync engine (App owns it);
+    // hydration now only writes the open conversation, and it must re-check the
+    // sign-out flag immediately before that write.
+    expect(src).toContain("const detail = await fetchCloudConversationDetail(routeChatId);");
+    expect(src).toContain("if (detail?.conversation && !isSigningOut()) {");
   });
 });
 
