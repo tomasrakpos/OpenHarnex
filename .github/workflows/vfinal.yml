@@ -1,0 +1,32 @@
+name: vfinal
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  v:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://openharnex.pages.dev
+          OUT=/tmp/o.md
+          echo "| check | result |" > $OUT; echo "|---|---|" >> $OUT
+          curl -sS -o /tmp/i.html $B/
+          ENTRY=$(grep -oE 'assets/index-[A-Za-z0-9._-]+[.]js' /tmp/i.html | head -1)
+          echo "| prod entry | $ENTRY |" >> $OUT
+          echo "| expected entry from local build | assets/index-Cx4y8dFC.js |" >> $OUT
+          curl -sS -o /tmp/app.js $B/$ENTRY
+          echo "| prod entry sha256 (24) | $(sha256sum /tmp/app.js | cut -c1-24) |" >> $OUT
+          echo "| local build sha256 (24) | f196e96d1b599dc1a68673a7 |" >> $OUT
+          echo "| bundle has profileLoading | $(grep -c profileLoading /tmp/app.js) |" >> $OUT
+          echo "| bundle has data-auth-state | $(grep -c data-auth-state /tmp/app.js) |" >> $OUT
+          echo "| bundle has data-credits-state | $(grep -c data-credits-state /tmp/app.js) |" >> $OUT
+          echo "| per-deploy 9e0b0b38 entry | $(curl -sS https://9e0b0b38.openharnex.pages.dev/ | grep -oE 'assets/index-[A-Za-z0-9._-]+[.]js' | head -1) |" >> $OUT
+          echo "| /api/config | $(curl -sS -o /tmp/c -w '%{http_code}' $B/api/config) $(cat /tmp/c) |" >> $OUT
+          echo "| /api/session no auth | $(curl -sS -o /tmp/s -w '%{http_code}' $B/api/session) |" >> $OUT
+          echo "| /api/health | $(curl -sS -o /tmp/h -w '%{http_code}' $B/api/health) $(head -c 120 /tmp/h) |" >> $OUT
+          sed -i 's/|/¦/g' $OUT; cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
