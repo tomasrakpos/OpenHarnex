@@ -1,0 +1,27 @@
+name: authprobe
+on:
+  push:
+    paths:
+      - '.github/workflows/authprobe.yml'
+permissions:
+  contents: write
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://openharnex.pages.dev
+          OUT=/tmp/o.md
+          echo "| probe | result |" > $OUT
+          echo "|---|---|" >> $OUT
+          echo "| auth/v1/health direct | $(curl -sS -o /tmp/h -w '%{http_code} %{time_total}s' https://ilejvqhezejsdftplpxr.supabase.co/auth/v1/health) |" >> $OUT
+          echo "| rest/v1 direct (no key) | $(curl -sS -o /dev/null -w '%{http_code}' https://ilejvqhezejsdftplpxr.supabase.co/rest/v1/) |" >> $OUT
+          echo "| /api/config | $(curl -sS -o /tmp/c -w '%{http_code}' $B/api/config) $(cat /tmp/c) |" >> $OUT
+          echo "| /api/health twice | $(curl -sS -o /tmp/h1 -w '%{http_code}' $B/api/health) / $(curl -sS -o /tmp/h2 -w '%{http_code}' $B/api/health) |" >> $OUT
+          echo "| /api/health body | $(cat /tmp/h1 | head -c 200) |" >> $OUT
+          echo "| /api/session bogus | $(curl -sS -o /tmp/s -w '%{http_code}' -H 'Authorization: Bearer abc.def.ghi' $B/api/session) $(head -c 120 /tmp/s) |" >> $OUT
+          echo "| /api/session OPTIONS | $(curl -sS -o /dev/null -w '%{http_code}' -X OPTIONS $B/api/session) |" >> $OUT
+          cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
