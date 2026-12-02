@@ -1,6 +1,7 @@
-name: verify3
+name: verify4
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
 permissions:
   contents: write
 jobs:
