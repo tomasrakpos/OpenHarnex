@@ -1,7 +1,6 @@
-name: verify2
+name: verify3
 on:
-  push:
-    paths: ['.github/workflows/verify2.yml']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
