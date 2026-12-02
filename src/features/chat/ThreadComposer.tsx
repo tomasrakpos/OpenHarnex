@@ -43,6 +43,9 @@ export function ThreadComposer() {
   const focusSignal = useUiStore((s) => s.focusComposer);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
   const signedIn = useAuthStore((s) => s.signedIn);
+  // Same rule as the empty state: a returning account whose credits are still in
+  // flight must not be shown the "sign in to unlock" bar.
+  const accountPending = useAuthStore((s) => s.profileLoading && !s.profile && (s.signedIn || Boolean(s.user)));
   const systemPresets = useSettingsStore((s) => s.settings.systemPresets);
   const slashCommands = React.useMemo(
     () => [...presetsToCommands(systemPresets), ...SLASH_BUILTINS],
@@ -133,7 +136,7 @@ export function ThreadComposer() {
     />
   ) : null;
 
-  if (!signedIn) {
+  if (!signedIn && !accountPending) {
     return (
       <div className="relative z-10 mx-auto max-w-[920px] px-3 pb-3 pt-1 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface-glass)] px-4 py-3 shadow-sm backdrop-blur-xl">
