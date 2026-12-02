@@ -1,7 +1,7 @@
-name: verify
+name: verify2
 on:
   push:
-    paths: ['.github/workflows/verify.yml']
+    paths: ['.github/workflows/verify2.yml']
 permissions:
   contents: write
 jobs:
@@ -27,7 +27,7 @@ jobs:
           echo "| bundle has profileLoading flag | $(grep -c 'profileLoading' /tmp/app.js || true) |" >> $OUT
           echo "| bundle has data-credits-state | $(grep -c 'data-credits-state' /tmp/app.js || true) |" >> $OUT
           echo "| bundle has data-auth-state | $(grep -c 'data-auth-state' /tmp/app.js || true) |" >> $OUT
-          cat $OUT
-          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+          sed -i 's/|/¦/g' $OUT; cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(sed -i 's/|/¦/g' $OUT; cat $OUT)" > /dev/null
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
