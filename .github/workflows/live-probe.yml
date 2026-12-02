@@ -1,6 +1,8 @@
 name: live-probe
 on:
-  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/live-probe.yml'
 permissions:
   contents: write
   pull-requests: write
