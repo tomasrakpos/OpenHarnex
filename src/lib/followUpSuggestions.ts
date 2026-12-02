@@ -105,48 +105,69 @@ export function stripFollowUpSuggestions(content: string): string {
 }
 
 /**
- * Phase 11.3: Contextual fallback generator ensuring every completed reply
- * displays 3 actionable Follow-up Suggestion Chips even when the upstream LLM
- * did not emit `<openbeni-suggestions>`.
+ * Fallback chips for a completed reply whose model sent no
+ * `<openbeni-suggestions>` footer. Chips follow the product that was actually
+ * built (logo/3D graphic, website, auth, chat app); everything else gets
+ * neutral options. There are deliberately NO game-specific fallbacks (levels,
+ * scores, leaderboards): those must come from the model itself, and only for
+ * an actual game — never for a canvas-based logo or animation.
+ * Each chip is under 6 words.
  */
 export function deriveFallbackFollowUpSuggestions(
   assistantContent: string,
   userPrompt = "",
   uiLang: "en" | "fa" = "fa",
 ): string[] {
-  const combined = `${userPrompt}\n${assistantContent}`;
-  const isFa = uiLang === "fa" || /[\u0600-\u06FF]/.test(userPrompt || assistantContent);
-  const hasCode = /```(?:html|tsx|jsx|ts|js|css)/i.test(assistantContent);
-  const isGame = /(canvas|requestAnimationFrame|بازی|اسکور|score|player)/i.test(combined);
-  const isAuth = /(لاگین|ورود|ثبت‌?نام|login|signup|auth)/i.test(combined);
-  const isChatroom = /(چت‌?روم|پیام‌?رسان|chatroom|messenger)/i.test(combined);
+  const prompt = userPrompt || "";
+  const combined = `${prompt}\n${assistantContent}`;
+  const isFa = uiLang === "fa" || /[\u0600-\u06FF]/.test(prompt || assistantContent);
+  const pick = (fa: string[], en: string[]) => (isFa ? fa : en);
+  const hasCode = /```(?:html|tsx|jsx|ts|js|javascript|css)\b/i.test(assistantContent);
 
-  if (isGame) {
-    return isFa
-      ? ["افزودن جدول امتیازات و رکورد", "اضافه کردن افکت صوتی و ذرات", "افزودن مرحله بعدی و افزایش سختی"]
-      : ["Add high-score leaderboard", "Add sound & particle effects", "Add progressive difficulty levels"];
+  // What the user asked for decides the product type; the generated code only
+  // fills in when the prompt is not explicit.
+  const askedLogoOrGraphic = /(لوگو|نشان\s*تجاری|آیکون|گرافیک|logo|emblem|icon\b|graphic|mascot)/i.test(prompt);
+  const askedWebsite = /(سایت|وب‌?سایت|لندینگ|صفحه|فروشگاه|پورتفولیو|وبلاگ|website|landing|web\s*page|homepage|portfolio|store|shop|blog)/i.test(prompt);
+  const is3D = /(سه[\s‌]?بعدی|\b3d\b|three(?:\.js)?|webgl|THREE\.)/i.test(combined);
+  const isAuth = /(لاگین|ورود|ثبت[\s‌]?نام|login|sign\s*-?up|signin|auth)/i.test(prompt);
+  const isChatroom = /(چت[\s‌]?روم|پیام[\s‌]?رسان|chatroom|messenger|chat app)/i.test(prompt);
+
+  if (askedLogoOrGraphic || (is3D && !askedWebsite && hasCode)) {
+    return is3D
+      ? pick(["افزودن انیمیشن چرخش", "تغییر نورپردازی سه‌بعدی", "تنظیم رنگ‌های متریال"], ["Add a rotation animation", "Change the 3D lighting", "Tune the material colours"])
+      : pick(["افزودن انیمیشن ورود", "ساخت نسخه تک‌رنگ", "تغییر پالت رنگی"], ["Add an intro animation", "Make a monochrome version", "Try another colour palette"]);
   }
 
   if (isChatroom) {
-    return isFa
-      ? ["افزودن وضعیت آنلاین و تایپینگ", "امکان ارسال فایل و ایموجی", "اضافه کردن جستجو در پیام‌ها"]
-      : ["Add online & typing indicators", "Support emoji & file attachments", "Add instant message search"];
+    return pick(
+      ["افزودن وضعیت آنلاین و تایپینگ", "امکان ارسال فایل و ایموجی", "جستجو در پیام‌ها"],
+      ["Add online & typing indicators", "Support files and emoji", "Add message search"],
+    );
   }
 
   if (isAuth && hasCode) {
-    return isFa
-      ? ["افزودن اعتبارسنجی هم‌زمان فیلدها", "اضافه کردن دکمه ورود با گوگل", "ساخت داشبورد کاربری پس از ورود"]
-      : ["Add live form validation", "Add Continue with Google button", "Build post-login user dashboard"];
+    return pick(
+      ["اعتبارسنجی هم‌زمان فیلدها", "افزودن ورود با گوگل", "ساخت داشبورد بعد از ورود"],
+      ["Add live form validation", "Add Google sign-in", "Build the post-login dashboard"],
+    );
+  }
+
+  if (askedWebsite && hasCode) {
+    return pick(
+      ["طراحی بخش نظرات مشتریان", "افزودن دارک‌مود", "اتصال فرم تماس"],
+      ["Add a testimonials section", "Add dark mode", "Connect the contact form"],
+    );
   }
 
   if (hasCode) {
-    return isFa
-      ? ["ریسپانسیو کامل موبایل و تبلت", "افزودن حالت تاریک و روشن", "بهبود انیمیشن‌ها و جزئیات بصری"]
-      : ["Polish mobile & tablet layout", "Add dark/light theme toggle", "Enhance micro-interactions & animations"];
+    return pick(
+      ["تغییر تم رنگی", "طراحی نسخه موبایل", "افزودن انیمیشن‌های تعاملی"],
+      ["Change the colour theme", "Design the mobile version", "Add interactive animations"],
+    );
   }
 
-  return isFa
-    ? ["توضیح بیشتر با مثال عملی", "خلاصه‌سازی نکات کلیدی", "ارائه کد یا پیاده‌سازی گام‌به‌گام"]
-    : ["Give a practical example", "Summarize the key takeaways", "Provide step-by-step implementation"];
+  return pick(
+    ["توضیح بیشتر با مثال عملی", "خلاصه‌سازی نکات کلیدی", "پیاده‌سازی گام‌به‌گام"],
+    ["Give a practical example", "Summarize the key points", "Show it step by step"],
+  );
 }
-

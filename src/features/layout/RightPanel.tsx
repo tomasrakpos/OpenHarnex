@@ -55,6 +55,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { useUiStore, type PreviewDevice, type RightTab } from "@/stores/ui";
 import {
   extractProjectFiles,
+  mergeProjectFileVersions,
   extractStreamingProjectFiles,
   fileTree,
   splitChatAndArtifact,
@@ -156,6 +157,9 @@ function usePanelFilesState(): PanelFilesState {
 
   const candidates = React.useMemo(() => {
     const out: { message: Message; files: VirtualFile[]; isStreaming?: boolean }[] = [];
+    // Each version shows the whole project at that point: partial edits are
+    // applied on top of the previous files instead of replacing them.
+    let projectFiles: VirtualFile[] = [];
     for (const message of thread) {
       if (message.role !== "assistant") continue;
       const isLive = Boolean(streaming && streaming.messageId === message.id);
@@ -164,7 +168,8 @@ function usePanelFilesState(): PanelFilesState {
       const cleanRaw = stripFollowUpSuggestions(raw);
       const files = isLive ? extractStreamingProjectFiles(cleanRaw).files : extractProjectFiles(cleanRaw);
       if (files.length > 0) {
-        out.push({ message, files, isStreaming: isLive });
+        projectFiles = mergeProjectFileVersions(projectFiles, files);
+        out.push({ message, files: projectFiles, isStreaming: isLive });
       }
     }
     return out.reverse();

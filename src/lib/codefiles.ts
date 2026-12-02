@@ -198,6 +198,38 @@ export function looksLikeWebProject(markdown: string): boolean {
   return files.length === 0 && extractRawHtmlDocument(markdown) !== null;
 }
 
+function isHtmlFile(file: VirtualFile): boolean {
+  return file.language === "html" || /\.html?$/i.test(file.path);
+}
+
+function basename(path: string): string {
+  return path.split("/").pop() ?? path;
+}
+
+/**
+ * Applies one assistant turn's files on top of the current project (newest
+ * wins per path) so an incremental edit that only returns the changed files
+ * (e.g. just `styles.css`) never drops the rest of the project. Previous file
+ * order is kept (the entry file stays first) and brand-new files are appended.
+ *
+ * A turn that ships a complete HTML page starts a fresh page project: earlier
+ * files survive only when that page still references them (stylesheets,
+ * scripts, linked pages), so switching to an unrelated project leaves no
+ * stale entry files behind.
+ */
+export function mergeProjectFileVersions(previous: readonly VirtualFile[], next: readonly VirtualFile[]): VirtualFile[] {
+  if (next.length === 0) return [...previous];
+  if (previous.length === 0) return [...next];
+  const nextByPath = new Map(next.map((f) => [f.path, f] as const));
+  const completePage = next.some((f) => isHtmlFile(f) && HTML_DOCUMENT_RE.test(f.content));
+  const pageSource = completePage ? next.filter(isHtmlFile).map((f) => f.content).join("\n") : "";
+  const base = completePage
+    ? previous.filter((f) => nextByPath.has(f.path) || pageSource.includes(basename(f.path)))
+    : previous;
+  const seen = new Set(base.map((f) => f.path));
+  return [...base.map((f) => nextByPath.get(f.path) ?? f), ...next.filter((f) => !seen.has(f.path))];
+}
+
 export function extractProjectFiles(markdown: string): VirtualFile[] {
   // A reply that was truncated mid-build (e.g. output token limit) ends inside
   // an unterminated fence: salvage the in-progress file so the preview still

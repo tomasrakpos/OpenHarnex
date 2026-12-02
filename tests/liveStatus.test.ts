@@ -10,7 +10,8 @@ import {
   stripStatusTags,
 } from "../src/lib/liveStatus";
 import { createStreamSafetySanitizer } from "../src/lib/streamSanitizer";
-import { CONTINUITY_RULES_BLOCK, LIVE_STATUS_RULE } from "../functions/api/_lib/skills/injection";
+import { CORE_SYSTEM_BLOCK, LIVE_STATUS_RULE, injectSkillSystemPrompt } from "../functions/api/_lib/skills/injection";
+import { enrichChatInputsWithCodeState } from "../src/lib/iterativePayload";
 
 describe("Stage 1 — instant Thinking", () => {
   it("is 'thinking' from send until the first stream chunk, for any prompt", () => {
@@ -125,8 +126,12 @@ describe("<status> tag protocol — never shown in chat", () => {
     expect(s.getLiveStatus()).toBeNull();
   });
 
-  it("the model is instructed to send the tag on every server path", () => {
-    expect(CONTINUITY_RULES_BLOCK).toContain(LIVE_STATUS_RULE);
+  it("the model is instructed to send the tag on server AND BYOK paths", () => {
+    expect(CORE_SYSTEM_BLOCK).toContain(LIVE_STATUS_RULE);
+    const server = injectSkillSystemPrompt([{ role: "user" as const, content: "hi" }], "");
+    expect(String(server[0]?.content)).toContain(LIVE_STATUS_RULE);
+    const byok = enrichChatInputsWithCodeState([{ role: "user", content: "hi" }], null);
+    expect(String(byok[0]?.content)).toContain(LIVE_STATUS_RULE);
     expect(LIVE_STATUS_RULE).toMatch(/<status>.*<\/status>/);
   });
 });

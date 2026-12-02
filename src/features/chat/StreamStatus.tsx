@@ -1,57 +1,50 @@
-// Live two-stage status shown in the assistant message header while a reply
+// Live two-stage status shown directly UNDER the model name while a reply
 // streams: «در حال فکر کردن…» → the concrete action → fades out on finish.
 //
-// Zero layout shift: the slot is shared with the timestamp, which always keeps
-// its place in the layout (invisible while streaming). The status is drawn on
-// top of that slot (absolutely positioned, truncated), so neither the text
-// swap nor the final fade-out can move the message body or its task cards.
+// No layout shift while streaming: the status row has a fixed height, and the
+// text morph (Thinking → action → next action) happens inside it with the
+// lines absolutely stacked, so swapping the label never moves the message
+// body or its task cards. When the reply finishes, the row fades out and then
+// collapses smoothly (no jump).
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import * as React from "react";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import type { StatusPhase } from "@/lib/liveStatus";
 import { cn } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
+const ROW_HEIGHT = 22;
 
-export function MessageStatusSlot({
-  phase,
-  status,
-  time,
-}: {
-  phase: StatusPhase;
-  status: string;
-  time: React.ReactNode;
-}) {
+export function MessageStatusSlot({ phase, status }: { phase: StatusPhase; status: string }) {
   const reduce = useReducedMotion();
-  const active = phase !== "idle";
+  const active = phase !== "idle" && Boolean(status);
   const fade = reduce ? { duration: 0 } : { duration: 0.24, ease: EASE };
 
   return (
-    <span
-      className="relative inline-flex min-w-[4.5rem] flex-1 items-center self-stretch"
-      data-slot="message-status"
-      data-status-phase={phase}
-    >
-      <motion.span
-        className="whitespace-nowrap text-[10.5px] text-[var(--faint)]"
-        initial={false}
-        animate={{ opacity: active ? 0 : 1 }}
-        transition={fade}
-        aria-hidden={active || undefined}
-      >
-        {time}
-      </motion.span>
-      <AnimatePresence>
+    <div data-slot="message-status" data-status-phase={phase}>
+      <AnimatePresence initial={false}>
         {active ? (
-          <motion.span
+          <motion.div
             key="live-status"
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute inset-0 flex min-w-0 items-center gap-1.5"
-            initial={reduce ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            className="relative mb-1.5 flex items-center gap-1.5 overflow-hidden"
+            initial={reduce ? false : { opacity: 0, height: ROW_HEIGHT }}
+            animate={{ opacity: 1, height: ROW_HEIGHT }}
+            exit={
+              reduce
+                ? { opacity: 0, height: 0, marginBottom: 0, transition: { duration: 0 } }
+                : {
+                    opacity: 0,
+                    height: 0,
+                    marginBottom: 0,
+                    transition: {
+                      opacity: { duration: 0.2, ease: EASE },
+                      height: { duration: 0.26, delay: 0.16, ease: EASE },
+                      marginBottom: { duration: 0.26, delay: 0.16, ease: EASE },
+                    },
+                  }
+            }
             transition={fade}
           >
             <span className={cn("status-pulse-dot", phase === "thinking" && "is-thinking")} aria-hidden="true" />
@@ -67,15 +60,15 @@ export function MessageStatusSlot({
                   transition={fade}
                   dir="auto"
                 >
-                  <span className="block min-w-0 truncate text-[12px] font-medium tracking-[0.01em]">
+                  <span className="block min-w-0 truncate text-[12.5px] font-medium tracking-[0.01em]">
                     <TextShimmer>{status}</TextShimmer>
                   </span>
                 </motion.span>
               </AnimatePresence>
             </span>
-          </motion.span>
+          </motion.div>
         ) : null}
       </AnimatePresence>
-    </span>
+    </div>
   );
 }

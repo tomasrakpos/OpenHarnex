@@ -76,6 +76,13 @@ describe("MessageItem live status (two-stage)", () => {
     expect(slotNode?.dataset.statusPhase).toBe("thinking");
     expect(statusText()).toBe("در حال فکر کردن…");
     expect(host.querySelector('[role="status"] .status-pulse-dot.is-thinking')).toBeTruthy();
+    // Placement: its own row directly UNDER the model-name header row — not
+    // inline next to the model name / id badge.
+    const header = slotNode!.previousElementSibling as HTMLElement | null;
+    expect(header?.textContent).toMatch(/OpenHarnex|\S/);
+    expect(header?.contains(slotNode!)).toBe(false);
+    expect(header?.querySelector('[data-slot="message-status"]')).toBeNull();
+    const row = host.querySelector<HTMLElement>('[role="status"]')!;
 
     // Stage 2: first chunks carry a <status> tag (half-typed first).
     const sanitizer = createStreamSafetySanitizer();
@@ -85,6 +92,7 @@ describe("MessageItem live status (two-stage)", () => {
     visible = sanitizer.push("شگاه…</status>\n\nحتماً! دارم فروشگاه رو می‌سازم.");
     await render(assistant, { ...base, content: visible, liveStatus: sanitizer.getLiveStatus() });
     expect(slot()).toBe(slotNode); // same node: no remount, no layout jump
+    expect(host.querySelector('[role="status"]')).toBe(row); // fixed-height row kept, only the label morphs
     expect(slot()?.dataset.statusPhase).toBe("action");
     expect(statusText()).toBe("در حال ساخت فروشگاه…");
     expect(host.textContent).toContain("حتماً! دارم فروشگاه رو می‌سازم.");
@@ -137,6 +145,48 @@ describe("MessageItem live status (two-stage)", () => {
     });
     await flush();
     expect(text()).toBe("در حال ساخت لندینگ پیج…");
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it("a finished project reply shows prose + task card, never raw code in the bubble", async () => {
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { act } = React;
+    const { TooltipProvider } = await import("@/components/ui/tooltip");
+    const { MessageItem } = await import("@/features/chat/MessageItem");
+    const { useChatsStore } = await import("@/stores/chats");
+    type Msg = import("@/lib/types").Message;
+    const now = Date.now();
+    const content = [
+      "<status>در حال ساخت لندینگ…</status>",
+      "لندینگ آماده است.",
+      "```html index.html",
+      '<!doctype html><html><head><title>Coffee Shop</title></head><body><button class="cta">Order now</button><style>.cta{background:#c2410c}</style></body></html>',
+      "```",
+      "دکمه سفارش اضافه شد.",
+      '<openbeni-suggestions>["طراحی بخش نظرات مشتریان","افزودن دارک‌مود"]</openbeni-suggestions>',
+    ].join("\n");
+    const user: Msg = { id: "u3", chatId: "c3", role: "user", content: "برام لندینگ کافه بساز", parentId: null, attachments: [], createdAt: now - 1000 };
+    const assistant: Msg = { id: "a3", chatId: "c3", role: "assistant", content, parentId: "u3", attachments: [], createdAt: now, status: "completed" };
+    useChatsStore.setState({ messages: [user, assistant] });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(React.createElement(TooltipProvider, null, React.createElement(MessageItem, { message: assistant, streaming: null, isLast: true })));
+    });
+    await flush();
+    const text = host.textContent ?? "";
+    expect(text).toContain("لندینگ آماده است.");
+    expect(text).toContain("دکمه سفارش اضافه شد.");
+    expect(text).toContain("Coffee Shop"); // the task card (title from the page)
+    expect(text).toContain("Preview");
+    expect(text).toContain("طراحی بخش نظرات مشتریان"); // model chips, not fallbacks
+    for (const leak of ["<!doctype", "Order now", ".cta{", "```", "<status", "در حال ساخت لندینگ", "openbeni-suggestions"]) {
+      expect(text, leak).not.toContain(leak);
+    }
+    expect(host.querySelector("pre")).toBeNull();
     await act(async () => root.unmount());
     host.remove();
   });

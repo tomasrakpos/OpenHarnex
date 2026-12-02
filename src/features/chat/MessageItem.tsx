@@ -599,8 +599,9 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
               ) : null}
             </span>
           ) : null}
-          <MessageStatusSlot phase={statusPhase} status={actionStatus} time={formatRelativeTime(message.createdAt, lang)} />
+          <span className="text-[10.5px] text-[var(--faint)]">{formatRelativeTime(message.createdAt, lang)}</span>
         </div>
+        <MessageStatusSlot phase={statusPhase} status={actionStatus} />
 
         {showReasoning && reasoning ? (
           <div className="mb-2">

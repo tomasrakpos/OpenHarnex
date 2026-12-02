@@ -9,7 +9,7 @@ import {
 import { getProviderKey } from "@/db/vault";
 import { buildThread, deepestLeaf, lastLeaf } from "@/lib/branching";
 import { streamChat } from "@/lib/chatClient";
-import { extractProjectFiles, looksLikeWebProject } from "@/lib/codefiles";
+import { extractProjectFiles, looksLikeWebProject, mergeProjectFileVersions } from "@/lib/codefiles";
 import { flagInterruptedMessages } from "@/lib/interrupted";
 import { syncBeforeUnloadGuard } from "@/lib/streamGuard";
 import { createStreamSafetySanitizer, sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
@@ -85,6 +85,7 @@ import type {
   Message,
   Provider,
   SkillId,
+  VirtualFile,
 } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settings";
 import { useProvidersStore } from "@/stores/providers";
@@ -384,15 +385,15 @@ function findLatestProjectFilesInThread(
   thread: Message[],
   beforeIndex: number,
 ): ElementEditFileSnapshot[] {
-  for (let i = beforeIndex - 1; i >= 0; i -= 1) {
+  // Current project = every earlier assistant turn's files applied in order.
+  let merged: VirtualFile[] = [];
+  for (let i = 0; i < beforeIndex; i += 1) {
     const msg = thread[i];
     if (!msg || msg.role !== "assistant" || !msg.content.trim()) continue;
     const files = extractProjectFiles(msg.content);
-    if (files.length > 0) {
-      return files.map((f) => ({ path: f.path, language: f.language, content: f.content }));
-    }
+    if (files.length > 0) merged = mergeProjectFileVersions(merged, files);
   }
-  return [];
+  return merged.map((f) => ({ path: f.path, language: f.language, content: f.content }));
 }
 
 export function formatElementEditApiContent(

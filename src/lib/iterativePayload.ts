@@ -11,7 +11,8 @@
  */
 
 import { db } from "@/db";
-import { extractProjectFiles } from "@/lib/codefiles";
+import { extractProjectFiles, mergeProjectFileVersions } from "@/lib/codefiles";
+import { CORE_SYSTEM_BLOCK, hasCoreSystemPrompt } from "@/lib/coreSystemPrompt";
 import {
   artifactToProjectVersion,
   getLatestCloudArtifact,
@@ -97,22 +98,28 @@ export async function resolveLatestCodeState(
     // Ignore Dexie read errors in non-browser unit tests.
   }
 
-  // 3. Fallback: inspect thread messages from newest to oldest
+  // 3. Rebuild the CURRENT project from the thread: every assistant turn's
+  //    files are applied on top of the previous state (newest wins per path),
+  //    so a partial edit (only the changed file) still yields the full project.
   if (threadMessages && threadMessages.length > 0) {
-    for (let i = threadMessages.length - 1; i >= 0; i--) {
-      const msg = threadMessages[i]!;
+    let merged: VirtualFile[] = [];
+    let version = 0;
+    for (const msg of threadMessages) {
       if (msg.role !== "assistant" || !msg.content.trim()) continue;
       const extracted = extractProjectFiles(msg.content);
-      if (extracted.length > 0) {
-        const primary = extracted[0]!;
-        return {
-          version: 1,
-          filePath: primary.path,
-          codeContent: primary.content,
-          files: extracted,
-          previewType: inferPreviewType(extracted),
-        };
-      }
+      if (extracted.length === 0) continue;
+      merged = mergeProjectFileVersions(merged, extracted);
+      version += 1;
+    }
+    if (merged.length > 0) {
+      const primary = merged[0]!;
+      return {
+        version,
+        filePath: primary.path,
+        codeContent: primary.content,
+        files: merged,
+        previewType: inferPreviewType(merged),
+      };
     }
   }
 
@@ -158,7 +165,7 @@ export async function buildChatPayload(
 
   const latestCodeState = await resolveLatestCodeState(conversationId, sourceMessages);
 
-  const systemParts: string[] = [];
+  const systemParts: string[] = [CORE_SYSTEM_BLOCK];
   if (customSystemPrompt?.trim()) {
     systemParts.push(customSystemPrompt.trim());
   }
@@ -208,6 +215,9 @@ export function enrichChatInputsWithCodeState(
   const hasCodeTag = existingSysText.includes("[CURRENT CODE STATE]");
 
   const nextSysParts: string[] = [];
+  // The lean core prompt is the BASE of every request (BYOK goes straight to
+  // the provider, so the server-side injection never runs for it).
+  if (!hasCoreSystemPrompt(existingSysText)) nextSysParts.push(CORE_SYSTEM_BLOCK);
   if (existingSysText) nextSysParts.push(existingSysText);
   if (!hasDirective) nextSysParts.push(ITERATIVE_SYSTEM_DIRECTIVE);
   if (!hasCodeTag && codeState) {
