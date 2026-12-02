@@ -19,6 +19,11 @@ import type { ApiFormat, ProviderRow } from "./providerKeys";
 import { eq, sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
 import { validateProviderBaseUrl, type ProviderFormat } from "./urlGuard";
 import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { sanitizeExtraHeaders } from "./extraHeaders";
+
+// Re-exported: /api/user-providers, /api/provider-inspect and serverChat all
+// share this one sanitizer, so the block-list is defined exactly once.
+export { sanitizeExtraHeaders };
 
 export type UserProviderEnv = AuthEnv & {
   MASTER_ENCRYPTION_KEY?: string;
@@ -100,14 +105,6 @@ export interface PublicUserProvider {
 const MAX_PROVIDERS_PER_USER = 25;
 const MAX_MODELS_PER_PROVIDER = 200;
 const ALLOWED_FORMATS = new Set<ApiFormat>(["openai", "anthropic", "gemini", "custom"]);
-const FORBIDDEN_EXTRA_HEADERS = new Set([
-  "host",
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "cookie",
-  "cookie2",
-]);
 
 type Json = Record<string, unknown>;
 
@@ -123,21 +120,6 @@ function one<T>(value: T | T[] | null): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
-export function sanitizeExtraHeaders(value: unknown): Record<string, string> {
-  if (!isObject(value)) return {};
-  const out: Record<string, string> = {};
-  let count = 0;
-  for (const [rawKey, rawVal] of Object.entries(value)) {
-    if (count >= 20) break;
-    const key = rawKey.trim().slice(0, 80);
-    if (!key || !/^[a-zA-Z0-9-]+$/.test(key)) continue;
-    if (FORBIDDEN_EXTRA_HEADERS.has(key.toLowerCase())) continue;
-    if (typeof rawVal !== "string") continue;
-    out[key] = rawVal.trim().slice(0, 500);
-    count += 1;
-  }
-  return out;
-}
 
 export function defaultAuthForFormat(
   format: ApiFormat,
