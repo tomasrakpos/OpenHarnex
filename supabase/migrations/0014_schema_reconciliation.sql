@@ -197,9 +197,11 @@ grant execute on function public.ensure_user_credits(uuid, numeric) to service_r
 --    grant. ON CONFLICT DO NOTHING keeps this safe to re-run, and users who
 --    already have a row are never touched (spent balances are preserved).
 -- ---------------------------------------------------------------------------
+-- NOTE: user_credits has no `created_at` column (0007 declares user_id,
+-- balance, updated_at only) — the column list must match that exactly.
 with inserted as (
-  insert into public.user_credits (user_id, balance, created_at, updated_at)
-  select p.id, 5.00, now(), now()
+  insert into public.user_credits (user_id, balance, updated_at)
+  select p.id, 5.00, now()
     from public.profiles p
    where not exists (select 1 from public.user_credits uc where uc.user_id = p.id)
   on conflict (user_id) do nothing

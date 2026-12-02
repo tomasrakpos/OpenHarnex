@@ -70,8 +70,11 @@ describe("0014 schema reconciliation", () => {
   });
 
   it("backfills users that have no user_credits row with exactly 5 credits", () => {
-    expect(migrationLower).toMatch(/insert into public\.user_credits \(user_id, balance, created_at, updated_at\)/);
-    expect(migrationLower).toMatch(/select p\.id,\s*5\.00,\s*now\(\),\s*now\(\)/);
+    // user_credits declares only (user_id, balance, updated_at) in 0007/0014, so
+    // the backfill must not list a `created_at` column that does not exist.
+    expect(migrationLower).toMatch(/insert into public\.user_credits \(user_id, balance, updated_at\)/);
+    expect(migrationLower).not.toMatch(/insert into public\.user_credits \(user_id, balance, created_at/);
+    expect(migrationLower).toMatch(/select p\.id,\s*5\.00,\s*now\(\)/);
     expect(migrationLower).toMatch(/where not exists \(select 1 from public\.user_credits uc where uc\.user_id = p\.id\)/);
     expect(migrationLower).toMatch(/on conflict \(user_id\) do nothing/);
     // Each repaired account also gets exactly one ledger entry.
