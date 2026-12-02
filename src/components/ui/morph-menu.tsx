@@ -1,7 +1,8 @@
 // Reusable UI primitive morph-menu; powered by shared SortMenu GPU open/close physics.
-import { Check } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { normalizeSearchText, windowMenuItems } from "@/lib/menuWindow";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
 import {
   SORT_CLOSE_MS,
@@ -23,7 +24,22 @@ export type MorphMenuItem = {
   sectionHeader?: React.ReactNode;
   checked?: boolean;
   disabled?: boolean;
+  /** Plain text used by the optional search box (label is a ReactNode). */
+  searchText?: string;
   onSelect: () => void;
+};
+
+export type MorphMenuSearch = {
+  placeholder: string;
+  emptyLabel: string;
+  /** Rows rendered before the user types (default 15). */
+  initialCount?: number;
+  /** Max rows rendered for a query (default 60). */
+  maxResults?: number;
+  /** "Show more" button text for the collapsed view. */
+  moreLabel: (hidden: number) => string;
+  /** Hint when a query has more matches than are rendered. */
+  refineLabel: (shown: number, total: number) => string;
 };
 
 export type MorphMenuTriggerProps = {
@@ -59,6 +75,12 @@ export type MorphMenuProps = {
   width?: number;
   sideOffset?: number;
   className?: string;
+  /**
+   * Long lists: show only the top rows plus a search box, and render at most
+   * `maxResults` matches. Only active when there are more items than
+   * `initialCount`; short menus render exactly as before.
+   */
+  search?: MorphMenuSearch;
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -138,6 +160,7 @@ export function MorphMenu({
   width = 280,
   sideOffset = 10,
   className,
+  search,
 }: MorphMenuProps) {
   const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const menuId = `${uid}-menu`;
@@ -159,6 +182,42 @@ export function MorphMenu({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     [],
   );
+
+  /* ---- optional search / windowing ---- */
+  const initialCount = search?.initialCount ?? 15;
+  const searchable = Boolean(search) && items.length > initialCount;
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = React.useState("");
+  const [extra, setExtra] = React.useState(0);
+  // Typing stays responsive: filtering re-renders at lower priority.
+  const deferredQuery = React.useDeferredValue(query);
+  const haystacks = React.useMemo(
+    () =>
+      searchable
+        ? items.map((item) =>
+            normalizeSearchText(item.searchText ?? (typeof item.label === "string" ? item.label : "")),
+          )
+        : [],
+    [items, searchable],
+  );
+  const windowed = React.useMemo(
+    () =>
+      searchable
+        ? windowMenuItems(
+            items,
+            haystacks,
+            deferredQuery,
+            { initialCount, extra, maxResults: search?.maxResults ?? 60 },
+            (item) => Boolean(item.checked),
+          )
+        : { rows: items, hidden: 0, searching: false, total: items.length },
+    [searchable, items, haystacks, deferredQuery, initialCount, extra, search?.maxResults],
+  );
+  React.useEffect(() => {
+    if (open) return;
+    setQuery("");
+    setExtra(0);
+  }, [open]);
 
   /** Pure GPU-composited SortMenu frame: zero layout/width/height/blur reflows per frame. */
   const applySortFrame = React.useCallback((sample: SortMenuFrameSample) => {
@@ -227,6 +286,14 @@ export function MorphMenu({
       settleVisuals(isOpen);
 
       if (isOpen) {
+        // Desktop: type-to-search right away. Touch: never pop the keyboard
+        // uninvited; focus the selected row like before.
+        const finePointer =
+          typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches === true;
+        if (searchRef.current && finePointer) {
+          searchRef.current.focus({ preventScroll: true });
+          return;
+        }
         const first =
           cardRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
           cardRef.current?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemradio"]');
@@ -468,6 +535,28 @@ export function MorphMenu({
       onOpenChange(false);
       return;
     }
+    const inSearch = event.target === searchRef.current;
+    // Typing on a focused row jumps into the search box.
+    if (
+      searchRef.current &&
+      !inSearch &&
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      searchRef.current.focus({ preventScroll: true });
+      return;
+    }
+    if (inSearch && (event.key === "Home" || event.key === "End")) return;
+    if (inSearch && event.key === "Enter") {
+      event.preventDefault();
+      const firstRow = cardRef.current?.querySelector<HTMLElement>(
+        '[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])',
+      );
+      firstRow?.click();
+      return;
+    }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const nodes = Array.from(
@@ -528,14 +617,38 @@ export function MorphMenu({
             {heading}
           </p>
         ) : null}
+        {searchable && search ? (
+          <label className="mb-1 flex shrink-0 items-center gap-2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)] px-2.5">
+            <Search size={13} strokeWidth={1.9} className="shrink-0 text-[var(--faint)]" aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={search.placeholder}
+              aria-label={search.placeholder}
+              dir="auto"
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="h-9 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-[var(--faint)]"
+            />
+          </label>
+        ) : null}
         <div
           ref={listRef}
           className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain"
           style={{ touchAction: "pan-y" }}
         >
-          {items.map((item, idx) => (
+          {windowed.searching && windowed.rows.length === 0 && search ? (
+            <p className="px-3 py-6 text-center text-[12px] text-[var(--faint)]" role="status">
+              {search.emptyLabel}
+            </p>
+          ) : null}
+          {windowed.rows.map((item, idx) => (
             <React.Fragment key={item.id}>
-              {item.sectionHeader ? (
+              {item.sectionHeader && !windowed.searching ? (
                 <div
                   role="presentation"
                   className={cn(
@@ -549,6 +662,22 @@ export function MorphMenu({
               <MorphMenuRow item={item} onSelect={handleSelect} />
             </React.Fragment>
           ))}
+          {searchable && search && windowed.hidden > 0 ? (
+            windowed.searching ? (
+              <p className="px-3 pb-1 pt-2 text-center text-[11px] text-[var(--faint)]" role="status">
+                {search.refineLabel(windowed.rows.length, windowed.total)}
+              </p>
+            ) : (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setExtra((value) => value + 40)}
+                className="mt-1 flex min-h-10 w-full items-center justify-center rounded-[10px] px-3 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
+              >
+                {search.moreLabel(windowed.hidden)}
+              </button>
+            )
+          ) : null}
         </div>
       </div>
     </div>

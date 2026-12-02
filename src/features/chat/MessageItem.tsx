@@ -39,8 +39,8 @@ import {
   deriveFallbackFollowUpSuggestions,
   extractFollowUpSuggestions,
 } from "@/lib/followUpSuggestions";
-import { getDynamicStatus } from "@/lib/statusManager";
-import { splitChatAndArtifact } from "@/lib/codefiles";
+import { getDynamicStatus, resolveStatusMode } from "@/lib/statusManager";
+import { splitChatAndArtifact, looksLikeWebProject } from "@/lib/codefiles";
 import { isTechnicalErrorMessage, localizeError } from "@/lib/errors";
 import { errorHint } from "@/lib/http";
 import { copyToClipboard } from "@/lib/export";
@@ -313,7 +313,15 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
     return earlier[0]?.content ?? "";
   }, [messagesForStatus, message.parentId, message.createdAt]);
   const skillMode = useUiStore((s) => s.skillMode);
-  const statusMode = skillMode === "website" || skillMode === "game" ? skillMode : "chat";
+  // Status vocabulary follows the skill the backend actually classified for
+  // this reply (then a local prompt guess), not a manually pinned mode.
+  const liveSkillId = isStreaming ? streaming?.skillId ?? message.skillId : message.skillId;
+  const statusMode = resolveStatusMode({
+    skillId: liveSkillId,
+    skillMode,
+    prompt: userPrompt,
+    previewEnabled: chatPreviewEnabled,
+  });
   const actionStatus = React.useMemo(() => {
     const liveReasoning = isStreaming ? streaming?.reasoning : undefined;
     const liveStreamText = isStreaming ? streaming?.content : undefined;
@@ -375,8 +383,13 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
   // In preview-enabled project chats (website/game/app builds), keep raw code
   // out of the chat bubble — render clean prose + the live ArtifactCard instead.
   // Keep build card labels & derived steps in English regardless of UI locale.
+  // Project code NEVER lands in the bubble: besides preview-enabled chats, any
+  // reply that is plainly building a web project (HTML document, named entry
+  // file, <plan>) is routed to the card + preview panel, even when the backend
+  // intent check was unavailable. Ordinary snippets stay normal code blocks.
   const artifact = React.useMemo(() => {
-    if (message.role !== "assistant" || !chatPreviewEnabled || !displayText) return null;
+    if (message.role !== "assistant" || !displayText) return null;
+    if (!chatPreviewEnabled && !looksLikeWebProject(displayText)) return null;
     return splitChatAndArtifact(displayText, isStreaming, "en");
   }, [message.role, chatPreviewEnabled, displayText, isStreaming]);
 

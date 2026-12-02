@@ -1,0 +1,172 @@
+// Binds inspector controls to the selected nodes at the active breakpoint/state.
+
+import * as React from "react";
+import { resolveDecl, setStyles, styleSource } from "../engine/document";
+import type { Breakpoint, StudioNode, StyleState } from "../engine/types";
+import { useStudioT } from "../i18n";
+import { useStudioStore } from "../state/store";
+import { ColorInput, Row, SelectInput, SourceDot, TextInput, ToggleGroup, type SourceKind } from "../ui/controls";
+
+export interface StyleCtxValue {
+  ids: string[];
+  node: StudioNode;
+  bp: Breakpoint;
+  state: StyleState;
+}
+
+export const StyleCtx = React.createContext<StyleCtxValue | null>(null);
+
+export function useStyleCtx(): StyleCtxValue {
+  const ctx = React.useContext(StyleCtx);
+  if (!ctx) throw new Error("StyleCtx missing");
+  return ctx;
+}
+
+export function useStyle(prop: string): {
+  value: string;
+  source: SourceKind;
+  sourceTitle: string;
+  set: (value: string | null) => void;
+} {
+  const { ids, node, bp, state } = useStyleCtx();
+  const t = useStudioT();
+  const value = resolveDecl(node, bp, state)[prop] ?? "";
+  const src = styleSource(node, bp, state, prop);
+  const sourceTitle =
+    src.kind === "set"
+      ? t("studio.src.set")
+      : src.kind === "inherited"
+        ? t("studio.src.inherited", {
+            from: `${t(`studio.bp.${src.from}`)}${src.state !== "default" ? ` · ${t(`studio.state.${src.state}`)}` : src.state !== state ? ` · ${t("studio.state.default")}` : ""}`,
+          })
+        : t("studio.src.unset");
+  const set = React.useCallback(
+    (next: string | null) => {
+      useStudioStore
+        .getState()
+        .commit((d) => setStyles(d, ids, bp, state, { [prop]: next }), { coalesce: `${ids.join(",")}|${bp}|${state}|${prop}` });
+    },
+    [ids, bp, state, prop],
+  );
+  return { value, source: src.kind, sourceTitle, set };
+}
+
+export function useSetStyles(): (decl: Record<string, string | null>, coalesce?: string) => void {
+  const { ids, bp, state } = useStyleCtx();
+  return React.useCallback(
+    (decl, coalesce) => {
+      useStudioStore
+        .getState()
+        .commit((d) => setStyles(d, ids, bp, state, decl), coalesce ? { coalesce: `${ids.join(",")}|${bp}|${state}|${coalesce}` } : undefined);
+    },
+    [ids, bp, state],
+  );
+}
+
+function Dot({ prop }: { prop: string }) {
+  const { source, sourceTitle, set } = useStyle(prop);
+  return <SourceDot kind={source} title={sourceTitle} onReset={() => set(null)} />;
+}
+
+export function StyleText({ prop, label, placeholder, numeric = true }: { prop: string; label: string; placeholder?: string; numeric?: boolean }) {
+  const { value, set } = useStyle(prop);
+  return (
+    <Row label={label} source={<Dot prop={prop} />}>
+      <TextInput value={value} onCommit={(v) => set(v || null)} placeholder={placeholder ?? "auto"} numeric={numeric} ariaLabel={label} />
+    </Row>
+  );
+}
+
+export function StyleSelect({ prop, label, options }: { prop: string; label: string; options: { value: string; label: string }[] }) {
+  const { value, set } = useStyle(prop);
+  return (
+    <Row label={label} source={<Dot prop={prop} />}>
+      <SelectInput value={value} onChange={(v) => set(v || null)} options={[{ value: "", label: "—" }, ...options]} ariaLabel={label} />
+    </Row>
+  );
+}
+
+export function StyleColor({ prop, label }: { prop: string; label: string }) {
+  const { value, set } = useStyle(prop);
+  return (
+    <Row label={label} source={<Dot prop={prop} />}>
+      <ColorInput value={value} onCommit={(v) => set(v || null)} ariaLabel={label} />
+    </Row>
+  );
+}
+
+export function StyleToggle({
+  prop,
+  label,
+  options,
+}: {
+  prop: string;
+  label: string;
+  options: { value: string; label: string; icon?: React.ReactNode }[];
+}) {
+  const { value, set } = useStyle(prop);
+  return (
+    <Row label={label} source={<Dot prop={prop} />}>
+      <ToggleGroup value={value} options={options} onChange={(v) => set(v || null)} ariaLabel={label} />
+    </Row>
+  );
+}
+
+/** Four-side box (padding / margin) with a combined shorthand input. */
+export function BoxSides({ base, label }: { base: "padding" | "margin"; label: string }) {
+  const sides = ["top", "right", "bottom", "left"] as const;
+  const shorthand = useStyle(base);
+  const top = useStyle(`${base}-top`);
+  const right = useStyle(`${base}-right`);
+  const bottom = useStyle(`${base}-bottom`);
+  const left = useStyle(`${base}-left`);
+  const map = { top, right, bottom, left };
+  const parsed = parseBox(shorthand.value);
+  const anySet = [shorthand, top, right, bottom, left].find((s) => s.source === "set");
+  const anyInherited = [shorthand, top, right, bottom, left].find((s) => s.source === "inherited");
+  const setAll = useSetStyles();
+  return (
+    <div className="space-y-1">
+      <Row
+        label={label}
+        source={
+          <SourceDot
+            kind={anySet ? "set" : anyInherited ? "inherited" : "unset"}
+            title={(anySet ?? anyInherited ?? shorthand).sourceTitle}
+            onReset={() => setAll({ [base]: null, [`${base}-top`]: null, [`${base}-right`]: null, [`${base}-bottom`]: null, [`${base}-left`]: null })}
+          />
+        }
+      >
+        <TextInput
+          value={shorthand.value}
+          numeric
+          placeholder="0 / 8px 16px"
+          ariaLabel={label}
+          onCommit={(v) => setAll({ [base]: v || null, [`${base}-top`]: null, [`${base}-right`]: null, [`${base}-bottom`]: null, [`${base}-left`]: null }, base)}
+        />
+      </Row>
+      <div className="grid grid-cols-4 gap-1 pl-[92px]">
+        {sides.map((side, i) => (
+          <TextInput
+            key={side}
+            numeric
+            value={map[side].value || parsed[i] || ""}
+            placeholder={side[0]!.toUpperCase()}
+            ariaLabel={`${label} ${side}`}
+            className="px-1 text-center"
+            onCommit={(v) => map[side].set(v || null)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function parseBox(value: string): [string, string, string, string] {
+  const parts = value.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return ["", "", "", ""];
+  if (parts.length === 1) return [parts[0]!, parts[0]!, parts[0]!, parts[0]!];
+  if (parts.length === 2) return [parts[0]!, parts[1]!, parts[0]!, parts[1]!];
+  if (parts.length === 3) return [parts[0]!, parts[1]!, parts[2]!, parts[1]!];
+  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
+}

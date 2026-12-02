@@ -16,7 +16,7 @@ import { isBundledProvider } from "@/lib/bundled";
 import { formatLabel } from "@/lib/detect";
 import { copyToClipboard } from "@/lib/export";
 import { useT } from "@/lib/i18n";
-import { latestPing } from "@/lib/ping";
+import { buildLatestPingIndex } from "@/lib/ping";
 import { loadProviderWizard } from "@/lib/preload";
 import { effectiveTier } from "@/lib/registry";
 import type { AIModel, Provider } from "@/lib/types";
@@ -80,15 +80,25 @@ export function ProvidersPage() {
   const providerMap = React.useMemo(() => new Map(sorted.map((p) => [p.id, p])), [sorted]);
   const modelMap = React.useMemo(() => new Map(models.map((m) => [m.id, m])), [models]);
 
+  const pingIndex = React.useMemo(() => buildLatestPingIndex(pings), [pings]);
+  const modelsByProvider = React.useMemo(() => {
+    const grouped = new Map<string, AIModel[]>();
+    for (const model of models) {
+      const list = grouped.get(model.providerId);
+      if (list) list.push(model);
+      else grouped.set(model.providerId, [model]);
+    }
+    return grouped;
+  }, [models]);
+
   const viewProviders: PProvider[] = React.useMemo(
     () =>
       sorted.map((provider) => {
-        const providerPing = latestPing(pings, provider.id);
-        const providerModels = models
-          .filter((m) => m.providerId === provider.id)
+        const providerPing = pingIndex.get(provider.id);
+        const providerModels = [...(modelsByProvider.get(provider.id) ?? [])]
           .sort((a, b) => a.order - b.order || a.displayName.localeCompare(b.displayName))
           .map((m) => {
-            const mPing = latestPing(pings, provider.id, m.id);
+            const mPing = pingIndex.get(provider.id, m.id);
             const tier = effectiveTier(m, provider);
             return {
               id: m.id,
@@ -118,7 +128,7 @@ export function ProvidersPage() {
           models: providerModels,
         };
       }),
-    [sorted, models, pings],
+    [sorted, modelsByProvider, pingIndex],
   );
 
   const viewRouters: PRouter[] = React.useMemo(

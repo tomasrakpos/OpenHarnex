@@ -1,0 +1,423 @@
+// Harnex Studio workspace (lazy chunk). Composes the toolbar, the left
+// library/layers column, the isolated canvas, and the right inspector; owns
+// keyboard shortcuts, autosave and version snapshots.
+
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { X } from "lucide-react";
+import * as React from "react";
+import { toast } from "sonner";
+import { Canvas, type CanvasContextMenuRequest } from "./canvas/Canvas";
+import { createDocument } from "./engine/document";
+import { useStudioT } from "./i18n";
+import { AiDraftCard, AiPanel } from "./panels/AiPanel";
+import { CodePanel } from "./panels/CodePanel";
+import { DesignPanel } from "./panels/DesignPanel";
+import { ExportDialog, PreviewDialog, SettingsDialog } from "./panels/Dialogs";
+import { InteractPanel } from "./panels/InteractPanel";
+import { LayersPanel } from "./panels/LayersPanel";
+import { LibraryPanel } from "./panels/LibraryPanel";
+import { ContextMenu, type ContextMenuState } from "./shell/ContextMenu";
+import { stepZoom, Toolbar } from "./shell/Toolbar";
+import { ViewportBar } from "./shell/ViewportBar";
+import { addVersion, lastProjectId, listProjects, loadProject, rememberLastProject, saveProject } from "./state/persistence";
+import { useStudioStore, type LeftTab, type RightTab } from "./state/store";
+import { cn } from "@/lib/utils";
+
+const AUTOSAVE_MS = 900;
+const AUTO_VERSION_MS = 5 * 60_000;
+let booted = false;
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el || typeof el.closest !== "function") return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return !!el.closest("[role=dialog], .monaco-editor, [role=menu]");
+}
+
+function handleShortcut(e: KeyboardEvent, actions: { fit: () => void }): void {
+  if (isEditableTarget(e.target)) return;
+  const s = useStudioStore.getState();
+  const mod = e.metaKey || e.ctrlKey;
+  const key = e.key.toLowerCase();
+  const run = (fn: () => void) => {
+    e.preventDefault();
+    fn();
+  };
+  if (mod && key === "z") return run(e.shiftKey ? s.redo : s.undo);
+  if (mod && key === "y") return run(s.redo);
+  if (mod && key === "s") {
+    return run(() => {
+      void addVersion(s.doc, "⌘S").then(() => toast.success(useStudioStore.getState().doc.name + " ✓"));
+    });
+  }
+  if (mod && (key === "=" || key === "+")) return run(() => stepZoom(1));
+  if (mod && key === "-") return run(() => stepZoom(-1));
+  if (mod && key === "0") return run(actions.fit);
+  if (s.aiDraft) return; // structural edits are paused while an AI draft is previewed
+  if (mod && key === "d") return run(s.duplicateSelection);
+  if (mod && key === "c") return run(s.copySelection);
+  if (mod && key === "x") return run(s.cutSelection);
+  if (mod && key === "v") return run(s.paste);
+  if (mod && key === "g") return run(s.groupSelection);
+  if (!mod && (key === "delete" || key === "backspace")) return run(s.removeSelection);
+  if (key === "escape") return run(s.selectParent);
+}
+
+/** Below this width the side panels become drawers over the canvas (one at a time). */
+const PHONE_QUERY = "(max-width: 1023px)";
+
+function useIsPhone(): boolean {
+  const [phone, setPhone] = React.useState(() => typeof window !== "undefined" && !!window.matchMedia?.(PHONE_QUERY).matches);
+  React.useEffect(() => {
+    const mq = window.matchMedia?.(PHONE_QUERY);
+    if (!mq) return;
+    const on = () => setPhone(mq.matches);
+    on();
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
+  return phone;
+}
+
+/** Underlined text tabs + a close button (panel header). */
+function TabStrip<T extends string>({
+  value,
+  onChange,
+  tabs,
+  label,
+  onClose,
+  closeLabel,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  tabs: { value: T; label: string }[];
+  label: string;
+  onClose: () => void;
+  closeLabel: string;
+}) {
+  return (
+    <div className="flex h-10 shrink-0 items-stretch border-b border-[var(--border)] ps-1">
+      <div className="flex min-w-0 flex-1 items-stretch" role="tablist" aria-label={label}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={value === tab.value}
+            onClick={() => onChange(tab.value)}
+            className={cn(
+              "relative min-w-0 px-2.5 text-[12.5px] transition-colors",
+              value === tab.value ? "font-medium text-foreground" : "text-[var(--muted-foreground)] hover:text-foreground",
+            )}
+          >
+            <span className="block truncate">{tab.label}</span>
+            {value === tab.value ? (
+              <motion.span layoutId={`hx-tab-${label}`} className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-[var(--primary)]" transition={{ type: "spring", stiffness: 500, damping: 40 }} />
+            ) : null}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={closeLabel}
+        title={closeLabel}
+        className="my-auto me-1.5 grid size-7 shrink-0 place-items-center rounded-[6px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground"
+      >
+        <X className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
+  const t = useStudioT();
+  const [ready, setReady] = React.useState(booted);
+  const [fitSignal, setFitSignal] = React.useState(0);
+  const [menu, setMenu] = React.useState<ContextMenuState | null>(null);
+  const [dialog, setDialog] = React.useState<"preview" | "export" | "settings" | null>(null);
+  const phone = useIsPhone();
+  const reduceMotion = useReducedMotion();
+  const wide = typeof window !== "undefined" ? window.innerWidth >= 1100 : true;
+  const [leftOpen, setLeftOpen] = React.useState(wide);
+  const [rightOpen, setRightOpen] = React.useState(typeof window !== "undefined" ? window.innerWidth >= 1024 : true);
+  // Phones/tablets: panels are drawers over the canvas — only one at a time.
+  const toggleLeft = React.useCallback(() => {
+    setLeftOpen((v) => {
+      if (!v && window.matchMedia?.(PHONE_QUERY).matches) setRightOpen(false);
+      return !v;
+    });
+  }, []);
+  const toggleRight = React.useCallback(() => {
+    setRightOpen((v) => {
+      if (!v && window.matchMedia?.(PHONE_QUERY).matches) setLeftOpen(false);
+      return !v;
+    });
+  }, []);
+  React.useEffect(() => {
+    if (phone && leftOpen && rightOpen) setLeftOpen(false);
+  }, [phone]); // eslint-disable-line react-hooks/exhaustive-deps
+  const leftTab = useStudioStore((s) => s.leftTab);
+  const rightTab = useStudioStore((s) => s.rightTab);
+  const aiDraft = useStudioStore((s) => !!s.aiDraft);
+  const fit = React.useCallback(() => {
+    useStudioStore.getState().setAutoFit(true);
+    setFitSignal((n) => n + 1);
+  }, []);
+
+  // ---- boot: restore the last project (or create one) --------------------
+  React.useEffect(() => {
+    if (booted) return;
+    let alive = true;
+    void (async () => {
+      let doc = null;
+      const last = lastProjectId();
+      if (last) doc = await loadProject(last).catch(() => null);
+      if (!doc) {
+        const list = await listProjects().catch(() => []);
+        if (list[0]) doc = await loadProject(list[0].id).catch(() => null);
+      }
+      if (!doc) {
+        doc = createDocument(t("studio.untitled"));
+        await saveProject(doc).catch(() => undefined);
+      }
+      if (!alive) return;
+      rememberLastProject(doc.id);
+      useStudioStore.getState().load(doc);
+      useStudioStore.getState().setSaveStatus("saved", doc.updatedAt);
+      booted = true;
+      setReady(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [t]);
+
+  // ---- autosave (debounced) + periodic version snapshots -----------------
+  React.useEffect(() => {
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastVersionAt = Date.now();
+    let pending = false;
+    const flush = async () => {
+      timer = undefined;
+      if (!pending) return;
+      pending = false;
+      const store = useStudioStore.getState();
+      const doc = store.doc;
+      store.setSaveStatus("saving");
+      try {
+        await saveProject(doc);
+        if (Date.now() - lastVersionAt > AUTO_VERSION_MS) {
+          lastVersionAt = Date.now();
+          await addVersion(doc, t("studio.settings.versionAuto"));
+        }
+        if (!pending) useStudioStore.getState().setSaveStatus("saved", Date.now());
+      } catch {
+        useStudioStore.getState().setSaveStatus("error");
+      }
+    };
+    const unsub = useStudioStore.subscribe((s, prev) => {
+      if (s.doc.id !== prev.doc.id) {
+        rememberLastProject(s.doc.id);
+        lastVersionAt = Date.now();
+        return;
+      }
+      if (s.doc === prev.doc) return;
+      pending = true;
+      s.setSaveStatus("unsaved");
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void flush(), AUTOSAVE_MS);
+    });
+    const beforeUnload = () => {
+      if (pending) void saveProject(useStudioStore.getState().doc);
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      unsub();
+      window.removeEventListener("beforeunload", beforeUnload);
+      if (timer) clearTimeout(timer);
+      if (pending) void saveProject(useStudioStore.getState().doc).catch(() => undefined);
+    };
+  }, [ready, t]);
+
+  // ---- engine notices -> toasts ------------------------------------------
+  React.useEffect(
+    () =>
+      useStudioStore.subscribe((s, prev) => {
+        if (s.notice && s.notice !== prev.notice) {
+          if (s.notice.kind === "error") toast.error(s.notice.text);
+          else toast(s.notice.text);
+        }
+      }),
+    [],
+  );
+
+  // ---- shortcuts, page chrome ----------------------------------------------
+  const onKeyDown = React.useCallback((e: KeyboardEvent) => handleShortcut(e, { fit }), [fit]);
+  React.useEffect(() => {
+    window.addEventListener("keydown", onKeyDown);
+    const root = document.documentElement;
+    root.classList.add("studio-open");
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      root.classList.remove("studio-open");
+    };
+  }, [onKeyDown]);
+
+  const openMenu = React.useCallback((x: number, y: number) => setMenu({ x, y }), []);
+  const onCanvasMenu = React.useCallback((req: CanvasContextMenuRequest) => setMenu({ x: req.x, y: req.y }), []);
+
+  const leftTabs: { value: LeftTab; label: string }[] = [
+    { value: "components", label: t("studio.left.components") },
+    { value: "layers", label: t("studio.left.layers") },
+  ];
+  const rightTabs: { value: RightTab; label: string }[] = [
+    { value: "design", label: t("studio.right.design") },
+    { value: "interact", label: t("studio.right.interact") },
+    { value: "code", label: t("studio.right.code") },
+    { value: "ai", label: t("studio.right.ai") },
+  ];
+  // Desktop: panels sit beside the canvas. Phones: they slide over it.
+  const panelMotion = (side: "left" | "right") =>
+    reduceMotion
+      ? { initial: false as const }
+      : phone
+        ? {
+            initial: { x: side === "left" ? "-100%" : "100%" },
+            animate: { x: 0 },
+            exit: { x: side === "left" ? "-100%" : "100%" },
+            transition: { type: "tween" as const, duration: 0.22, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
+          }
+        : {
+            initial: { opacity: 0 },
+            animate: { opacity: 1 },
+            exit: { opacity: 0, transition: { duration: 0.08 } },
+            transition: { duration: 0.14 },
+          };
+  const closeLabel = t("studio.panel.close");
+
+  return (
+    <div
+      className="hx-theme studio-enter fixed inset-0 z-[80] flex flex-col bg-[var(--background)] text-foreground"
+      role="application"
+      aria-label={t("studio.title")}
+    >
+      <Toolbar
+        onClose={onClose}
+        onFit={fit}
+        onPreview={() => setDialog("preview")}
+        onExport={() => setDialog("export")}
+        onSettings={() => setDialog("settings")}
+        leftOpen={leftOpen}
+        rightOpen={rightOpen}
+        onToggleLeft={toggleLeft}
+        onToggleRight={toggleRight}
+      />
+      {!ready ? (
+        <div className="grid flex-1 place-items-center" role="status">
+          <span className="flex items-center gap-2 text-[13px] text-[var(--muted-foreground)]">
+            <span className="size-4 animate-spin rounded-full border-2 border-[var(--primary)]/30 border-t-[var(--primary)]" />
+            {t("studio.loading")}
+          </span>
+        </div>
+      ) : (
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <AnimatePresence initial={false}>
+            {phone && (leftOpen || rightOpen) ? (
+              <motion.button
+                key="hx-backdrop"
+                type="button"
+                aria-label={closeLabel}
+                className="absolute inset-0 z-[5] cursor-default bg-black/30"
+                initial={reduceMotion ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => {
+                  setLeftOpen(false);
+                  setRightOpen(false);
+                }}
+              />
+            ) : null}
+          </AnimatePresence>
+
+          <AnimatePresence initial={false}>
+            {leftOpen ? (
+              <motion.aside
+                key="hx-left"
+                {...panelMotion("left")}
+                className={cn(
+                  "flex flex-col border-e border-[var(--border)] bg-[var(--surface-1)]",
+                  phone ? "absolute inset-y-0 start-0 z-[6] w-[min(300px,86vw)] shadow-2xl" : "relative z-[3] w-[256px] shrink-0",
+                )}
+              >
+                <TabStrip
+                  value={leftTab}
+                  onChange={(v) => useStudioStore.getState().setLeftTab(v)}
+                  tabs={leftTabs}
+                  label="Left panel"
+                  onClose={() => setLeftOpen(false)}
+                  closeLabel={closeLabel}
+                />
+                <div className="hx-scroll min-h-0 flex-1 overflow-y-auto">
+                  {leftTab === "components" ? <LibraryPanel /> : <LayersPanel onContextMenu={openMenu} />}
+                </div>
+              </motion.aside>
+            ) : null}
+          </AnimatePresence>
+
+          <main className="relative flex min-w-0 flex-1 flex-col">
+            <Canvas onContextMenu={onCanvasMenu} onKeyDown={onKeyDown} fitSignal={fitSignal} />
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[2] flex justify-center px-2">
+              <ViewportBar onFit={fit} />
+            </div>
+            {aiDraft && (rightTab !== "ai" || !rightOpen) ? (
+              <div className="absolute inset-x-0 bottom-16 z-[3] flex justify-center px-4">
+                <AiDraftCard floating />
+              </div>
+            ) : null}
+          </main>
+
+          <AnimatePresence initial={false}>
+            {rightOpen ? (
+              <motion.aside
+                key="hx-right"
+                {...panelMotion("right")}
+                className={cn(
+                  "flex flex-col border-s border-[var(--border)] bg-[var(--surface-1)]",
+                  phone ? "absolute inset-y-0 end-0 z-[6] w-[min(320px,90vw)] shadow-2xl" : "relative z-[3] w-[316px] shrink-0",
+                )}
+              >
+                <TabStrip
+                  value={rightTab}
+                  onChange={(v) => useStudioStore.getState().setRightTab(v)}
+                  tabs={rightTabs}
+                  label="Inspector"
+                  onClose={() => setRightOpen(false)}
+                  closeLabel={closeLabel}
+                />
+                <div className="hx-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+                  {rightTab === "design" ? <DesignPanel /> : rightTab === "interact" ? <InteractPanel /> : rightTab === "code" ? <CodePanel /> : <AiPanel />}
+                </div>
+              </motion.aside>
+            ) : null}
+          </AnimatePresence>
+        </div>
+      )}
+
+      {menu ? (
+        <ContextMenu
+          state={menu}
+          onClose={() => setMenu(null)}
+          onExportComponent={() => setDialog("export")}
+        />
+      ) : null}
+      <PreviewDialog open={dialog === "preview"} onOpenChange={(o) => setDialog(o ? "preview" : null)} />
+      <ExportDialog open={dialog === "export"} onOpenChange={(o) => setDialog(o ? "export" : null)} />
+      <SettingsDialog open={dialog === "settings"} onOpenChange={(o) => setDialog(o ? "settings" : null)} />
+    </div>
+  );
+}

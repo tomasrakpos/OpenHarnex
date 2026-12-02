@@ -901,6 +901,14 @@ export async function handleRouters(request: Request, env: RoutersEnv = {}): Pro
     return json(request, env, { router: userRouters.find((r) => r.id === routerId) ?? null });
   }
 
+  // GET /api/routers/:id -> strictly own router (same shape as the list entry)
+  if (method === "GET" && routerId) {
+    const userRouters = await fetchUserRoutersWithCounts(env, userId);
+    const router = userRouters.find((r) => r.id === routerId);
+    if (!router) return jsonError(request, env, 404, "Router not found.");
+    return json(request, env, { router });
+  }
+
   // DELETE /api/routers/:id -> strictly own router
   if (method === "DELETE" && routerId) {
     const existing = await sbJson<RouterRow[]>(

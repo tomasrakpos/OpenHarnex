@@ -130,6 +130,34 @@ async function verifyConversationOwner(
   return rows[0] ?? null;
 }
 
+/** True when a conversation with this id exists and is owned by a different user. */
+export async function conversationIdOwnedByOther(
+  env: ConversationsEnv,
+  conversationId: string,
+  userId: string,
+): Promise<boolean> {
+  const rows = await sbJson<Array<{ user_id: string }>>(
+    env,
+    `conversations?select=user_id&id=${eq(conversationId)}&limit=1`,
+  );
+  const owner = rows[0]?.user_id;
+  return typeof owner === "string" && owner !== userId;
+}
+
+/** True when a message with this id exists in a different conversation. */
+export async function messageIdInOtherConversation(
+  env: ConversationsEnv,
+  messageId: string,
+  conversationId: string,
+): Promise<boolean> {
+  const rows = await sbJson<Array<{ conversation_id: string }>>(
+    env,
+    `messages?select=conversation_id&id=${eq(messageId)}&limit=1`,
+  );
+  const current = rows[0]?.conversation_id;
+  return typeof current === "string" && current !== conversationId;
+}
+
 export async function handleConversations(
   request: Request,
   env: ConversationsEnv,
@@ -151,10 +179,14 @@ export async function handleConversations(
     });
   }
 
-  // Allow query-token fallback ONLY on sendBeacon interrupt if Authorization header could not be attached
+  // Query-token fallback is accepted ONLY for the sendBeacon interrupt route
+  // (navigator.sendBeacon cannot attach an Authorization header). Every other
+  // route requires the header so tokens never end up in URLs / access logs.
   const url = new URL(request.url);
   let effectiveRequest = request;
-  if (!request.headers.get("authorization") && url.searchParams.get("access_token")) {
+  const isBeaconInterrupt =
+    request.method === "POST" && /^\/api\/conversations\/[^/]+\/interrupt\/?$/.test(url.pathname);
+  if (isBeaconInterrupt && !request.headers.get("authorization") && url.searchParams.get("access_token")) {
     const headers = new Headers(request.headers);
     headers.set("Authorization", `Bearer ${url.searchParams.get("access_token")}`);
     effectiveRequest = new Request(request.url, {
@@ -260,6 +292,11 @@ export async function handleConversations(
         }
         const b = parsed.value;
         const id = typeof b.id === "string" && UUID_RE.test(b.id) ? b.id : crypto.randomUUID();
+        // Upsert-by-id must never take over another user's row (merge-duplicates
+        // would rewrite user_id). Reject ids that already belong to someone else.
+        if (await conversationIdOwnedByOther(env, id, userId)) {
+          return jsonError(request, env, 409, "This conversation id is already in use.", "id_conflict");
+        }
         const title =
           typeof b.title === "string" && b.title.trim()
             ? b.title.trim().slice(0, 160)
@@ -390,6 +427,12 @@ export async function handleConversations(
         }
         const b = parsed.value;
         const id = typeof b.id === "string" && UUID_RE.test(b.id) ? b.id : crypto.randomUUID();
+        // A client-supplied message id may only update a message that already
+        // lives in this (verified-owned) conversation; otherwise merge-duplicates
+        // would move another conversation's message here.
+        if (await messageIdInOtherConversation(env, id, conversationId)) {
+          return jsonError(request, env, 409, "This message id is already in use.", "id_conflict");
+        }
         const role =
           typeof b.role === "string" && ALLOWED_ROLES.has(b.role)
             ? (b.role as "user" | "assistant" | "system")
@@ -498,9 +541,13 @@ export async function handleConversations(
     if (sub === "artifacts") {
       if (segments.length === 2 && request.method === "GET") {
         const currentOnly = url.searchParams.get("current") === "1";
+        // History listing is bounded (default 50, max 200) so a long-lived
+        // project cannot produce an unbounded response.
+        const requestedLimit = Math.floor(Number(url.searchParams.get("limit")) || 0);
+        const historyLimit = requestedLimit > 0 ? Math.min(requestedLimit, 200) : 50;
         const query = currentOnly
           ? `project_artifacts?select=*&conversation_id=${eq(conversationId)}&is_current=eq.true&order=version.desc&limit=1`
-          : `project_artifacts?select=*&conversation_id=${eq(conversationId)}&order=version.desc`;
+          : `project_artifacts?select=*&conversation_id=${eq(conversationId)}&order=version.desc&limit=${historyLimit}`;
         const artifacts = await sbJson<CloudProjectArtifactRow[]>(env, query);
         return jsonOk(request, env, {
           artifacts,

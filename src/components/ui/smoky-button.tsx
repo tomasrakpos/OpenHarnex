@@ -427,9 +427,16 @@ const createSmokeRenderer = (
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
+  // The smoke drifts slowly; 30fps is visually identical to 60/120Hz and this
+  // button sits in the TopBar on EVERY page, so an uncapped loop kept the GPU
+  // and compositor busy permanently (site-wide jank / battery on phones).
+  let lastDraw = -Infinity;
   const render = (now: number) => {
     if (destroyed) return;
-    if (!document.hidden) {
+    const lowEnd = document.documentElement.classList.contains("low-end-device");
+    const frameMs = lowEnd ? 1000 / 20 : 1000 / 30;
+    if (!document.hidden && now - lastDraw >= frameMs - 1) {
+      lastDraw = now;
       drawFrame(now);
     }
     if (!reducedMotion) {

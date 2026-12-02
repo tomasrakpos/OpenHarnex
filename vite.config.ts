@@ -10,6 +10,7 @@ import { handleCoarena, type CoarenaProxyEnv } from "./functions/api/coarenaHand
 import { handleProxy, type ProxyEnv } from "./functions/api/proxy";
 import { handleAuth, type AuthRouteEnv } from "./functions/api/_lib/authHandlers";
 import { handleSession, handleConfig } from "./functions/api/_lib/sessionHandlers";
+import { handleHealth } from "./functions/api/_lib/healthHandler";
 import { handleModels } from "./functions/api/_lib/modelsHandler";
 import { handleServerChat, type ChatEnv } from "./functions/api/_lib/serverChat";
 import { handleAdmin, type AdminEnv } from "./functions/api/_lib/adminHandlers";
@@ -19,6 +20,8 @@ import { handleRouters, type RoutersEnv } from "./functions/api/_lib/routersHand
 import { handleConversations, type ConversationsEnv } from "./functions/api/_lib/conversationsHandler";
 import { handlePreviewIntent, type PreviewIntentEnv } from "./functions/api/preview-intent";
 import { handleProviderInspect, type ProviderInspectEnv } from "./functions/api/provider-inspect";
+import { lucideDirectImports } from "./scripts/lucideDirectImports";
+import { barrelDirectImports } from "./scripts/barrelDirectImports";
 
 /** Reads a Node request body into a Buffer (chat requests are small JSON). */
 async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
@@ -184,7 +187,8 @@ function apiMiddleware(env: ServerEnv): Plugin {
       const isRouters = requestPath === "/api/routers" || requestPath.startsWith("/api/routers/");
       const isConversations = requestPath === "/api/conversations" || requestPath.startsWith("/api/conversations/");
       const isAdmin = requestPath === "/api/admin" || requestPath.startsWith("/api/admin/");
-      if (!isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTokens && !isUserProviders && !isRouters && !isConversations && !isAdmin) {
+      const isHealth = requestPath === "/api/health";
+      if (!isHealth && !isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTokens && !isUserProviders && !isRouters && !isConversations && !isAdmin) {
         next();
         return;
       }
@@ -197,7 +201,8 @@ function apiMiddleware(env: ServerEnv): Plugin {
         try {
           const request = await toWebRequest(req, abort.signal);
           let response: Response;
-          if (isCoarena) response = await handleCoarena(request, env);
+          if (isHealth) response = await handleHealth(request, env);
+          else if (isCoarena) response = await handleCoarena(request, env);
           else if (isProxy) response = await handleProxy(request, env);
           else if (isAuth) response = await handleAuth(request, env);
           else if (isSession) response = await handleSession(request, env);
@@ -345,6 +350,8 @@ function devAdminStore(): Plugin {
 export default defineConfig(({ mode }) => {
   // Third argument "" loads every variable, including server-only secrets.
   const env = loadEnv(mode, process.cwd(), "");
+  const buildSourcemap: boolean | "hidden" =
+    env.BUILD_SOURCEMAP === "true" ? true : env.BUILD_SOURCEMAP === "hidden" ? "hidden" : false;
   const serverEnv: ServerEnv = {
     ALLOWED_HOSTS: env.ALLOWED_HOSTS,
     ALLOWED_ORIGIN: env.ALLOWED_ORIGIN,
@@ -448,7 +455,7 @@ export default defineConfig(({ mode }) => {
         Boolean((env.SUPABASE_URL ?? "").trim() && (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()),
       ),
     },
-    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss()],
+    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss(), lucideDirectImports(), barrelDirectImports("three-stdlib", "index.js")],
     server: {
       host: "0.0.0.0",
       allowedHosts: true,
@@ -507,10 +514,10 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: "es2022",
-      // Ship source maps so PageSpeed's "missing source maps for large
-      // first-party scripts" best-practice audit passes. The maps are
-      // public by design (this is a client-side app; no secrets inside).
-      sourcemap: true,
+      // Source maps are opt-in (BUILD_SOURCEMAP=true). Generating maps for the
+      // whole graph roughly doubled build memory and was the main reason
+      // builds thrashed / ran out of memory on small build machines.
+      sourcemap: buildSourcemap,
       minify: "esbuild",
       reportCompressedSize: false,
       chunkSizeWarningLimit: 1600,

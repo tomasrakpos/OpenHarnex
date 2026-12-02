@@ -3,6 +3,7 @@
 // Used by both the User ProviderWizard and the Admin Panel so every key is tested
 // live (without leaking keys in logs) and returns exact Free/Paid counts + latency.
 import { inspectProvider } from "./_lib/providerInspector";
+import { supabaseConfigured, type SupabaseEnv } from "./_lib/supabase";
 import type { ApiFormat } from "./_lib/providerKeys";
 import { sanitizeExtraHeaders } from "./_lib/userProviders";
 import {
@@ -15,7 +16,7 @@ import {
   type SecurityEnv,
 } from "./security";
 
-export type ProviderInspectEnv = SecurityEnv;
+export type ProviderInspectEnv = SecurityEnv & SupabaseEnv;
 
 const ALLOWED_FORMATS = new Set(["auto", "openai", "anthropic", "gemini", "custom"]);
 
@@ -38,9 +39,19 @@ export async function handleProviderInspect(
     return jsonError(request, env, 405, "Method not allowed.");
   }
 
-  const limit = rateLimit("provider-inspect", clientIp(request), 30, 60_000);
+  // Anonymous callers (when accounts are enabled) get a tighter budget than
+  // signed-in users: inspection makes outbound requests on the caller's behalf.
+  const anonymous = supabaseConfigured(env) && !request.headers.get("authorization");
+  const limit = rateLimit(
+    anonymous ? "provider-inspect-anon" : "provider-inspect",
+    clientIp(request),
+    anonymous ? 10 : 30,
+    60_000,
+  );
   if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many inspection requests. Please wait a moment.", "rate_limited");
+    return jsonError(request, env, 429, "Too many inspection requests. Please wait a moment.", "rate_limited", {
+      "Retry-After": String(limit.retryAfter),
+    });
   }
 
   const parsed = await readJsonBody(request);

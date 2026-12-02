@@ -9,7 +9,7 @@ import {
 import { getProviderKey } from "@/db/vault";
 import { buildThread, deepestLeaf, lastLeaf } from "@/lib/branching";
 import { streamChat } from "@/lib/chatClient";
-import { extractProjectFiles } from "@/lib/codefiles";
+import { extractProjectFiles, looksLikeWebProject } from "@/lib/codefiles";
 import { flagInterruptedMessages } from "@/lib/interrupted";
 import { syncBeforeUnloadGuard } from "@/lib/streamGuard";
 import { createStreamSafetySanitizer, sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
@@ -50,7 +50,7 @@ import {
   persistGeneratedArtifactVersion,
   resolveLatestCodeState,
 } from "@/lib/iterativePayload";
-import { onUserSubmitStatus } from "@/lib/statusManager";
+import { onUserSubmitStatus, resolveStatusMode } from "@/lib/statusManager";
 import { currentAccessToken } from "@/lib/supabase";
 import {
   navigateToConversation,
@@ -358,7 +358,7 @@ export function isChatPreviewAvailable(
   if (chat.previewEnabled) return true;
   for (let i = thread.length - 1; i >= 0; i -= 1) {
     const msg = thread[i];
-    if (msg?.role === "assistant" && msg.content && extractProjectFiles(msg.content).length > 0) {
+    if (msg?.role === "assistant" && msg.content && looksLikeWebProject(msg.content)) {
       return true;
     }
   }
@@ -1017,7 +1017,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     const editContext = options?.editContext;
     const activeSkillMode = useUiStore.getState().skillMode;
     const langNow = useSettingsStore.getState().settings.lang === "fa" ? "fa" : "en";
-    const statusMode = activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat";
+    const statusMode = resolveStatusMode({ skillMode: activeSkillMode, prompt: trimmed, previewEnabled: chat.previewEnabled });
 
     // Phase 7: Reset previous status immediately & derive fresh status strictly from current user input!
     onUserSubmitStatus(get(), trimmed, langNow, statusMode);
@@ -1122,7 +1122,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       get(),
       lastPrompt,
       langNow,
-      activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat",
+      resolveStatusMode({ skillMode: activeSkillMode, prompt: lastPrompt, previewEnabled: chat.previewEnabled }),
     );
     void upsertCloudMessage(chat.id, assistant, "streaming");
     set((state) => ({ messages, chats: state.chats.map((c) => (c.id === chat.id ? updatedChat : c)), error: null }));
@@ -1173,7 +1173,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       get(),
       contPrompt,
       langNow,
-      activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat",
+      resolveStatusMode({ skillMode: activeSkillMode, prompt: contPrompt, previewEnabled: chat.previewEnabled }),
     );
     set((state) => ({
       messages: state.messages.map((m) => (m.id === messageId ? cleared : m)),
@@ -1202,7 +1202,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       get(),
       text.trim(),
       langNow,
-      activeSkillMode === "website" || activeSkillMode === "game" ? activeSkillMode : "chat",
+      resolveStatusMode({ skillMode: activeSkillMode, prompt: text.trim(), previewEnabled: chat.previewEnabled }),
     );
     const userMessage: Message = {
       ...original,
@@ -1903,7 +1903,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             (!controller.signal.aborted && finalReasoning.trim()
               ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
               : "");
-          if (result.previewIntent || (finalContent && extractProjectFiles(finalContent).length > 0)) {
+          if (result.previewIntent || (finalContent && looksLikeWebProject(finalContent))) {
             void get().setChatPreviewEnabled(chat.id, true);
           }
           const finished: Message = {
@@ -2213,7 +2213,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           (!controller.signal.aborted && finalReasoning.trim()
             ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
             : "");
-        if (finalContent && extractProjectFiles(finalContent).length > 0) {
+        if (finalContent && looksLikeWebProject(finalContent)) {
           void get().setChatPreviewEnabled(chat.id, true);
         }
         const finished: Message = {
@@ -2368,7 +2368,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           (!wasAbortedEarly && finalReasoning.trim()
             ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
             : "");
-        if (result.previewIntent || (finalContent && extractProjectFiles(finalContent).length > 0)) {
+        if (result.previewIntent || (finalContent && looksLikeWebProject(finalContent))) {
           void get().setChatPreviewEnabled(chat.id, true);
         }
         const wasAborted = controller.signal.aborted || result.finishReason === "aborted";
@@ -2642,7 +2642,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         (!controller.signal.aborted && finalReasoning.trim()
           ? sanitizeScratchpadLeakage(finalReasoning.trim(), { isStreaming: false })
           : "");
-      if (finalContent && extractProjectFiles(finalContent).length > 0) {
+      if (finalContent && looksLikeWebProject(finalContent)) {
         void get().setChatPreviewEnabled(chat.id, true);
       }
       const finished: Message = {

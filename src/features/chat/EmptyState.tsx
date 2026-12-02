@@ -8,7 +8,7 @@ import PromptComposer, { type PromptComposerModel } from "@/components/ui/prompt
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { buildComposerModels, resolveComposerModelId } from "@/features/chat/modelOptions";
 import { IntelligencePicker, type ReasoningEffort } from "@/features/chat/IntelligencePicker";
-import { SkillPicker } from "@/features/chat/SkillPicker";
+import { StudioEntryButton } from "@/features/studio/StudioEntryButton";
 import { preloadChatSurfaces } from "@/lib/preload";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -50,8 +50,6 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
   const setLobbySubmitting = useUiStore((s) => s.setLobbySubmitting);
   const focusSignal = useUiStore((s) => s.focusComposer);
-  const skillMode = useUiStore((s) => s.skillMode);
-  const setSkillMode = useUiStore((s) => s.setSkillMode);
   const signedIn = useAuthStore((s) => s.signedIn);
   const authReady = useAuthStore((s) => s.ready);
   const lang = useSettingsStore((s) => s.settings.lang);
@@ -365,7 +363,8 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
                 slashCommands={slashCommands}
                 stageOverlay={<PixelMascot />}
                 reserveExpandedHeight
-                trailingActions={<SkillPicker value={skillMode} onChange={setSkillMode} />}
+                alwaysExpanded
+                trailingActions={<StudioEntryButton />}
                 modelLeading={
                   reasoningCapable ? (
                     <IntelligencePicker value={reasoningEffort} onChange={setReasoningEffort} />

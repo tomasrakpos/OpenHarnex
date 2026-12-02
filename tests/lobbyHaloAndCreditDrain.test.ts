@@ -49,7 +49,8 @@ describe("BYOK vs Admin Panel credit drain guard", () => {
 describe("Lobby-only background halo & performance optimizations", () => {
   it("scopes warp-backdrop strictly to Lobby with accent-synced WebGL1 Plasma shader, fades to opacity-0 on chat entry/route/submit, and unmounts", () => {
     const appSrc = fs.readFileSync(path.join(ROOT, "src/App.tsx"), "utf8");
-    expect(appSrc).toContain('const isLobby = view === "chat" && !inConversation && !showLogin;');
+    // The content view is deferred one render behind the navbar (no remount freeze).
+    expect(appSrc).toContain('const isLobby = contentView === "chat" && !inConversation && !showLogin;');
     expect(appSrc).toContain("activeThread(messages, activeChat).length > 0");
     expect(appSrc).toContain("hasActiveChatMessages");
     expect(appSrc).toContain("Boolean(routeChatId)");

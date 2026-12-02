@@ -92,6 +92,8 @@ export interface PromptComposerProps {
   /** Hide the app-builder platform chips. Default: false (hidden). */
   showPlatforms?: boolean;
   models?: PromptComposerModel[];
+  /** Keep the composer expanded even when idle (used on the Lobby). */
+  alwaysExpanded?: boolean;
   /** Controlled selected model row id. */
   modelId?: string;
   onModelChange?: (modelId: string) => void;
@@ -295,6 +297,8 @@ export interface ComposerExpansionState {
   phase: "idle" | "building" | "done";
   streaming: boolean;
   hasContent: boolean;
+  /** Keep the composer open at all times (Lobby / home screen). */
+  alwaysExpanded?: boolean;
   menuOpen: boolean;
   slashOpen: boolean;
   childPopupOpen: boolean;
@@ -309,6 +313,7 @@ export interface ComposerExpansionState {
 
 export function shouldExpandComposer(state: ComposerExpansionState): boolean {
   return (
+    Boolean(state.alwaysExpanded) ||
     state.phase !== "idle" ||
     state.streaming ||
     state.hasContent ||
@@ -400,6 +405,7 @@ export default function PromptComposer({
   platforms = DEFAULT_PLATFORMS,
   showPlatforms = false,
   models = [],
+  alwaysExpanded = false,
   modelId,
   onModelChange,
   modelNotes,
@@ -580,6 +586,7 @@ export default function PromptComposer({
 
   const hasContent = prompt.length > 0 || attachments.length > 0 || attachPending;
   const expanded = shouldExpandComposer({
+    alwaysExpanded,
     phase,
     streaming,
     hasContent,
@@ -877,12 +884,39 @@ export default function PromptComposer({
         sectionHeader,
         checked: selectedIndex === i,
         disabled: m.disabled,
+        searchText: [
+          m.label,
+          providerNote,
+          m.note,
+          m.isRouter ? `router ${routerLabel}` : "",
+          m.tier === "free" ? `free ${freeLabel}` : m.tier === "paid" ? `paid ${paidLabel}` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
         onSelect: () => {
           if (!m.disabled) chooseModelRef.current(i);
         },
       };
     });
   }, [models, modelNotes, selectedIndex, fa, freeLabel, paidLabel, routerLabel]);
+
+  // Long model lists: top 15 (routers, native, free first: the list is
+  // already ordered that way) + instant search over the rest.
+  const modelSearch = React.useMemo(
+    () => ({
+      placeholder: fa ? "جستجوی مدل…" : "Search models…",
+      emptyLabel: fa ? "مدلی پیدا نشد" : "No models found",
+      initialCount: 15,
+      maxResults: 60,
+      moreLabel: (hidden: number) =>
+        fa ? `نمایش مدل‌های بیشتر (${hidden} مدل دیگر)` : `Show more (${hidden} more)`,
+      refineLabel: (shown: number, total: number) =>
+        fa
+          ? `${shown} از ${total} نتیجه نمایش داده شد؛ جستجو را دقیق‌تر کنید`
+          : `Showing ${shown} of ${total}. Refine your search`,
+    }),
+    [fa],
+  );
 
   const springTransition = reduced ? INSTANT_TRANSITION : COMPOSER_SPRING;
   const stageRadius = expanded ? (compactViewport ? 20 : 22) : 24;
@@ -1322,6 +1356,7 @@ export default function PromptComposer({
                           open={menuOpen}
                           onOpenChange={setMenuOpen}
                           items={modelItems}
+                          search={modelSearch}
                           label={labels?.model ?? "Model"}
                           align="end"
                           width={316}

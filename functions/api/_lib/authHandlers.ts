@@ -115,6 +115,50 @@ async function handleLogin(request: Request, env: AuthRouteEnv): Promise<Respons
   });
 }
 
+/**
+ * POST /api/auth/reset — starts a Supabase password-recovery email.
+ *
+ * Always answers with the same 200 payload (unless rate-limited or the body is
+ * malformed) so the endpoint cannot be used to discover which emails exist.
+ * The recovery link returns to this site's origin, where supabase-js picks up
+ * the recovery session and the user sets a new password via
+ * `supabase.auth.updateUser({ password })`.
+ */
+export async function handlePasswordReset(request: Request, env: AuthRouteEnv): Promise<Response> {
+  const ipLimit = rateLimit("auth-reset", clientIp(request), 5, 60 * 60_000);
+  if (!ipLimit.ok) {
+    return jsonError(request, env, 429, "Too many reset requests. Please wait and try again.", "rate_limited", {
+      "Retry-After": String(ipLimit.retryAfter),
+    });
+  }
+  if (!supabaseUrl(env) || !(env.SUPABASE_ANON_KEY ?? "").trim()) {
+    return jsonError(request, env, 503, "Accounts are not configured on this server.", "cloud_disabled");
+  }
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return jsonError(request, env, 400, "Invalid request body.");
+  const value = parsed.value as { email?: unknown };
+  const email = typeof value?.email === "string" ? value.email.trim().toLowerCase() : "";
+  if (!validEmail(email)) return jsonError(request, env, 400, "Enter a valid email address.");
+
+  const emailLimit = rateLimit("auth-reset-email", email, 3, 60 * 60_000);
+  if (emailLimit.ok) {
+    const redirectTo = `${new URL(request.url).origin}/`;
+    try {
+      const upstream = await callAuth(env, `recover?redirect_to=${encodeURIComponent(redirectTo)}`, { email });
+      await upstream.body?.cancel();
+      if (!upstream.ok && upstream.status >= 500) {
+        console.warn(`[auth:reset] upstream status ${upstream.status}`);
+      }
+    } catch {
+      console.warn("[auth:reset] upstream unreachable");
+    }
+  }
+  return new Response(
+    JSON.stringify({ data: { message: "If an account exists for this email, a reset link has been sent." } }),
+    { status: 200, headers: apiHeaders(request, env, { "Content-Type": "application/json; charset=utf-8" }) },
+  );
+}
+
 export async function handleAuth(request: Request, env: AuthRouteEnv = {}): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/auth\/?/, "").replace(/\/+$/, "");
@@ -125,5 +169,6 @@ export async function handleAuth(request: Request, env: AuthRouteEnv = {}): Prom
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
   if (path === "signup" && request.method === "POST") return handleSignup(request, env);
   if (path === "login" && request.method === "POST") return handleLogin(request, env);
+  if (path === "reset" && request.method === "POST") return handlePasswordReset(request, env);
   return jsonError(request, env, 404, "Not found.");
 }

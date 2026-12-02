@@ -73,7 +73,7 @@ purely local BYOK client. Setup: **[docs/SETUP.fa.md](docs/SETUP.fa.md)**.
 | Code | Shiki, JSZip, file-saver |
 | Media | pdfjs-dist, Web Speech API |
 | Crypto | Web Crypto (AES-GCM 256, PBKDF2-SHA-256) |
-| Tests | Vitest (157 unit tests) |
+| Tests | Vitest (507 unit tests, 62 files) |
 
 React is pinned to 18.3 because the app targets stable Radix/React 18 behaviour.
 `@lobehub/icons` declares React 19 peers, so `.npmrc` sets `legacy-peer-deps=true`;
@@ -96,6 +96,12 @@ Production build and local preview:
 npm run build        # tsc -b && vite build → dist/
 npm run preview      # serves dist/
 ```
+
+Build performance notes (a full build takes ~40 s and fits in Node's default heap on a 2 GB machine):
+
+- Production source maps are **off** by default. Set `BUILD_SOURCEMAP=true` (or `hidden`) only when you need them; they roughly double build memory.
+- `scripts/lucideDirectImports.ts` and `scripts/barrelDirectImports.ts` are build-only plugins. They rewrite `lucide-react` / `three-stdlib` barrel imports to direct module files, so Rollup parses about 1.9k modules instead of about 4k. The output is identical.
+- Tailwind scans only `src/` (`@import "tailwindcss" source("../src")` in `src/index.css`), never `skills/` or `dist/`.
 
 | Script | What it does |
 | --- | --- |

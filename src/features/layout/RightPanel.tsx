@@ -9,13 +9,13 @@ import {
   Copy,
   Download,
   Eye,
+  ExternalLink,
   FileCode2,
   FilePlus2,
   Folder,
   FolderOpen,
   History,
   Loader2,
-  Maximize2,
   Monitor,
   PanelRightClose,
   Redo2,
@@ -70,6 +70,7 @@ import {
 } from "@/lib/cloudDb";
 import { diffLines, diffStat } from "@/lib/diff";
 import { copyToClipboard, downloadText, downloadZip, safeFilename } from "@/lib/export";
+import { openIsolatedPreview } from "@/lib/previewWindow";
 import { useT } from "@/lib/i18n";
 import { uid, uuidId } from "@/lib/id";
 import { formatRelativeTime } from "@/lib/tokens";
@@ -903,10 +904,9 @@ function PreviewPane() {
 
   const openExternal = () => {
     if (!built.html) return;
-    const blob = new Blob([built.html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    // Never open generated HTML at the app origin (it could read the session
+    // token / chat history); the helper wraps it in an opaque-origin sandbox.
+    openIsolatedPreview(built.html, chat?.title || "Preview");
   };
 
   // While the model is actively building a website/project, fill the preview
@@ -1080,14 +1080,19 @@ function PreviewPane() {
                     </span>
                   ) : null}
                 </button>
-                <button
-                  type="button"
-                  onClick={openExternal}
-                  aria-label={t("preview.open")}
-                  className="grid size-6 place-items-center rounded-[6px] text-[var(--faint)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
-                >
-                  <Maximize2 className="size-3" />
-                </button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={openExternal}
+                      aria-label={t("preview.open")}
+                      className="grid size-6 place-items-center rounded-[6px] text-[var(--faint)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
+                    >
+                      <ExternalLink className="size-3" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("preview.open")}</TooltipContent>
+                </Tooltip>
               </div>
             </div>
 

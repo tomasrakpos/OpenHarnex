@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import PromptComposer from "@/components/ui/prompt-composer";
 import { buildComposerModels, resolveComposerModelId } from "@/features/chat/modelOptions";
 import { IntelligencePicker } from "@/features/chat/IntelligencePicker";
-import { SkillPicker } from "@/features/chat/SkillPicker";
+import { StudioEntryButton } from "@/features/studio/StudioEntryButton";
 import { useT } from "@/lib/i18n";
 import type { ChatParams } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth";
@@ -42,8 +42,6 @@ export function ThreadComposer() {
   );
   const focusSignal = useUiStore((s) => s.focusComposer);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
-  const skillMode = useUiStore((s) => s.skillMode);
-  const setSkillMode = useUiStore((s) => s.setSkillMode);
   const signedIn = useAuthStore((s) => s.signedIn);
   const systemPresets = useSettingsStore((s) => s.settings.systemPresets);
   const slashCommands = React.useMemo(
@@ -126,7 +124,7 @@ export function ThreadComposer() {
     void setParams(patch);
   };
 
-  const trailingActions = <SkillPicker value={skillMode} onChange={setSkillMode} />;
+  const trailingActions = <StudioEntryButton />;
 
   const modelLeading = model?.capabilities.includes("reasoning") ? (
     <IntelligencePicker

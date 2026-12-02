@@ -133,6 +133,7 @@ describe("server chat validation", () => {
 
 describe("credit deduction: site default models vs user-added providers", () => {
   interface MockOptions {
+    userBaseUrl?: string;
     credits: number;
     status?: "active" | "blocked";
     dailyUsed?: number;
@@ -289,7 +290,7 @@ describe("credit deduction: site default models vs user-added providers", () => 
                 id: "user-prov-1",
                 user_id: "user-1",
                 name: "My OpenRouter",
-                base_url: "https://user-upstream.example.com/v1",
+                base_url: opts.userBaseUrl ?? "https://user-upstream.example.com/v1",
                 api_format: "openai",
                 auth_header: "Authorization",
                 auth_prefix: "Bearer ",
@@ -459,6 +460,31 @@ describe("credit deduction: site default models vs user-added providers", () => 
       credits_charged: 0,
       user_provider_id: "user-prov-1",
     });
+  });
+
+  it("re-validates a saved provider base_url at call time and never contacts a private target (SSRF, Path 2)", async () => {
+    const userCiphertext = await encryptSecret(MASTER_KEY, "sk-user-byok-secret");
+    for (const userBaseUrl of [
+      "https://[::ffff:127.0.0.1]/v1",
+      "https://[::ffff:169.254.169.254]/latest",
+      "https://metadata.google.internal/v1",
+      "http://user-upstream.example.com/v1",
+    ]) {
+      const spy = installFetchMock({ credits: 0, userCiphertext, userBaseUrl });
+      const res = await handleServerChat(
+        chatRequest({
+          userProviderId: "user-prov-1",
+          model: "my-custom-llm",
+          messages: [{ role: "user", content: "hi" }],
+          stream: false,
+        }),
+        ENV,
+      );
+      expect(res.status, userBaseUrl).toBe(400);
+      await expect(res.json()).resolves.toMatchObject({ error: { code: "provider_url_blocked" } });
+      expect(spy.upstreamCalls, userBaseUrl).toHaveLength(0);
+      expect(spy.creditCalls).toHaveLength(0);
+    }
   });
 
   it("deducts ZERO credits for streamed responses from a user-added model resolved by userModelId or model ID", async () => {

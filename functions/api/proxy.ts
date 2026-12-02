@@ -23,6 +23,7 @@
  */
 
 import { allowedOrigin, apiHeaders, clientIp, jsonError, rateLimit, rejectedOrigin } from "./security";
+import { isPrivateHost } from "./_lib/urlGuard";
 
 
 export interface ProxyEnv {
@@ -238,33 +239,6 @@ async function fetchWithConnectTimeout(
 
 /** Upper bound for a proxied request body (images are sent as base64). */
 const MAX_PROXY_BODY_BYTES = 12 * 1024 * 1024;
-
-function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host === "::1" ||
-    host === "0:0:0:0:0:0:0:1" ||
-    host === "0.0.0.0"
-  ) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const a = Number(ipv4[1]);
-  const b = Number(ipv4[2]);
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
-}
 
 function allowedHosts(env: ProxyEnv): string[] {
   return (env.ALLOWED_HOSTS ?? "")

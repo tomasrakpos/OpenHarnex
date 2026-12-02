@@ -12,6 +12,7 @@ import {
   generateActionStatus,
   type ActionStatusMode,
 } from "@/lib/actionStatus";
+import { inferSkillFromText } from "@/lib/skillHeuristic";
 
 export function getDynamicStatus(
   prompt: string,
@@ -51,4 +52,26 @@ export function onUserSubmitStatus(
   const next = getDynamicStatus(userInput, lang, mode);
   store.setStatusMessage(next);
   return next;
+}
+
+/**
+ * Picks the status vocabulary from what is actually happening this turn:
+ * 1. the skill the backend classified for this reply (most reliable),
+ * 2. a pinned website/game mode (kept for API compatibility),
+ * 3. a local keyword guess on the current prompt,
+ * 4. whether the chat is already a project (follow-up edits).
+ * Never returns a build status for an ordinary question.
+ */
+export function resolveStatusMode(input: {
+  skillId?: string | null;
+  skillMode?: string | null;
+  prompt?: string;
+  previewEnabled?: boolean;
+}): ActionStatusMode {
+  if (input.skillId === "website" || input.skillId === "game") return input.skillId;
+  if (input.skillId === "chat" || input.skillId === "deep_thinking") return "chat";
+  if (input.skillMode === "website" || input.skillMode === "game") return input.skillMode;
+  const guessed = input.prompt ? inferSkillFromText(input.prompt) : null;
+  if (guessed === "website" || guessed === "game") return guessed;
+  return input.previewEnabled ? "website" : "chat";
 }

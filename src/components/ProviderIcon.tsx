@@ -1,4 +1,5 @@
 // Shared component ProviderIcon; change its presentation here and update consumers if props change.
+import * as React from "react";
 import type { ComponentType, CSSProperties } from "react";
 import Anthropic from "@lobehub/icons/es/Anthropic/components/Mono.js";
 import DeepSeek from "@lobehub/icons/es/DeepSeek/components/Mono.js";
@@ -117,6 +118,37 @@ function iconWaterPalette(brandHex: string) {
   };
 }
 
+/**
+ * True once the page has painted and the browser is idle. The live water
+ * fill boots a shared WebGL engine (context + shader compile + first
+ * readbacks); doing that in the same frame a page opens stalled the first
+ * visit to Providers on phones. The static gradient tile paints instantly and
+ * the water fades in a moment later.
+ */
+function useAfterFirstPaint(enabled: boolean): boolean {
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => {
+    if (!enabled || ready) return undefined;
+    type IdleWindow = Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const w = window as IdleWindow;
+    let idle: number | null = null;
+    let timer: number | null = null;
+    const raf = window.requestAnimationFrame(() => {
+      if (w.requestIdleCallback) idle = w.requestIdleCallback(() => setReady(true), { timeout: 700 });
+      else timer = window.setTimeout(() => setReady(true), 120);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (idle !== null) w.cancelIdleCallback?.(idle);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [enabled, ready]);
+  return ready;
+}
+
 interface ProviderIconProps {
   icon?: string;
   name: string;
@@ -147,6 +179,7 @@ export function ProviderIcon({
   const seed = key ?? `${name}${modelId ?? ""}${baseUrl ?? ""}`;
   const brand = color ?? colorForKey(seed);
   const waterColors = water && !isImage ? iconWaterPalette(brand) : null;
+  const waterReady = useAfterFirstPaint(Boolean(waterColors));
   const phaseOffset = (hashString(seed) % 9) * 950;
   const style: CSSProperties = {
     width: size,
@@ -168,7 +201,8 @@ export function ProviderIcon({
     >
       {waterColors ? (
         <>
-          <span className="pointer-events-none absolute inset-0 z-0">
+          {waterReady ? (
+          <span className="oh-water-in pointer-events-none absolute inset-0 z-0">
             <WaterRippleTile
               colorA={waterColors.colorA}
               colorB={waterColors.colorB}
@@ -181,6 +215,7 @@ export function ProviderIcon({
               phaseOffset={phaseOffset}
             />
           </span>
+          ) : null}
           <span
             className="pointer-events-none absolute inset-0 z-[1]"
             style={{

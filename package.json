@@ -10,7 +10,8 @@
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:dom": "vitest run --config vitest.dom.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist-pixel": "^5.3.1",
@@ -19,6 +20,7 @@
     "@fontsource-variable/pixelify-sans": "^5.3.0",
     "@fontsource-variable/vazirmatn": "^5.3.0",
     "@lobehub/icons": "^6.15.0",
+    "@monaco-editor/react": "^4.7.0",
     "@radix-ui/react-alert-dialog": "^1.2.1",
     "@radix-ui/react-checkbox": "^1.4.1",
     "@radix-ui/react-collapsible": "^1.2.1",

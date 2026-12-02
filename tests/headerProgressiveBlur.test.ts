@@ -20,10 +20,16 @@ describe("Header progressive blur", () => {
     expect(html).toContain("--b:24px;--s:22%;--e:44%");
   });
 
-  it("keeps progressive backdrop-filter active across the full 176px two-tier header zone on desktop and mobile", () => {
+  it("keeps progressive backdrop-filter active across a compact two-tier header zone on desktop and mobile", () => {
     const css = fs.readFileSync(path.join(ROOT, "src/index.css"), "utf8");
     expect(css).toContain("--header-h: calc(64px + env(safe-area-inset-top, 0px));");
-    expect(css).toContain("--header-blur-h: 176px;");
+    // User request (2026-12): the frosted band was too tall on phones. 176px -> 128px
+    // (desktop) / 100px (phones), still covering navbar pill (~53px) + credit pill (~90px).
+    expect(css).toContain("--header-blur-h: 128px;");
+    expect(css).toMatch(/@media \(max-width: 640px\) \{\s*\.header-blur \{\s*--header-blur-h: 100px;/);
+    // Phones keep a PROGRESSIVE blur (bands 1, 3, 5) — only every 2nd band is dropped, never all.
+    expect(css).toMatch(/\.header-blur > i:nth-child\(2n\) \{\s*display: none;/);
+    expect(css).not.toMatch(/@media[^{]*\{\s*\.header-blur > i \{\s*display: none/);
     expect(css).toContain("color-mix(in srgb, var(--background) 78%, transparent) 0%");
     expect(css).toContain("color-mix(in srgb, var(--background) 48%, transparent) 42%");
     // Must never kill progressive blur layers on mobile viewports

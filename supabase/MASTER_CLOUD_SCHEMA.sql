@@ -3,6 +3,12 @@
 -- Single Source of Truth for Profiles, Conversations, Messages, Artifacts,
 -- BYOK User Providers, Platform Providers, Smart Routers & Credit Guard.
 -- Safe & Idempotent: Can be executed cleanly in Supabase SQL Editor.
+--
+-- SECURITY: this file is identical to migrations/0012. Always run
+-- migrations/0013_security_hardening.sql afterwards — 0013 closes the
+-- profiles / user_providers / platform_providers RLS gaps introduced here and
+-- restores ledger-backed signup credits. Fresh databases should apply
+-- migrations 0001 → 0013 in order rather than this file alone.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";

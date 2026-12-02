@@ -11,8 +11,23 @@ import {
   type SkillRuntimeEnv,
 } from "./_lib/skills";
 import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin, type SecurityEnv } from "./security";
+import { supabaseConfigured, verifyAccessToken, type SupabaseEnv } from "./_lib/supabase";
 
-export type PreviewIntentEnv = SecurityEnv & SkillRuntimeEnv;
+export type PreviewIntentEnv = SecurityEnv & SkillRuntimeEnv & SupabaseEnv;
+
+/**
+ * When accounts are enabled, only signed-in callers may spend the server's
+ * classifier credentials. Anonymous callers still get a result, computed by
+ * the deterministic (no-LLM) classifier path, so the feature keeps working.
+ * Self-hosted deployments without Supabase keep the previous behaviour.
+ */
+async function classifierEnvFor(request: Request, env: PreviewIntentEnv): Promise<PreviewIntentEnv> {
+  if (!supabaseConfigured(env)) return env;
+  if (!env.SKILL_CLASSIFIER_API_KEY) return env;
+  const user = await verifyAccessToken(request, env);
+  if (user) return env;
+  return { ...env, SKILL_CLASSIFIER_API_KEY: undefined, SKILL_CLASSIFIER_BASE_URL: undefined };
+}
 
 function sanitizeMessages(raw: unknown): SkillChatMessage[] {
   if (!Array.isArray(raw)) return [];
@@ -63,10 +78,11 @@ export async function handlePreviewIntent(request: Request, env: PreviewIntentEn
     typeof payload?.providerFormat === "string" ? payload.providerFormat : undefined;
   const model = typeof payload?.model === "string" ? payload.model : undefined;
 
+  const effectiveEnv = await classifierEnvFor(request, env);
   const resolved = await resolveSkillExecution({
     messages,
     skillMode,
-    env,
+    env: effectiveEnv,
     requestUrl: request.url,
     providerFormat,
     model,

@@ -78,6 +78,37 @@ export const loadGlassIntro = once(() =>
   import("@/features/intro/GlassIntro").then((m) => ({ default: m.GlassIntro })),
 );
 
+/**
+ * Fetch the chunks behind the main navigation (Providers) in the browser's
+ * idle time once the first screen has settled, so the first tap on
+ * "Providers" never waits on the network (slow on mobile). Deliberately
+ * tiny: one chunk, idle-only, skipped under Data Saver; failures just leave
+ * the normal on-demand load in place.
+ */
+export function scheduleIdleNavPreload(delayMs = 1500): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return () => undefined;
+  type IdleWindow = Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  const w = window as IdleWindow;
+  let idleId: number | null = null;
+  const run = () => {
+    void loadProvidersPage().catch(() => undefined);
+    void loadSettingsDialog().catch(() => undefined);
+  };
+  const timer = window.setTimeout(() => {
+    if (w.requestIdleCallback) idleId = w.requestIdleCallback(run, { timeout: 1200 });
+    else run();
+  }, delayMs);
+  return () => {
+    window.clearTimeout(timer);
+    if (idleId !== null) w.cancelIdleCallback?.(idleId);
+  };
+}
+
 export function startBackgroundPreload(): () => void {
   // Disable aggressive automatic background script parsing during initial page load
   return () => undefined;

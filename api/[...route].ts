@@ -13,6 +13,7 @@ import { handleRouters, type RoutersEnv } from "../functions/api/_lib/routersHan
 import { handleConversations, type ConversationsEnv } from "../functions/api/_lib/conversationsHandler";
 import { handlePreviewIntent, type PreviewIntentEnv } from "../functions/api/preview-intent";
 import { handleProviderInspect } from "../functions/api/provider-inspect";
+import { handleHealth } from "../functions/api/_lib/healthHandler";
 
 export const config = {
   runtime: "edge",
@@ -37,6 +38,7 @@ export default async function handler(request: Request): Promise<Response> {
   const env = readEnv();
   const pathname = new URL(request.url).pathname;
 
+  if (pathname === "/api/health") return handleHealth(request, env);
   if (pathname === "/api/proxy") return handleProxy(request, env);
   if (pathname === "/api/provider-inspect") return handleProviderInspect(request, env);
   if (pathname === "/api/preview-intent") return handlePreviewIntent(request, env);

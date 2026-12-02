@@ -447,6 +447,15 @@ async function executeByokChat(
   valid: ValidBody,
   target: ByokTarget,
 ): Promise<Response> {
+  // Re-validate the provider base URL on every call: saved rows may have been
+  // edited after the save-time check (raw PostgREST writes, legacy rows).
+  const baseCheck = validateProviderBaseUrl(
+    String(target.provider.base_url ?? ""),
+    (target.provider.api_format ?? "openai") as ProviderFormat,
+  );
+  if (!baseCheck.ok) {
+    return jsonError(request, env, 400, `Your custom provider URL is not allowed: ${baseCheck.message}`, "provider_url_blocked");
+  }
   const started = Date.now();
   const skillReader = createRuntimeSkillReader({ env, requestUrl: request.url });
   const hasDedicatedClassifier = Boolean(env.SKILL_CLASSIFIER_BASE_URL && env.SKILL_CLASSIFIER_API_KEY);
@@ -974,12 +983,16 @@ async function executeRouterChat(
       status: (failover.status ?? 502) >= 500 ? "error" : "rejected",
       latency_ms: Date.now() - started,
     });
+    const exhaustedStatus = failover.status ?? 503;
     return jsonError(
       request,
       env,
-      failover.status ?? 503,
+      exhaustedStatus,
       "سرور یا مدل در حال حاضر شلوغ است. لطفاً چند دقیقه دیگر مجدداً تلاش کنید.",
       isPublicAdminRouter ? "model_unavailable" : "router_failover_exhausted",
+      // Every member is cooling down; give clients a concrete back-off hint
+      // (the shortest member cooldown is the 60s rate-limit window).
+      exhaustedStatus === 429 || exhaustedStatus === 503 ? { "Retry-After": "60" } : undefined,
     );
   }
 

@@ -493,6 +493,8 @@ const en: Dict = {
   "preview.studio.inlineEditHint": "Double-click text to edit directly · Arrows nudge 1px",
 
   "skill.menuTitle": "Mode & Skills",
+  "studio.title": "Harnex Studio",
+  "studio.entryHint": "Open the visual website builder",
   "skill.auto": "Auto",
   "skill.autoDesc": "Automatically classifies your request and loads matching skills",
   "skill.chat": "Natural Chat",
@@ -1220,6 +1222,8 @@ const fa: Dict = {
   "preview.studio.inlineEditHint": "دابل‌کلیک روی متن برای ویرایش مستقیم · کلیدهای جهت‌نما برای جابه‌جایی",
 
   "skill.menuTitle": "حالت و اسکیل‌ها",
+  "studio.title": "هارنکس استودیو",
+  "studio.entryHint": "باز کردن سازندهٔ بصری وب‌سایت",
   "skill.auto": "هوشمند",
   "skill.autoDesc": "تشخیص خودکار دسته درخواست و بارگذاری اسکیل‌های مرتبط",
   "skill.chat": "چت طبیعی",

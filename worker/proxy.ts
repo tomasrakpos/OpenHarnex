@@ -23,6 +23,7 @@
  * Deploy:
  *   npx wrangler deploy --config worker/wrangler.toml
  */
+import { isPrivateHost } from "../functions/api/_lib/urlGuard";
 
 interface Env {
   ALLOWED_HOSTS?: string;
@@ -86,32 +87,7 @@ const ALLOW_HEADERS = [
   "x-proxy-token",
 ].join(", ");
 
-function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host === "::1" ||
-    host === "0:0:0:0:0:0:0:1" ||
-    host === "0.0.0.0"
-  ) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const a = Number(ipv4[1]);
-  const b = Number(ipv4[2]);
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
-}
+// Shared, IPv6-aware SSRF host check (bundled by wrangler/esbuild).
 
 function allowedHosts(env: Env): string[] {
   return (env.ALLOWED_HOSTS ?? "")

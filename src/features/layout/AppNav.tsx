@@ -8,6 +8,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import * as React from "react";
+import { loadProvidersPage, loadSettingsDialog } from "@/lib/preload";
 import {
   AppleSpotlight,
   type SpotlightSearchResult,
@@ -51,6 +52,7 @@ function useMediaQuery(query: string): boolean {
 }
 
 const SEARCH_INDEX = 2;
+const SETTINGS_INDEX = 3;
 
 export function AppNav({ className }: { className?: string }) {
   const t = useT();
@@ -60,6 +62,7 @@ export function AppNav({ className }: { className?: string }) {
   const navSearchOpen = useUiStore((s) => s.navSearchOpen);
   const setNavSearchOpen = useUiStore((s) => s.setNavSearchOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const settingsOpen = useUiStore((s) => s.settingsOpen);
   const theme = useSettingsStore((s) => s.settings.theme);
   const lang = useSettingsStore((s) => s.settings.lang);
   const wide = useMediaQuery("(min-width: 1280px)");
@@ -109,8 +112,13 @@ export function AppNav({ className }: { className?: string }) {
   );
 
   const onSelect = (index: number) => {
-    if (index === 0) setView("chat");
-    else if (index === 1) setView("providers");
+    if (index === 0) {
+      setSettingsOpen(false);
+      setView("chat");
+    } else if (index === 1) {
+      setSettingsOpen(false);
+      setView("providers");
+    }
     else if (index === SEARCH_INDEX) openSearch();
     else setSettingsOpen(true);
   };
@@ -319,16 +327,29 @@ export function AppNav({ className }: { className?: string }) {
   ]);
 
   const isFa = lang === "fa";
+  const warmProviders = React.useCallback(() => {
+    void loadProvidersPage().catch(() => undefined);
+    void loadSettingsDialog().catch(() => undefined);
+  }, []);
 
   return (
-    <div className="relative flex h-[42px] shrink-0 items-start justify-center">
+    <div
+      className="relative flex h-[42px] shrink-0 items-start justify-center"
+      // Start fetching the Providers chunk the moment a finger/cursor reaches
+      // the navbar (usually 100ms+ before the tap lands). No-op once loaded.
+      onPointerDown={warmProviders}
+      onPointerEnter={warmProviders}
+      onFocusCapture={warmProviders}
+    >
       <AppleSpotlight
         navbar={
           <LiquidNavbar
             className={className}
             ariaLabel={t("app.name")}
             items={items}
-            active={view === "chat" ? 0 : 1}
+            // The bubble sits on Settings while the settings dialog is open,
+            // then returns to the current view when it closes.
+            active={settingsOpen ? SETTINGS_INDEX : view === "chat" ? 0 : 1}
             tone={resolvedTone}
             compact={!wide}
             onChange={onSelect}

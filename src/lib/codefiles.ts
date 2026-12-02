@@ -175,6 +175,29 @@ function extractRawHtmlDocument(markdown: string): string | null {
   return doc.trim().length >= 80 ? doc : null;
 }
 
+const HTML_DOCUMENT_RE = /<!doctype html|<html[\s>]|<head[\s>]|<body[\s>]/i;
+const NAMED_WEB_FILE_RE = /```[a-z0-9_+-]*[ \t]+[^\n`]*?[\w./-]+\.(?:html?|jsx|tsx|vue|svelte)\b/i;
+
+/**
+ * True when an assistant reply is building a runnable WEB project (website,
+ * app, game) rather than answering with an illustrative snippet. Used to keep
+ * project code out of the chat bubble even when the backend intent check was
+ * unavailable. Deliberately strict: a lone `<button>` / Python / SQL snippet
+ * in an ordinary answer stays a normal code block.
+ */
+export function looksLikeWebProject(markdown: string): boolean {
+  if (!markdown || (!markdown.includes("<") && !markdown.includes("```"))) return false;
+  if (/<plan>/i.test(markdown)) return true;
+  if (NAMED_WEB_FILE_RE.test(markdown)) return true;
+  const { files } = extractStreamingProjectFiles(markdown);
+  if (files.some((f) => (f.language === "html" || /\.html?$/i.test(f.path)) && HTML_DOCUMENT_RE.test(f.content))) {
+    return true;
+  }
+  const langs = new Set(files.map((f) => f.language));
+  if (langs.has("html") && (langs.has("css") || langs.has("javascript"))) return true;
+  return files.length === 0 && extractRawHtmlDocument(markdown) !== null;
+}
+
 export function extractProjectFiles(markdown: string): VirtualFile[] {
   // A reply that was truncated mid-build (e.g. output token limit) ends inside
   // an unterminated fence: salvage the in-progress file so the preview still

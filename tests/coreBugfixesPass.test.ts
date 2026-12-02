@@ -149,3 +149,18 @@ describe("Core Bugfixes Engineering Pass (Mobile Scroll + 7 Bugs + Identity Poli
     expect(ITERATIVE_SYSTEM_DIRECTIVE).toContain("پلتفرم OpenHarnex");
   });
 });
+
+describe("resolveStatusMode (status follows the real classification, not a pinned picker)", () => {
+  it("prefers the backend-classified skill, then the prompt, then project state", async () => {
+    const { resolveStatusMode, getDynamicStatus } = await import("../src/lib/statusManager");
+    expect(resolveStatusMode({ skillId: "game", prompt: "hello" })).toBe("game");
+    expect(resolveStatusMode({ skillId: "chat", prompt: "build me a website", previewEnabled: true })).toBe("chat");
+    expect(resolveStatusMode({ skillMode: "auto", prompt: "یک وب‌سایت فروشگاهی بساز" })).toBe("website");
+    expect(resolveStatusMode({ skillMode: "auto", prompt: "برام یک بازی بساز" })).toBe("game");
+    expect(resolveStatusMode({ skillMode: "auto", prompt: "what's the capital of France?" })).toBe("chat");
+    expect(resolveStatusMode({ skillMode: "auto", prompt: "make the colors warmer", previewEnabled: true })).toBe("website");
+    // a project follow-up gets a build status, an ordinary question never does
+    expect(getDynamicStatus("make it better", "en", resolveStatusMode({ prompt: "make it better", previewEnabled: true }))).toMatch(/project/i);
+    expect(getDynamicStatus("make it better", "en", resolveStatusMode({ prompt: "make it better" }))).toMatch(/answer/i);
+  });
+});

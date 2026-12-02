@@ -13,7 +13,7 @@ const DialogClose = DialogPrimitive.Close;
 const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay> & { rise?: boolean }
->(({ className, ...props }, ref) => (
+>(({ className, rise: _rise, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(

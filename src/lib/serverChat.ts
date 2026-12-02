@@ -74,9 +74,13 @@ export async function checkBackendPreviewIntent(
   skillMode: SkillMode = "auto",
 ): Promise<BackendPreviewIntent | null> {
   try {
+    const token = await currentAccessToken().catch(() => null);
     const response = await fetch("/api/preview-intent", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({
         skillMode,
         messages: messages.slice(-16).map((m) => ({

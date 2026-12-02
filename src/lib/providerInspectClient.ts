@@ -1,5 +1,6 @@
 // Client helper for POST /api/provider-inspect — shared by ProviderWizard and AdminPage.
 import type { ApiFormat } from "@/lib/types";
+import { currentAccessToken } from "@/lib/supabase";
 
 export type ModelTier = "free" | "paid" | "unknown";
 
@@ -68,9 +69,13 @@ export async function inspectProviderEndpoint(input: {
   signal?: AbortSignal;
 }): Promise<ProviderInspectReport | null> {
   try {
+    const token = await currentAccessToken().catch(() => null);
     const response = await fetch("/api/provider-inspect", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({
         baseUrl: input.baseUrl,
         apiKey: input.apiKey,

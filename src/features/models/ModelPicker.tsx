@@ -12,7 +12,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { isBundledProvider, providerDisplayName } from "@/lib/bundled";
 import { modelIdentityKeys } from "@/lib/modelRoutes";
 import { useT } from "@/lib/i18n";
-import { latestPing } from "@/lib/ping";
+import { buildLatestPingIndex, type LatestPingIndex } from "@/lib/ping";
+import { normalizeSearchText, windowMenuItems } from "@/lib/menuWindow";
+import { useSettingsStore } from "@/stores/settings";
 import { effectiveTier, tierSortRank } from "@/lib/registry";
 import { formatTokens } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
@@ -24,10 +26,11 @@ import { buildCombinedRouters, isAdminPublicRouter, useRoutersStore } from "@/st
 import { useUiStore } from "@/stores/ui";
 import type { AIModel, Provider } from "@/lib/types";
 
-function LatencyDot({ provider, model }: { provider: Provider; model?: AIModel }) {
+// Receives the precomputed index: rows no longer subscribe to the store and
+// scan every ping individually.
+function LatencyDot({ provider, model, pings }: { provider: Provider; model?: AIModel; pings: LatestPingIndex }) {
   const t = useT();
-  const pings = useProvidersStore((s) => s.pings);
-  const ping = model ? latestPing(pings, provider.id, model.id) : latestPing(pings, provider.id);
+  const ping = pings.get(provider.id, model?.id);
   if (!ping) {
     return <span className="size-1.5 rounded-full bg-[var(--faint)] opacity-50" title={t("model.notPinged")} />;
   }
@@ -133,6 +136,63 @@ export function ModelPicker() {
     return out;
   }, [enabledProviders, enabledModels]);
 
+  const fa = useSettingsStore((s) => s.settings.lang) === "fa";
+  const pings = useProvidersStore((s) => s.pings);
+  const pingIndex = React.useMemo(() => buildLatestPingIndex(pings), [pings]);
+
+  // Windowed rendering: top 15 models until the user types, then at most 60
+  // matches. Rendering every model at once froze phones.
+  const [query, setQuery] = React.useState("");
+  const [extra, setExtra] = React.useState(0);
+  const deferredQuery = React.useDeferredValue(query);
+  React.useEffect(() => {
+    if (open) return;
+    setQuery("");
+    setExtra(0);
+  }, [open]);
+  const flatEntries = React.useMemo(
+    () => groups.flatMap((group) => group.entries.map((entry) => ({ group, ...entry }))),
+    [groups],
+  );
+  const haystacks = React.useMemo(
+    () =>
+      flatEntries.map(({ provider, model }) =>
+        normalizeSearchText(
+          `${providerDisplayName(provider)} ${provider.name} ${model.displayName} ${model.modelId} ${effectiveTier(model, provider)}`,
+        ),
+      ),
+    [flatEntries],
+  );
+  const windowed = React.useMemo(
+    () =>
+      windowMenuItems(
+        flatEntries,
+        haystacks,
+        deferredQuery,
+        { initialCount: 15, extra, maxResults: 60 },
+        (entry) => chat?.modelId === entry.model.id && chat?.providerId === entry.provider.id,
+      ),
+    [flatEntries, haystacks, deferredQuery, extra, chat?.modelId, chat?.providerId],
+  );
+  const visibleGroups = React.useMemo(() => {
+    const byKey = new Map<string, { group: (typeof groups)[number]; entries: (typeof flatEntries)[number][] }>();
+    for (const entry of windowed.rows) {
+      const bucket = byKey.get(entry.group.key);
+      if (bucket) bucket.entries.push(entry);
+      else byKey.set(entry.group.key, { group: entry.group, entries: [entry] });
+    }
+    return [...byKey.values()];
+  }, [windowed.rows]);
+  const routerMatches = React.useCallback(
+    (text: string) => {
+      const q = normalizeSearchText(deferredQuery);
+      if (!q) return true;
+      const hay = normalizeSearchText(text);
+      return q.split(" ").every((term) => hay.includes(term));
+    },
+    [deferredQuery],
+  );
+
   const select = (providerId: string, model: AIModel) => {
     void setChatModel(providerId, model.id);
     setOpen(false);
@@ -147,6 +207,13 @@ export function ModelPicker() {
     [combinedRouters],
   );
   const hasOpenHarnexGroup = groups.some((g) => g.name === "OpenHarnex");
+  const visibleUserRouters = userRouters.filter((r) => routerMatches(`router ${r.name} ${r.providerName}`));
+  const visibleAdminRouters = adminNativeRouters.filter((r) => routerMatches(`OpenHarnex ${r.name}`));
+  const nothingFound =
+    windowed.searching &&
+    windowed.rows.length === 0 &&
+    visibleUserRouters.length === 0 &&
+    visibleAdminRouters.length === 0;
 
   const renderAdminNativeRouterItem = (router: (typeof adminNativeRouters)[number]) => {
     const empty = router.activeMemberCount === 0;
@@ -226,12 +293,22 @@ export function ModelPicker() {
             </Button>
           </div>
         ) : (
-          <Command shouldFilter className="bg-transparent">
-            <CommandInput placeholder={t("models.pickerSearch")} aria-label={t("models.pickerSearch")} />
+          <Command shouldFilter={false} className="bg-transparent">
+            <CommandInput
+              value={query}
+              onValueChange={setQuery}
+              placeholder={t("models.pickerSearch")}
+              aria-label={t("models.pickerSearch")}
+            />
             <CommandList className="max-h-[min(56vh,480px)]">
-              {userRouters.length > 0 ? (
+              {nothingFound ? (
+                <p className="px-3 py-8 text-center text-[12.5px] text-[var(--faint)]" role="status">
+                  {fa ? "مدلی پیدا نشد" : "No models found"}
+                </p>
+              ) : null}
+              {visibleUserRouters.length > 0 ? (
                 <CommandGroup heading={t("router.section")}>
-                  {userRouters.map((router) => {
+                  {visibleUserRouters.map((router) => {
                     const empty = router.activeMemberCount === 0;
                     const active = chat?.modelId === router.selectionId;
                     return (
@@ -269,12 +346,12 @@ export function ModelPicker() {
                   })}
                 </CommandGroup>
               ) : null}
-              {adminNativeRouters.length > 0 && !hasOpenHarnexGroup ? (
+              {visibleAdminRouters.length > 0 && !hasOpenHarnexGroup ? (
                 <CommandGroup heading="OpenHarnex">
-                  {adminNativeRouters.map(renderAdminNativeRouterItem)}
+                  {visibleAdminRouters.map(renderAdminNativeRouterItem)}
                 </CommandGroup>
               ) : null}
-              {groups.map((group) => {
+              {visibleGroups.map(({ group, entries }) => {
                 const tierParts: string[] = [];
                 if (group.freeCount > 0) tierParts.push(`${group.freeCount} ${t("models.free")}`);
                 if (group.paidCount > 0) tierParts.push(`${group.paidCount} ${t("models.paid")}`);
@@ -284,10 +361,10 @@ export function ModelPicker() {
                     : group.name;
                 return (
                 <CommandGroup key={group.key} heading={heading}>
-                  {group.name === "OpenHarnex" && adminNativeRouters.length > 0
-                    ? adminNativeRouters.map(renderAdminNativeRouterItem)
+                  {group.name === "OpenHarnex" && visibleAdminRouters.length > 0
+                    ? visibleAdminRouters.map(renderAdminNativeRouterItem)
                     : null}
-                  {group.entries.map(({ provider, model }) => {
+                  {entries.map(({ provider, model }) => {
                     const tier = effectiveTier(model, provider);
                     const active = chat?.modelId === model.id && chat?.providerId === provider.id;
                     const label = providerDisplayName(provider);
@@ -325,7 +402,7 @@ export function ModelPicker() {
                           </span>
                         </span>
                         <CapabilityChips capabilities={model.capabilities} max={3} />
-                        <LatencyDot provider={provider} model={model} />
+                        <LatencyDot provider={provider} model={model} pings={pingIndex} />
                         {active ? <Check className="size-3.5 text-[var(--primary)]" /> : null}
                       </CommandItem>
                     );
@@ -333,6 +410,25 @@ export function ModelPicker() {
                 </CommandGroup>
                 );
               })}
+              {windowed.hidden > 0 ? (
+                windowed.searching ? (
+                  <p className="px-3 pb-2 pt-1 text-center text-[11px] text-[var(--faint)]" role="status">
+                    {fa
+                      ? `${windowed.rows.length} از ${windowed.total} نتیجه نمایش داده شد؛ جستجو را دقیق‌تر کنید`
+                      : `Showing ${windowed.rows.length} of ${windowed.total}. Refine your search`}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setExtra((value) => value + 40)}
+                    className="mx-1 mb-1 flex min-h-10 w-[calc(100%-0.5rem)] items-center justify-center rounded-[10px] text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground"
+                  >
+                    {fa
+                      ? `نمایش مدل‌های بیشتر (${windowed.hidden} مدل دیگر) · یا جستجو کنید`
+                      : `Show more (${windowed.hidden} more) · or type to search`}
+                  </button>
+                )
+              ) : null}
             </CommandList>
             <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2">
               <span className="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--faint)]">

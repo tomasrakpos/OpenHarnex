@@ -119,6 +119,26 @@ export function latestPing(pings: PingResult[], providerId: string, modelId?: st
   return latest;
 }
 
+/**
+ * Latest ping per provider / provider+model in ONE pass. Lists used to call
+ * latestPing() per row, scanning all (up to 600) pings for every model.
+ */
+export type LatestPingIndex = {
+  get(providerId: string, modelId?: string): PingResult | undefined;
+};
+
+export function buildLatestPingIndex(pings: PingResult[]): LatestPingIndex {
+  const map = new Map<string, PingResult>();
+  for (const ping of pings) {
+    const key = `${ping.providerId}\u0000${ping.modelId ?? ""}`;
+    const prev = map.get(key);
+    if (!prev || ping.at > prev.at) map.set(key, ping);
+  }
+  return {
+    get: (providerId, modelId) => map.get(`${providerId}\u0000${modelId ?? ""}`),
+  };
+}
+
 export function sparkline(pings: PingResult[], providerId: string, limit = 20): PingResult[] {
   return pings
     .filter((p) => p.providerId === providerId && p.modelId === undefined)

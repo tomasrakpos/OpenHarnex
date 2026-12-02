@@ -27,6 +27,7 @@ import {
   loadSearchDialog,
   loadSettingsDialog,
   loadSmokeLogin,
+  scheduleIdleNavPreload,
   startBackgroundPreload,
 } from "@/lib/preload";
 import { useAccent } from "@/lib/useAccent";
@@ -40,6 +41,7 @@ import { useRoutersStore } from "@/stores/routers";
 import { useProvidersStore } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
+import { StudioHost } from "@/features/studio/launcher";
 
 // Heavy, on-demand surfaces stay out of the entry chunk, and startBackgroundPreload()
 // warms them right after first paint so opening any section feels instant.
@@ -63,6 +65,28 @@ function ViewLoadingFallback() {
       aria-live="polite"
     >
       <span className="size-6 animate-spin rounded-full border-2 border-[var(--border)] border-t-foreground/80" />
+    </div>
+  );
+}
+
+/** Lightweight in-page skeleton shown while the Providers chunk streams in. */
+function ProvidersSkeleton() {
+  return (
+    <div className="min-h-0 flex-1 overflow-hidden" aria-busy="true" aria-live="polite">
+      <div className="mx-auto w-full max-w-[780px] space-y-3 px-4 pt-[calc(var(--header-h)+44px)] sm:px-6 sm:pt-[calc(var(--header-h)+48px)]">
+        {[0, 1, 2].map((index) => (
+          <div
+            key={index}
+            className="flex animate-pulse items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface-1)] p-4"
+          >
+            <span className="size-[44px] rounded-[13px] bg-[var(--surface-2)]" />
+            <div className="flex-1 space-y-2">
+              <span className="block h-3 w-36 rounded bg-[var(--surface-2)]" />
+              <span className="block h-2.5 w-56 rounded bg-[var(--surface-2)]" />
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -96,6 +120,10 @@ export default function App() {
 
   const view = useUiStore((s) => s.view);
   const setView = useUiStore((s) => s.setView);
+  // The navbar reads `view` directly and animates on the same frame as the
+  // tap; the page content follows one (interruptible) render later, so the
+  // water-drop never stalls behind the view swap.
+  const contentView = React.useDeferredValue(view);
   const setSearchOpen = useUiStore((s) => s.setSearchOpen);
   const setModelPickerOpen = useUiStore((s) => s.setModelPickerOpen);
   const setSidebarMobileOpen = useUiStore((s) => s.setSidebarMobileOpen);
@@ -204,17 +232,22 @@ export default function App() {
   // As soon as a message is sent (entering the chat thread), a `/c/:id` route
   // is active, or the user leaves the Lobby, it fades smoothly to opacity-0
   // and completely unmounts so zero WebGL/GPU/DOM halo remains in Chat.
-  const inConversation = React.useMemo(
+  const chatHasConversation = React.useMemo(
     () =>
-      view === "chat" &&
-      (activeThread(messages, activeChat).length > 0 ||
-        hasActiveChatMessages ||
-        Boolean(routeChatId) ||
-        isStreaming ||
-        lobbySubmitting),
-    [messages, activeChat, hasActiveChatMessages, routeChatId, view, isStreaming, lobbySubmitting],
+      activeThread(messages, activeChat).length > 0 ||
+      hasActiveChatMessages ||
+      Boolean(routeChatId) ||
+      isStreaming ||
+      lobbySubmitting,
+    [messages, activeChat, hasActiveChatMessages, routeChatId, isStreaming, lobbySubmitting],
   );
-  const isLobby = view === "chat" && !inConversation && !showLogin;
+  const inConversation = contentView === "chat" && chatHasConversation;
+  const isLobby = contentView === "chat" && !inConversation && !showLogin;
+  // Visiting Providers from the Lobby only PAUSES the WebGL backdrop (RAF
+  // stopped, faded out). Tearing it down meant a fresh WebGL context + shader
+  // compile on the way back, a multi-second stall on phones. It is still fully
+  // unmounted once a conversation starts.
+  const keepBackdropPaused = contentView !== "chat" && !chatHasConversation && !showLogin;
   const [backdropMounted, setBackdropMounted] = React.useState(isLobby);
   const [backdropVisible, setBackdropVisible] = React.useState(isLobby);
   React.useEffect(() => {
@@ -226,14 +259,15 @@ export default function App() {
       return () => window.cancelAnimationFrame(raf);
     }
     setBackdropVisible(false);
+    if (keepBackdropPaused) return undefined;
     const timer = window.setTimeout(() => {
       setBackdropMounted(false);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [isLobby]);
+  }, [isLobby, keepBackdropPaused]);
   const previewAvailable = React.useMemo(
-    () => view === "chat" && isChatPreviewAvailable(activeChat, messages),
-    [view, activeChat, messages],
+    () => contentView === "chat" && isChatPreviewAvailable(activeChat, messages),
+    [contentView, activeChat, messages],
   );
 
   React.useEffect(() => {
@@ -250,6 +284,13 @@ export default function App() {
   const finishIntro = React.useCallback(() => {
     setIntroDone(true);
   }, []);
+
+  // Warm the Providers chunk during idle time after the intro, so opening it
+  // from the navbar is instant instead of waiting on a network round-trip.
+  React.useEffect(() => {
+    if (!booted || !introDone) return undefined;
+    return scheduleIdleNavPreload(800);
+  }, [booted, introDone]);
 
   // Adaptive performance tier: optimistic High, downgraded only on weak evidence.
   React.useEffect(() => {
@@ -441,6 +482,20 @@ export default function App() {
       </div>
     ) : null;
 
+  // Exactly one top-level view is in the DOM at any time (original behaviour).
+  const mainViews = (
+    <>
+      {contentView === "chat" ? (
+        <ChatView />
+      ) : (
+        <React.Suspense fallback={<ProvidersSkeleton />}>
+          <ProvidersPage />
+        </React.Suspense>
+      )}
+      {!isLobby ? <HeaderBlur /> : null}
+    </>
+  );
+
   return (
     <>
       {showLogin ? (
@@ -484,7 +539,7 @@ export default function App() {
 
           {!isDesktopPanel ? (
             <MobilePreviewPager
-              enabled={view === "chat" && previewAvailable}
+              enabled={contentView === "chat" && previewAvailable}
               open={mobilePanelOpen}
               onOpenChange={setMobilePanelOpen}
               dir="ltr"
@@ -494,16 +549,9 @@ export default function App() {
                   <div className="flex min-h-0 flex-1">
                     <main
                       className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-                      aria-label={view === "chat" ? t("nav.chats") : t("providers.title")}
+                      aria-label={contentView === "chat" ? t("nav.chats") : t("providers.title")}
                     >
-                      {view === "chat" ? (
-                        <ChatView />
-                      ) : (
-                        <React.Suspense fallback={<ViewLoadingFallback />}>
-                          <ProvidersPage />
-                        </React.Suspense>
-                      )}
-                      {!isLobby ? <HeaderBlur /> : null}
+                      {mainViews}
                     </main>
                   </div>
                 </>
@@ -520,16 +568,9 @@ export default function App() {
               <div className="flex min-h-0 flex-1">
                 <main
                   className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-                  aria-label={view === "chat" ? t("nav.chats") : t("providers.title")}
+                  aria-label={contentView === "chat" ? t("nav.chats") : t("providers.title")}
                 >
-                  {view === "chat" ? (
-                    <ChatView />
-                  ) : (
-                    <React.Suspense fallback={<ViewLoadingFallback />}>
-                      <ProvidersPage />
-                    </React.Suspense>
-                  )}
-                  {!isLobby ? <HeaderBlur /> : null}
+                  {mainViews}
                 </main>
                 {previewAvailable && showRightPanel ? (
                   <React.Suspense fallback={null}>
@@ -555,6 +596,7 @@ export default function App() {
             {showAuth ? <AuthPanel /> : null}
           </React.Suspense>
           <UnlockGate />
+          <StudioHost />
 
           <Toaster
             theme={settings.theme === "light" ? "light" : "dark"}
