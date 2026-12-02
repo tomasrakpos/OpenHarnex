@@ -11,15 +11,15 @@ jobs:
     steps:
       - run: |
           B=https://openharnex.pages.dev
-          curl -sS -o /tmp/app.js $B/assets/index-CLRSsonZ.js
+          curl -sS -o /tmp/live.js $B/assets/index-CLRSsonZ.js
           OUT=/tmp/o.md
-          printf '| marker (commit that introduced it) | count |\n|---|---|\n' > $OUT
-          # 5f087ab: sign-out storage wipe scoped to app keys
-          for pair in "openharnex.auth|5f087ab-ish" "appKeyPrefix|5f087ab" "SIGNOUT_MARKER|n/a" "network_warning|9841ae9" "openharnex.guest.v1|9841ae9" "hydrateUserData|9841ae9" "sessionCredits|dfedc64" "ensureUserCredits|dfedc64" "verifyOrRefreshSession|9841ae9" "transient_error|9841ae9"; do
-            k=${pair%%|*}; n=${pair##*|}
-            echo "| \`$k\` ($n) | $(grep -c "$k" /tmp/app.js) |" >> $OUT
+          printf '| check | result |\n|---|---|\n' > $OUT
+          # control: string that certainly exists
+          echo "| control \`openharnex.guest.v1\` | $(grep -c 'openharnex.guest.v1' /tmp/live.js) |" >> $OUT
+          for pair in "signInWithOAuth|signInWithOAuth" "detectSessionInUrl|detectSessionInUrl" "persistSession|persistSession" "storageKey|storageKey" "signInWithGoogle|signInWithGoogle" "onAuthStateChange|onAuthStateChange" "/api/session|/api/session" "auth/signup|auth/signup"; do
+            k=${pair%%|*}; echo "| \\\`$k\\\` | $(grep -c -- "$k" /tmp/live.js) |" >> $OUT
           done
-          # list all identifiers from the repo's authService/auth store that are >=12 chars, check presence
+          echo "| js module size | $(stat -c%s /tmp/live.js) |" >> $OUT
           cat $OUT
           gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
         env:
