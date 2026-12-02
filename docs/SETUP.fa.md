@@ -56,9 +56,17 @@ migration را اجرا کنید، اولین ادمین را تعریف کنی�
 
 1. در داشبورد Supabase به **SQL Editor** بروید.
 2. محتوای فایل `supabase/migrations/0001_init.sql` را کامل کپی و اجرا کنید.
-   سپس بقیه‌ی فایل‌های پوشه‌ی `supabase/migrations/` را **به ترتیب شماره** (0002 تا 0014)
+   سپس بقیه‌ی فایل‌های پوشه‌ی `supabase/migrations/` را **به ترتیب شماره** (0002 تا 0015)
    اجرا کنید. `0013_security_hardening.sql` بعد از `0012` الزامی است (دسترسی مستقیم
    مرورگر به `profiles`/`user_providers` را می‌بندد و کردیت ثبت‌نام را به ledger برمی‌گرداند).
+   `0015_single_credit_path.sql` بعد از `0014` الزامی است: اورلود قدیمی
+   `consume_user_credit(uuid, integer)` را حذف می‌کند (فقط `profiles.credits` را کم
+   می‌کرد، بدون ledger — باعث ناهم‌خوانی عدد کردیت نمایش‌داده‌شده می‌شد)،
+   `settle_completed_stream_credit` را کامل غیرفعال می‌کند، توابع
+   `credit_mirror_drift()` و `resync_credit_mirrors()` را برای بازرسی/ترمیم اضافه
+   می‌کند و با تریگر `on_user_credits_changed` مطمئن می‌شود `profiles.credits` همیشه
+   با `user_credits.balance` یکی بماند. هیچ موجودی‌ای بالا نمی‌رود.
+
    `0014_schema_reconciliation.sql` بعد از `0013` الزامی است: پیش‌فرض `profiles.credits`
    را روی **۵٫۰۰** می‌گذارد، `app_settings` را seed می‌کند، `ensure_user_credits` و
    جدول‌های `user_credits`/`credit_ledger`/`credit_reservations` و RLS آن‌ها را تضمین

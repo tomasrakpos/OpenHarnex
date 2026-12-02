@@ -38,7 +38,8 @@
       supabase/migrations/0012_cloud_architecture_v2.sql
       supabase/migrations/0013_security_hardening.sql   (الزامی بعد از 0012)
       supabase/migrations/0014_schema_reconciliation.sql (الزامی بعد از 0013)
-   (اگر دیتابیس کاملاً جدید است، از `0001_init.sql` تا `0014_schema_reconciliation.sql`
+      supabase/migrations/0015_single_credit_path.sql     (الزامی بعد از 0014)
+   (اگر دیتابیس کاملاً جدید است، از `0001_init.sql` تا `0015_single_credit_path.sql`
    به ترتیب اجرا شوند. فقط `MASTER_CLOUD_SCHEMA.sql` کافی نیست: ستون‌های role/status
    و جداول اعتبار در 0001–0011 تعریف شده‌اند، 0013 حفره‌های امنیتی 0012 را می‌بندد و
    0014 پیش‌فرض کردیت را به ۵٫۰۰ برمی‌گرداند، `ensure_user_credits`/ledger را تضمین
