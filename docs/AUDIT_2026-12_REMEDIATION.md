@@ -158,3 +158,27 @@ npm run test:dom  # در صورت لمس کامپوننت‌ها
 5. **F** (full gate)
 
 هر مرحله جداگانه کامیت می‌شود روی همین برنچ، تا اگر جایی به تست قدیمی خورد بتوانیم دقیقاً برگردانیم.
+
+---
+
+## ۸) وضعیت اجرا (به‌روزرسانی پس از پیاده‌سازی)
+
+همه‌ی مراحل A تا F روی همین برنچ، هر کدام در یک کامیت جدا:
+
+| مرحله | کامیت | نتیجه |
+| --- | --- | --- |
+| A | `feat(db): reconcile schema and guarantee the 5-credit signup grant (0014)` | 0014 additive/idempotent + MASTER defaults 5.00 + تست SQL-string |
+| B | `feat(credits): guarantee the 5-credit balance on /api/session …` | مسیر «پروفایل هست، ردیف اعتبار نیست» هم `default_signup_credits` را پاس می‌دهد؛ تست handler + تست DOM روی store واقعی |
+| C | `refactor(auth): stop hydrateUserData from duplicating the account-sync engine` | یک موتور sync (App)؛ hydration فقط گفتگوی باز + refresh storeها |
+| D | `fix(security): harden admin extra headers, verify rate limit and token TTL` | block-list مشترک هدرها، rate-limit ۲۰/دقیقه روی verify، TTL ادمین ۸h→۲h |
+| E | `feat(skills): cap each injected skill …` + `fix(stream): persist the partial reply …` | سقف ۴۰۰۰ توکن هر اسکیل؛ beacon قطع استریم با محتوای partial |
+| H5 | `fix(auth): scope the sign-out storage wipe …` | حذف `localStorage.clear()` کور؛ فقط کلیدهای خود اپ |
+| H3 | `fix(byok): reject inline customProvider keys …` | ۴۰۰ `byok_requires_vault` |
+| F | `test(docs): two-account isolation + cloud restore coverage …` | تست دو-حساب، مستند deployment/setup |
+
+وضعیت دِروازه‌ها: `npm test` → **۸۱ فایل / ۶۹۱ تست** (پایه ۶۴۰)، `npm run test:dom` → ۱۷ تست،
+`npm run build` → موفق.
+
+> **تغییر رفتاری باقی‌مانده برای هماهنگی کلاینت:** اگر جایی در کلاینت `customProvider.apiKey`
+> inline فرستاده می‌شود، حالا ۴۰۰ می‌گیرد و باید کاربر پرووایدر را در حسابش ذخیره کند
+> (`userProviderId`/`userModelId`). در این ریپو هیچ فراخوان‌کننده‌ای چنین درخواستی نمی‌فرستد.
