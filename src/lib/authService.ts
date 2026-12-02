@@ -5,9 +5,10 @@
  * 1. Transient network timeouts or 5xx errors NEVER log the user out.
  *    Only explicit token revocation (`invalid_grant`, `session_not_found`,
  *    `refresh_token_not_found`, `user_banned`, `user_not_found`) ends a session.
- * 2. `executeSafeSignOut()` atomically signs out from Supabase, deletes all
- *    IndexedDB databases, clears `localStorage` & `sessionStorage`, resets all
- *    Zustand stores, and navigates cleanly to `/`.
+ * 2. `executeSafeSignOut()` wipes every local table first (bounded), signs out
+ *    from Supabase (bounded), deletes leftover IndexedDB databases, clears
+ *    `localStorage` & `sessionStorage`, resets all Zustand stores, and
+ *    navigates cleanly to `/`.
  * 3. `hydrateUserData()` pulls the signed-in user's conversations, messages,
  *    artifacts, and BYOK providers from PostgreSQL into the local cache so
  *    signing in on a second device immediately shows all previous work.
@@ -182,10 +183,62 @@ function deleteSingleIndexedDb(name: string): Promise<void> {
 
 let signOutInFlight: Promise<void> | null = null;
 
+/** True while a sign-out is wiping this browser (hydration must not write). */
+export function isSigningOut(): boolean {
+  return signOutInFlight !== null;
+}
+
+/** Resolves with the promise's value, or `fallback` after `ms` — never hangs. */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
+const MAIN_DB_NAME = "apiset-pro";
+const STUDIO_DB_NAME = "openharnex-studio";
+
+/** True when no account-owned row is left in the main local database. */
+async function localWorkspaceIsEmpty(): Promise<boolean> {
+  try {
+    const counts = await Promise.all([
+      db.chats.count(),
+      db.messages.count(),
+      db.attachments.count(),
+      db.versions.count(),
+      db.folders.count(),
+      db.providers.count(),
+      db.models.count(),
+      db.secrets.count(),
+    ]);
+    return counts.every((n) => n === 0);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Atomic 5-step Zero-Leak Sign-Out (`executeSafeSignOut`).
+ * Atomic Zero-Leak Sign-Out (`executeSafeSignOut`).
  * Ensures zero conversations, artifacts, tokens, or BYOK keys from Account A
  * can ever remain visible to Account B or a subsequent guest session.
+ *
+ * Order matters: the LOCAL wipe runs before any slow network call, and every
+ * awaited step is time-bounded, so an unreachable auth server, a held
+ * Supabase auth lock or a blocked IndexedDB delete can no longer leave the
+ * previous account's chats/providers on screen. A durable wipe-pending marker
+ * (ownerData) stays set until the wipe is verified, so an interrupted
+ * sign-out is finished on the next boot instead of being adopted by the next
+ * account.
  */
 export async function executeSafeSignOut(options?: {
   skipNavigation?: boolean;
@@ -194,61 +247,88 @@ export async function executeSafeSignOut(options?: {
   if (signOutInFlight) return signOutInFlight;
 
   signOutInFlight = (async () => {
+    let wipeVerified = false;
+    const { markLocalWipePending, clearLocalWipePending, clearStudioWorkspace } = await import("@/lib/ownerData");
     try {
-      // ۱. Flush pending account sync (best-effort) & end Supabase session
+      markLocalWipePending();
+
+      // ۱. Flush pending account sync (best-effort, bounded), then HALT it so
+      //    no in-flight pull can re-insert rows after the wipe.
       try {
         const accountSync = await import("@/lib/accountSync");
         if (!options?.skipFlush) {
           await accountSync.flushAccountSyncBeforeWipe(2_500);
         }
-        accountSync.suspendAccountSync();
+        accountSync.haltAccountSync();
         accountSync.stopAccountSync();
       } catch {
         // Ignore offline flush errors during logout.
       }
 
+      // ۲. Wipe every account-owned local table FIRST (bounded).
+      await withTimeout(
+        Promise.allSettled([clearAllData(), clearAllProviders(), clearAllMeta()]).then(() => undefined),
+        4_000,
+        undefined,
+      );
+      await clearStudioWorkspace(2_000);
+      wipeVerified = await withTimeout(localWorkspaceIsEmpty(), 2_000, false);
+
+      // ۳. End the Supabase session (bounded: the call takes the auth lock and
+      //    a network round trip; the local token is removed in step ۵ anyway).
       if (supabaseConfigured()) {
         try {
-          const supabase = await getSupabaseAsync();
-          await supabase?.auth.signOut();
+          const supabase = await withTimeout(getSupabaseAsync(), 2_000, null);
+          if (supabase) {
+            await withTimeout(
+              supabase.auth.signOut().then(() => undefined),
+              3_000,
+              undefined,
+            );
+          }
         } catch {
           // Proceed with local wipe even if network is offline.
         }
       }
 
-      // ۲. Wipe all Dexie tables AND delete every IndexedDB database
-      try {
-        await Promise.allSettled([clearAllData(), clearAllProviders(), clearAllMeta()]);
-      } catch {
-        // Continue to raw IndexedDB deletion.
-      }
-
+      // ۴. Delete leftover IndexedDB databases (bounded). The main database is
+      //    only deleted when the table wipe could NOT be verified: a delete
+      //    that stays "blocked" (another tab, a frozen background tab) also
+      //    blocks the next page from opening it — the long frozen splash.
       if (typeof window !== "undefined" && window.indexedDB) {
-        try {
-          db.close();
-        } catch {
-          // Ignore close errors.
-        }
-        const dbNames = new Set<string>(["apiset-pro"]);
+        const dbNames = new Set<string>();
         try {
           if (typeof window.indexedDB.databases === "function") {
-            const dbs = await window.indexedDB.databases();
+            const dbs = await withTimeout(window.indexedDB.databases(), 1_000, []);
             for (const info of dbs) {
               if (info?.name) dbNames.add(info.name);
             }
           }
         } catch {
-          // `indexedDB.databases()` is unsupported in some older browsers; `"apiset-pro"` is still deleted.
+          // `indexedDB.databases()` is unsupported in some older browsers.
         }
-        await Promise.allSettled([...dbNames].map((name) => deleteSingleIndexedDb(name)));
-        try {
-          await db.open();
-        } catch {
-          // Re-opened lazily on next Dexie call if needed.
+        dbNames.delete(STUDIO_DB_NAME); // cleared through Dexie above
+        if (wipeVerified) {
+          dbNames.delete(MAIN_DB_NAME);
+        } else {
+          dbNames.add(MAIN_DB_NAME);
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors.
+          }
+        }
+        await withTimeout(
+          Promise.allSettled([...dbNames].map((name) => deleteSingleIndexedDb(name))),
+          1_500,
+          [],
+        );
+        if (!db.isOpen()) {
+          await withTimeout(db.open().then(() => undefined), 1_500, undefined);
         }
       }
 
-      // ۳. Wipe Web Storage completely
+      // ۵. Wipe Web Storage completely (also drops the Supabase session token).
       if (typeof window !== "undefined") {
         try {
           window.localStorage.clear();
@@ -260,33 +340,41 @@ export async function executeSafeSignOut(options?: {
         } catch {
           // Ignore private-mode storage errors.
         }
+        // localStorage.clear() erased the marker; keep it only while the
+        // wipe is unconfirmed so the next boot finishes the job.
+        if (wipeVerified) clearLocalWipePending();
+        else markLocalWipePending();
       }
 
-      // ۴. Reset all in-memory Zustand stores
-      const [
-        { useAuthStore },
-        { useChatsStore },
-        { useProvidersStore },
-        { useRoutersStore },
-        { useUiStore },
-      ] = await Promise.all([
-        import("@/stores/auth"),
-        import("@/stores/chats"),
-        import("@/stores/providers"),
-        import("@/stores/routers"),
-        import("@/stores/ui"),
-      ]);
+      // ۶. Reset all in-memory Zustand stores
+      try {
+        const [
+          { useAuthStore },
+          { useChatsStore },
+          { useProvidersStore },
+          { useRoutersStore },
+          { useUiStore },
+        ] = await Promise.all([
+          import("@/stores/auth"),
+          import("@/stores/chats"),
+          import("@/stores/providers"),
+          import("@/stores/routers"),
+          import("@/stores/ui"),
+        ]);
 
-      useAuthStore.getState().reset();
-      useChatsStore.getState().reset();
-      useProvidersStore.getState().reset();
-      useRoutersStore.getState().reset();
-      const ui = useUiStore.getState();
-      ui.setSelectedArtifactMessageId(null);
-      ui.setMobilePanelOpen(false);
-      ui.setView("chat");
+        useAuthStore.getState().reset();
+        useChatsStore.getState().reset();
+        useProvidersStore.getState().reset();
+        useRoutersStore.getState().reset();
+        const ui = useUiStore.getState();
+        ui.setSelectedArtifactMessageId(null);
+        ui.setMobilePanelOpen(false);
+        ui.setView("chat");
+      } catch {
+        // The reload below re-reads the (now empty) storage regardless.
+      }
 
-      // ۵. Navigate cleanly to the Lobby (`/`)
+      // ۷. Navigate cleanly to the Lobby (`/`)
       if (!options?.skipNavigation && typeof window !== "undefined") {
         navigateToLobby({ replace: true });
         try {
@@ -325,6 +413,7 @@ export async function hydrateUserData(
   // Start encrypted BYOK + account sync in parallel
   void import("@/lib/accountSync")
     .then(async ({ startAccountSync, pullAccountSync, reconcileKeysAfterSync }) => {
+      if (isSigningOut()) return;
       startAccountSync();
       await pullAccountSync().catch(() => undefined);
       await reconcileKeysAfterSync().catch(() => undefined);
@@ -333,6 +422,7 @@ export async function hydrateUserData(
 
   try {
     const cloudRows = await fetchCloudConversations(80);
+    if (isSigningOut()) return;
     if (cloudRows.length > 0) {
       const existingChats = await db.chats.toArray();
       const existingMap = new Map(existingChats.map((c) => [c.id, c]));
@@ -343,7 +433,7 @@ export async function hydrateUserData(
     const routeChatId = parseChatIdFromPath();
     if (routeChatId) {
       const detail = await fetchCloudConversationDetail(routeChatId);
-      if (detail?.conversation) {
+      if (detail?.conversation && !isSigningOut()) {
         const existingChat = await db.chats.get(routeChatId);
         const existingMsgs = await db.messages.where("chatId").equals(routeChatId).toArray();
         const msgMap = new Map(existingMsgs.map((m) => [m.id, m]));

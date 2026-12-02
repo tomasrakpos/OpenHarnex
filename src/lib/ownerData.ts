@@ -34,6 +34,14 @@ import { clearAllData, clearAllMeta, clearAllProviders } from "@/db";
 
 const MARKER_KEY = "openharnex.dataOwner.v1";
 const RETAINS_KEY = "openharnex.guestRetains.v1";
+/**
+ * Durable "a sign-out wipe has not been confirmed yet" flag. Set at the very
+ * start of sign-out and only removed once the local tables were verified
+ * empty. If the sign-out is interrupted (page left mid-way, a hung network
+ * call, a crash), the next boot / sign-in finishes the wipe instead of letting
+ * the next account "adopt" the previous account's chats and providers.
+ */
+const WIPE_PENDING_KEY = "openharnex.wipePending.v1";
 const LOCALSTORAGE_OWNER_KEYS = [
   "openharnex.catalog.v1",
   "openharnex.routers.v1",
@@ -89,6 +97,132 @@ function clearOwnerLocalStorageKeys(): void {
   }
 }
 
+export function markLocalWipePending(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WIPE_PENDING_KEY, "1");
+  } catch {
+    // Private mode can block storage; the in-page wipe still runs.
+  }
+}
+
+export function hasLocalWipePending(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(WIPE_PENDING_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function clearLocalWipePending(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(WIPE_PENDING_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+const STUDIO_DB_NAME = "openharnex-studio";
+const STUDIO_LAST_PROJECT_KEY = "openharnex.studio.lastProject";
+
+/**
+ * Clears Harnex Studio projects/versions/components (their own IndexedDB) with
+ * raw IndexedDB: importing the Studio module would download the Studio engine
+ * chunk on the boot path. Never throws and always settles within `timeoutMs`;
+ * never creates the database when it does not exist yet.
+ */
+export function clearStudioWorkspace(timeoutMs = 1_500): Promise<void> {
+  try {
+    window.localStorage.removeItem(STUDIO_LAST_PROJECT_KEY);
+  } catch {
+    // ignore
+  }
+  const idb = typeof window !== "undefined" ? window.indexedDB : undefined;
+  if (!idb) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    const finish = () => {
+      clearTimeout(timer);
+      done();
+    };
+    const run = () => {
+      try {
+        const request = idb.open(STUDIO_DB_NAME);
+        request.onupgradeneeded = () => {
+          // The database did not exist: abort so we never create an empty one.
+          request.transaction?.abort();
+        };
+        request.onerror = finish;
+        request.onblocked = finish;
+        request.onsuccess = () => {
+          const database = request.result;
+          database.onversionchange = () => database.close();
+          const names = Array.from(database.objectStoreNames);
+          if (names.length === 0) {
+            database.close();
+            finish();
+            return;
+          }
+          try {
+            const tx = database.transaction(names, "readwrite");
+            for (const name of names) tx.objectStore(name).clear();
+            tx.oncomplete = () => {
+              database.close();
+              finish();
+            };
+            tx.onerror = tx.onabort = () => {
+              database.close();
+              finish();
+            };
+          } catch {
+            database.close();
+            finish();
+          }
+        };
+      } catch {
+        finish();
+      }
+    };
+    run();
+  });
+}
+
+async function clearAllLocalTables(): Promise<void> {
+  const { suspendAccountSync } = await import("@/lib/accountSync");
+  suspendAccountSync();
+  await clearAllData();
+  await clearAllProviders();
+  await clearAllMeta();
+  clearOwnerLocalStorageKeys();
+}
+
+/**
+ * Boot-time safety net: finishes a sign-out wipe that did not complete (see
+ * `WIPE_PENDING_KEY`). Must run BEFORE the stores read IndexedDB. Returns
+ * true when a wipe was performed.
+ */
+export async function completePendingLocalWipe(): Promise<boolean> {
+  if (!hasLocalWipePending()) return false;
+  try {
+    await clearAllLocalTables();
+    await clearStudioWorkspace();
+    writeDataOwner(null);
+    writeGuestRetains(null);
+    clearLocalWipePending();
+  } catch {
+    // Keep the marker so the next boot/sign-in retries the wipe.
+  }
+  return true;
+}
+
 export type OwnershipOutcome = "kept" | "adopted" | "wiped";
 
 function adopt(marker: string): OwnershipOutcome {
@@ -102,18 +236,15 @@ function wipeForNewOwner(nextOwner: string): OwnershipOutcome {
   wiping = true;
   void (async () => {
     try {
-      const { suspendAccountSync } = await import("@/lib/accountSync");
-      suspendAccountSync();
-      await clearAllData();
-      await clearAllProviders();
-      await clearAllMeta();
-      clearOwnerLocalStorageKeys();
+      await clearAllLocalTables();
+      clearLocalWipePending();
     } catch {
       // Continue anyway — the marker still moves forward so the new account
       // never silently sees a half-wiped workspace.
     } finally {
       writeDataOwner(nextOwner);
       writeGuestRetains(null);
+      await clearStudioWorkspace();
       // Every in-memory store holds pre-wipe rows; a clean reload re-reads
       // storage (now owned by the new account) instead of leaking.
       window.location.reload();
@@ -153,6 +284,9 @@ export async function wipeBrowserWorkspace(): Promise<void> {
  */
 export function enforceLocalDataOwnership(nextOwner: string | null): OwnershipOutcome {
   if (nextOwner === null || typeof window === "undefined") return "kept";
+  // An earlier sign-out never confirmed its wipe: whatever is still stored
+  // belongs to the PREVIOUS account, so it must not be adopted by anyone.
+  if (hasLocalWipePending()) return wipeForNewOwner(nextOwner);
   const prev = readDataOwner();
   if (prev === nextOwner) return "kept";
 
@@ -197,6 +331,7 @@ export async function performSecureLogout(options?: {
   skipNavigation?: boolean;
   skipFlush?: boolean;
 }): Promise<void> {
+  markLocalWipePending();
   writeDataOwner(null);
   writeGuestRetains(null);
   clearOwnerLocalStorageKeys();

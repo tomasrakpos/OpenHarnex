@@ -1,5 +1,6 @@
 // Local persistence defaults; providers now start empty for every install.
 import { clearAllProviders, db } from "@/db";
+import { runWithoutSyncTracking } from "@/lib/accountSync";
 
 export const PROVIDERS_RESET_FLAG = "providersResetVersion";
 
@@ -44,7 +45,9 @@ async function runResetOnce(): Promise<void> {
     return;
   }
 
-  await clearAllProviders();
+  // Local legacy cleanup only: it must never become provider/model tombstones
+  // that delete the signed-in account's synced providers on other devices.
+  await runWithoutSyncTracking(() => clearAllProviders());
   // The catalog cache can still list the site's server-side models; drop it so
   // no provider-shaped entry survives in the browser.
   try {

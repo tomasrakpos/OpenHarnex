@@ -18,6 +18,11 @@ vi.mock("@/lib/accountSync", () => ({
   resumeAccountSync: vi.fn(),
 }));
 
+const executeSafeSignOut = vi.fn<(options?: unknown) => Promise<void>>(() => Promise.resolve());
+vi.mock("@/lib/authService", () => ({
+  executeSafeSignOut: (options?: unknown) => executeSafeSignOut(options),
+}));
+
 function makeLocalStorage() {
   const map = new Map<string, string>();
   return {
@@ -164,5 +169,62 @@ describe("enforceLocalDataOwnership", () => {
     await flushMicrotasks();
     expect(storage.getItem("openharnex.catalog.v1")).toBeNull();
     expect(storage.getItem("openharnex.routers.v1")).toBeNull();
+  });
+});
+
+describe("interrupted sign-out (wipe-pending marker)", () => {
+  it("performSecureLogout marks the wipe pending before anything else runs", async () => {
+    const { performSecureLogout, hasLocalWipePending } = await loadModule();
+    let pendingWhenSignOutRan = false;
+    executeSafeSignOut.mockImplementationOnce(async () => {
+      pendingWhenSignOutRan = hasLocalWipePending();
+    });
+    await performSecureLogout({ skipNavigation: true });
+    expect(pendingWhenSignOutRan).toBe(true);
+  });
+
+  it("the next account never adopts leftovers of an unfinished sign-out (the reported bug)", async () => {
+    const { enforceLocalDataOwnership, markLocalWipePending, readDataOwner, hasLocalWipePending } =
+      await loadModule();
+    enforceLocalDataOwnership("user-a");
+    // Sign-out of A started (marker cleared) but never finished its wipe.
+    storage.removeItem("openharnex.dataOwner.v1");
+    markLocalWipePending();
+    storage.setItem("openharnex.studio.lastProject", "proj-of-a");
+    expect(enforceLocalDataOwnership("user-b")).toBe("wiped");
+    await flushUntilReload();
+    expect(clearAllData).toHaveBeenCalledTimes(1);
+    expect(clearAllProviders).toHaveBeenCalledTimes(1);
+    expect(storage.getItem("openharnex.studio.lastProject")).toBeNull();
+    expect(readDataOwner()).toBe("user-b");
+    expect(hasLocalWipePending()).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("without a pending wipe, a fresh browser still adopts guest work (unchanged policy)", async () => {
+    const { enforceLocalDataOwnership } = await loadModule();
+    expect(enforceLocalDataOwnership("user-a")).toBe("adopted");
+    expect(clearAllData).not.toHaveBeenCalled();
+  });
+
+  it("completePendingLocalWipe finishes the wipe at boot and clears the marker", async () => {
+    const { completePendingLocalWipe, markLocalWipePending, hasLocalWipePending } = await loadModule();
+    expect(await completePendingLocalWipe()).toBe(false);
+    expect(clearAllData).not.toHaveBeenCalled();
+    markLocalWipePending();
+    storage.setItem("openharnex.dataOwner.v1", "user-a");
+    expect(await completePendingLocalWipe()).toBe(true);
+    expect(clearAllData).toHaveBeenCalledTimes(1);
+    expect(clearAllMeta).toHaveBeenCalledTimes(1);
+    expect(hasLocalWipePending()).toBe(false);
+    expect(storage.getItem("openharnex.dataOwner.v1")).toBeNull();
+  });
+
+  it("keeps the marker when the boot wipe fails so it is retried", async () => {
+    const { completePendingLocalWipe, markLocalWipePending, hasLocalWipePending } = await loadModule();
+    markLocalWipePending();
+    clearAllData.mockRejectedValueOnce(new Error("idb blocked"));
+    await completePendingLocalWipe();
+    expect(hasLocalWipePending()).toBe(true);
   });
 });

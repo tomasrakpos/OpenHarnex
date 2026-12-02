@@ -116,6 +116,13 @@ export interface EngineStats {
 }
 
 const MAX_BLOB_BYTES = 25 * 1024 * 1024;
+/**
+ * One-time full-scan seed key. v2 re-runs the seed once on every device so
+ * rows that never reached the server (e.g. written while `user_sync_records`
+ * did not exist yet, or lost by the old persist race) are uploaded. Runs AFTER
+ * the first pull so remote tombstones / newer remote edits win first.
+ */
+const FULL_SCAN_KEY = "sync.fullScanDone.v2";
 const PULL_OVERLAP_MS = 5 * 60_000;
 const PUSH_DEBOUNCE_MS = 1_500;
 const PERSIST_DEBOUNCE_MS = 400;
@@ -165,7 +172,16 @@ export class SyncEngine {
 
   private dirty = new Map<SyncCollection, Set<string>>();
   private tombstones = new Map<string, { collection: SyncCollection; id: string } & TombstoneMeta>();
-  private suppress = false;
+  /** External suspension (sign-out / wipe). Only `resume()` lifts it. */
+  private suspended = false;
+  /** Nesting depth of engine-internal writes (remote apply, blob fill-in). */
+  private applying = 0;
+  /**
+   * Hard stop used by sign-out / account switch: once halted, in-flight pulls
+   * stop writing remote rows into the (being wiped) local tables and pushes
+   * stop uploading. Only `resume()` (next sign-in) lifts it.
+   */
+  private halted = false;
   private loaded = false;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -181,12 +197,26 @@ export class SyncEngine {
     this.log = deps.log ?? ((message, error) => console.warn(`[account-sync] ${message}`, error ?? ""));
   }
 
-  /** Pause hook side effects while the engine applies remote state locally. */
+  /**
+   * Pause hook side effects while the engine applies remote state locally.
+   * Tracked as a depth counter separate from `suspended`: an in-flight pull
+   * finishing must never lift a suspension that sign-out installed in the
+   * meantime (the old boolean reset let the wipe emit phantom tombstones).
+   */
   private withSuppression<T>(fn: () => Promise<T>): Promise<T> {
-    this.suppress = true;
+    this.applying += 1;
     return fn().finally(() => {
-      this.suppress = false;
+      this.applying -= 1;
     });
+  }
+
+  private get suppressed(): boolean {
+    return this.suspended || this.halted || this.applying > 0;
+  }
+
+  /** Run `fn` without recording sync writes/tombstones (local-only maintenance). */
+  async runUntracked<T>(fn: () => Promise<T>): Promise<T> {
+    return this.withSuppression(fn);
   }
 
   // ------------------------------------------------------------------
@@ -195,7 +225,7 @@ export class SyncEngine {
   // ------------------------------------------------------------------
 
   markLocalWrite(collection: SyncCollection, id: string): void {
-    if (this.suppress) return;
+    if (this.suppressed) return;
     const set = this.dirty.get(collection) ?? new Set<string>();
     set.add(id);
     this.dirty.set(collection, set);
@@ -204,7 +234,7 @@ export class SyncEngine {
   }
 
   markLocalDelete(collection: SyncCollection, id: string, extra?: { serverVaultId?: string }): void {
-    if (this.suppress) return;
+    if (this.suppressed) return;
     // A dirty row that no longer exists is obsolete; the tombstone owns it now.
     this.dirty.get(collection)?.delete(id);
     this.tombstones.set(`${collection}/${id}`, {
@@ -218,15 +248,58 @@ export class SyncEngine {
   }
 
   isSuspended(): boolean {
-    return this.suppress;
+    return this.suspended || this.halted;
+  }
+
+  isHalted(): boolean {
+    return this.halted;
   }
 
   suspend(): void {
-    this.suppress = true;
+    this.suspended = true;
+  }
+
+  /** Stop tracking, pushing and applying pulls until the next `resume()`. */
+  halt(): void {
+    this.suspended = true;
+    this.halted = true;
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer);
+      this.pushTimer = null;
+    }
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.blobDownloadQueue.clear();
   }
 
   resume(): void {
-    this.suppress = false;
+    this.suspended = false;
+    this.halted = false;
+  }
+
+  /**
+   * Bind the persisted queue/cursors to one account. When the meta rows were
+   * written for a DIFFERENT account, they are dropped: account A's pending
+   * writes must never be uploaded as account B, and A's pull cursors must not
+   * make B skip its own records. Returns true when a foreign queue was reset.
+   */
+  async bindOwner(userId: string): Promise<boolean> {
+    const owner = await this.getMeta<string | null>("sync.owner", null);
+    if (owner === userId) return false;
+    let reset = false;
+    if (owner !== null) {
+      reset = true;
+      this.dirty.clear();
+      this.tombstones.clear();
+      const keys = ["sync.dirty", "sync.tombstones", "sync.fullScanDone", FULL_SCAN_KEY, "sync.lastPushAt"];
+      for (const spec of this.specs) keys.push(`sync.lastPull.${spec.name}`);
+      for (const key of keys) await this.deleteMeta(key).catch(() => undefined);
+      this.log("sync queue belonged to another account; dropped it");
+    }
+    await this.putMeta("sync.owner", userId);
+    return reset;
   }
 
   // ------------------------------------------------------------------
@@ -307,7 +380,10 @@ export class SyncEngine {
    */
   async enqueueAllLocal(): Promise<number> {
     await this.loadPersisted();
-    if (await this.getMeta<boolean>("sync.fullScanDone", false)) return 0;
+    if (this.halted) return 0;
+    const userId = await this.remote.getUserId();
+    if (userId) await this.bindOwner(userId);
+    if (await this.getMeta<boolean>(FULL_SCAN_KEY, false)) return 0;
     let count = 0;
     for (const spec of this.specs) {
       const rows = await spec.table.toArray().catch(() => [] as never[]);
@@ -316,7 +392,10 @@ export class SyncEngine {
         count += 1;
       }
     }
-    await this.putMeta("sync.fullScanDone", true);
+    // Persist the queue BEFORE the done-flag: a reload in between must never
+    // leave "scan done" with an empty queue (those rows would never upload).
+    await this.persistDirty();
+    await this.putMeta(FULL_SCAN_KEY, true);
     return count;
   }
 
@@ -332,11 +411,14 @@ export class SyncEngine {
   private async pushInner(): Promise<EngineStats> {
     await this.loadPersisted();
     const stats = emptyStats();
+    if (this.halted) return stats;
     const userId = await this.remote.getUserId();
-    if (!userId) return stats;
+    if (!userId || this.halted) return stats;
+    await this.bindOwner(userId);
 
     // 1) Tombstones first so deletes reach other devices even if row pushes fail.
     for (const [key, tombstone] of [...this.tombstones]) {
+      if (this.halted) return stats;
       try {
         await this.remote.upsertMany([
           {
@@ -368,6 +450,7 @@ export class SyncEngine {
 
     // 2) Dirty rows, collection by collection.
     for (const spec of this.specs) {
+      if (this.halted) return stats;
       const ids = [...(this.dirty.get(spec.name) ?? [])];
       if (ids.length === 0) continue;
       const records: SyncRecord[] = [];
@@ -430,10 +513,13 @@ export class SyncEngine {
   async pull(): Promise<EngineStats> {
     await this.loadPersisted();
     const stats = emptyStats();
+    if (this.halted) return stats;
     const userId = await this.remote.getUserId();
-    if (!userId) return stats;
+    if (!userId || this.halted) return stats;
+    await this.bindOwner(userId);
 
     for (const spec of this.specs) {
+      if (this.halted) return stats;
       const cursor = Number(await this.getMeta<number>(`sync.lastPull.${spec.name}`, 0));
       let records: SyncRecord[];
       try {
@@ -444,6 +530,8 @@ export class SyncEngine {
       }
       let maxSeen = cursor;
       for (const record of records) {
+        // Sign-out started while this page was in flight: stop writing.
+        if (this.halted) return stats;
         maxSeen = Math.max(maxSeen, record.deleted_at ?? record.updated_at);
         const applied = await this.applyRemote(spec, record);
         if (applied) {
@@ -463,6 +551,7 @@ export class SyncEngine {
     const local = await spec.table.get(record.record_id).catch(() => undefined);
     const localTs = local ? spec.updatedAt(local) : -1;
     if (!remoteWins(localTs, record)) return false;
+    if (this.halted) return false;
     return this.withSuppression(async () => {
       if (record.deleted_at != null) {
         if (local) await spec.table.delete(record.record_id);
@@ -691,12 +780,26 @@ export const __testSpecs = { attachmentSpec, messageSpec, chatSpec, folderSpec, 
 /* Production remote (Supabase PostgREST + Storage + /api functions)        */
 /* --------------------------------------------------------------------- */
 
+/**
+ * The signed-in user from the LOCAL session. `auth.getUser()` was called for
+ * every collection and every upsert chunk: each call is a network round trip
+ * that holds the Supabase auth lock, so a dozen of them serialized behind each
+ * other slowed sign-in and could stall `auth.signOut()`. RLS
+ * (`auth.uid() = user_id`) still enforces ownership server-side.
+ */
+async function sessionUserFor(
+  supabase: NonNullable<Awaited<ReturnType<typeof getSupabaseAsync>>>,
+): Promise<{ id: string } | null> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  return session?.user?.id ? { id: session.user.id } : null;
+}
+
 async function selectSinceRemote(collection: SyncCollection, sinceMs: number): Promise<SyncRecord[]> {
   const supabase = await getSupabaseAsync();
   if (!supabase) return [];
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUserFor(supabase);
   if (!user) return [];
   const out: SyncRecord[] = [];
   const pageSize = 1000;
@@ -733,9 +836,7 @@ async function selectSinceRemote(collection: SyncCollection, sinceMs: number): P
 async function upsertManyRemote(records: SyncRecord[]): Promise<void> {
   const supabase = await getSupabaseAsync();
   if (!supabase) throw new Error("Supabase is not configured.");
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUserFor(supabase);
   if (!user) throw new Error("No session.");
   const rows = records.map((record) => ({
     user_id: user.id,
@@ -872,6 +973,19 @@ export function suspendAccountSync(): void {
   getSyncEngine().suspend();
 }
 
+/**
+ * Hard stop for sign-out: no more hook tracking, pushes or pull writes (an
+ * in-flight pull would otherwise re-insert rows after the wipe).
+ */
+export function haltAccountSync(): void {
+  getSyncEngine().halt();
+}
+
+/** Local-only maintenance writes that must not become sync writes/tombstones. */
+export async function runWithoutSyncTracking<T>(fn: () => Promise<T>): Promise<T> {
+  return getSyncEngine().runUntracked(fn);
+}
+
 /** Resume after a local wipe. */
 export function resumeAccountSync(): void {
   getSyncEngine().resume();
@@ -929,10 +1043,12 @@ export function startAccountSync(options: StartAccountSyncOptions = {}): () => v
     }
   };
 
+  // Pull FIRST so remote tombstones and newer remote edits win locally, THEN
+  // seed every surviving local row (guest work, never-uploaded rows) for push.
   void instance
     .loadPersisted()
-    .then(() => instance.enqueueAllLocal())
     .then(() => pullAndNotify())
+    .then(() => instance.enqueueAllLocal())
     .catch((error) => console.warn("[account-sync] initial sync failed", error));
 
   const onVisibility = () => {

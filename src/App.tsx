@@ -15,6 +15,7 @@ import { isLowEndDevice } from "@/lib/device";
 import { parseChatIdFromPath } from "@/lib/urlRouter";
 import { getPerformanceTier, initPerformanceTier } from "@/lib/performanceTier";
 import { startAccountSync, stopAccountSync } from "@/lib/accountSync";
+import { completePendingLocalWipe, enforceLocalDataOwnership } from "@/lib/ownerData";
 import {
   loadAuthPanel,
   loadCommandPalette,
@@ -147,11 +148,19 @@ export default function App() {
   const showRightPanel = useLatched(settings.rightPanelOpen, mobilePanelOpen);
 
   const signedIn = useAuthStore((s) => s.signedIn);
+  const signedInUserId = useAuthStore((s) => s.user?.id ?? null);
   // Account sync: mirror the local workspace to the signed-in account and
   // re-pull on sign-in/focus. Guests stay purely local.
   React.useEffect(() => {
     if (!signedIn) {
       stopAccountSync();
+      return undefined;
+    }
+    // Ownership FIRST: if this browser still holds another account's data (or
+    // an unfinished sign-out wipe), it is wiped + reloaded here and sync must
+    // not start — otherwise the full-scan seed would upload the previous
+    // account's rows into this account.
+    if (signedInUserId && enforceLocalDataOwnership(signedInUserId) === "wiped") {
       return undefined;
     }
     const stop = startAccountSync({
@@ -162,7 +171,7 @@ export default function App() {
       },
     });
     return () => stop();
-  }, [signedIn]);
+  }, [signedIn, signedInUserId]);
   const authGateOpen = useUiStore((s) => s.authGateOpen);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
   // The app opens straight onto the main screen: signing up is a step the
@@ -341,6 +350,9 @@ export default function App() {
 
     const boot = async () => {
       try {
+        // Finish a sign-out wipe that was interrupted (left page / hung
+        // network) before any store reads the previous account's rows.
+        await completePendingLocalWipe().catch(() => false);
         await Promise.all([
           loadSettings(),
           // One-time wipe: every provider is removed and nothing is seeded back,

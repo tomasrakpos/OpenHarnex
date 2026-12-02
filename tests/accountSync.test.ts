@@ -485,3 +485,139 @@ describe("persisted queue survives a reload", () => {
     expect(second.engine.pendingCounts().tombstones).toBe(1);
   });
 });
+
+/* --------------------------------------------------------------------- */
+/* Account isolation (2026-12 report: previous account's data shown to the */
+/* next account; laptop data missing on the phone)                          */
+/* --------------------------------------------------------------------- */
+
+describe("account isolation in the sync engine", () => {
+  it("halt() stops an in-flight pull from re-inserting rows after the sign-out wipe", async () => {
+    const remote = makeRemote();
+    for (let i = 0; i < 5; i += 1) {
+      remote.records.set(`chats/r${i}`, {
+        collection: "chats",
+        record_id: `r${i}`,
+        payload: { id: `r${i}`, updatedAt: 100 + i },
+        updated_at: 100 + i,
+        deleted_at: null,
+      });
+    }
+    // Slow network: the page of records arrives only after sign-out started.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const originalSelect = remote.selectSince.bind(remote);
+    remote.selectSince = async (collection, since) => {
+      const rows = await originalSelect(collection, since);
+      await gate;
+      return rows;
+    };
+    const { engine, chats } = makeEngine({ remote });
+    const pulling = engine.pull();
+    await Promise.resolve();
+    engine.halt(); // sign-out
+    chats.rows.clear(); // the wipe
+    release();
+    await pulling;
+    expect(chats.rows.size).toBe(0);
+  });
+
+  it("a finished pull never lifts a suspension installed meanwhile (no phantom tombstones)", async () => {
+    const remote = makeRemote();
+    remote.records.set("chats/r1", {
+      collection: "chats",
+      record_id: "r1",
+      payload: { id: "r1", updatedAt: 10 },
+      updated_at: 10,
+      deleted_at: null,
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { engine, chats } = makeEngine({ remote });
+    const originalPut = chats.put.bind(chats);
+    chats.put = async (row) => {
+      await gate;
+      return originalPut(row);
+    };
+    const pulling = engine.pull();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    engine.suspend(); // sign-out suspends while applyRemote is mid-write
+    release();
+    await pulling;
+    expect(engine.isSuspended()).toBe(true);
+    engine.markLocalDelete("chats", "r1"); // what the wipe's deleting hook does
+    expect(engine.pendingCounts().tombstones).toBe(0);
+  });
+
+  it("halt() blocks pushes until the next sign-in resumes the engine", async () => {
+    const { engine, chats, remote } = makeEngine();
+    await chats.put({ id: "c1", updatedAt: 5 });
+    engine.markLocalWrite("chats", "c1");
+    engine.halt();
+    await engine.push();
+    expect(remote.upsertCalls).toHaveLength(0);
+    engine.resume();
+    await engine.push();
+    expect(remote.records.has("chats/c1")).toBe(true);
+  });
+
+  it("never uploads account A's pending queue as account B", async () => {
+    const meta = new MemoryMeta();
+    const remote = makeRemote();
+    remote.userId = "user-a";
+    remote.failNextUpsert = true; // A's push failed (e.g. table missing)
+    const first = makeEngine({ meta, remote });
+    await first.chats.put({ id: "a-chat", updatedAt: 5 });
+    first.engine.markLocalWrite("chats", "a-chat");
+    await first.engine.push();
+    expect(first.engine.pendingCounts().dirty).toBe(1);
+
+    // Same browser, account B now (fresh engine = page reload).
+    remote.userId = "user-b";
+    const second = makeEngine({ meta, remote, chats: first.chats });
+    remote.upsertCalls.length = 0;
+    await second.engine.push();
+    expect(remote.upsertCalls).toHaveLength(0);
+    expect(second.engine.pendingCounts().dirty).toBe(0);
+    expect((await meta.get("sync.owner"))?.v).toBe("user-b");
+  });
+
+  it("drops account A's pull cursors so account B receives all of its own records", async () => {
+    const meta = new MemoryMeta();
+    await meta.put({ k: "sync.owner", v: "user-a" });
+    await meta.put({ k: "sync.lastPull.providers", v: 9_999_999_999 });
+    const remote = makeRemote();
+    remote.userId = "user-b";
+    remote.records.set("providers/p-laptop", {
+      collection: "providers",
+      record_id: "p-laptop",
+      payload: { id: "p-laptop", updatedAt: 50 },
+      updated_at: 50,
+      deleted_at: null,
+    });
+    const { engine, providers } = makeEngine({ meta, remote });
+    await engine.pull();
+    expect(providers.rows.has("p-laptop")).toBe(true);
+  });
+
+  it("persists the seeded queue before marking the full scan done (reload-safe)", async () => {
+    const meta = new MemoryMeta();
+    const { engine, chats } = makeEngine({ meta });
+    await chats.put({ id: "legacy-1", createdAt: 3 });
+    await engine.enqueueAllLocal();
+    expect((await meta.get("sync.fullScanDone.v2"))?.v).toBe(true);
+    expect((await meta.get("sync.dirty"))?.v).toEqual({ chats: ["legacy-1"] });
+  });
+
+  it("re-seeds once on devices that completed the old v1 scan (rows that never reached the server)", async () => {
+    const meta = new MemoryMeta();
+    await meta.put({ k: "sync.fullScanDone", v: true });
+    const { engine, chats } = makeEngine({ meta });
+    await chats.put({ id: "never-uploaded", createdAt: 3 });
+    expect(await engine.enqueueAllLocal()).toBe(1);
+  });
+});
