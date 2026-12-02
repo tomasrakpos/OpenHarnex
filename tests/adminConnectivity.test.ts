@@ -253,7 +253,9 @@ describe("admin route guard decisions", () => {
   });
 
   it("AdminApp lazy-loads the dashboard and renders no chrome before auth", () => {
-    const source = fs.readFileSync(path.resolve(process.cwd(), "src/features/admin/AdminApp.tsx"), "utf8");
+    const source = fs
+      .readFileSync(path.resolve(process.cwd(), "src/features/admin/AdminApp.tsx"), "utf8")
+      .replace(/\r\n?/g, "\n");
     // Only a type import of AdminPage: the dashboard chunk is not loaded before auth.
     expect(source).not.toMatch(/import\s+\{[^}]*\bAdminPage\b[^}]*\}\s+from\s+"@\/features\/admin\/AdminPage"/);
     expect(source).toContain('import type { AdminDiagnostics } from "@/features/admin/AdminPage"');
