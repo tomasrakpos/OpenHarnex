@@ -66,6 +66,31 @@ export function resolveMaxSkillTokens(
   return registry.config.defaults.maxTokensPerRequest;
 }
 
+/** Default ceiling for a single skill, in tokens. */
+export const DEFAULT_MAX_TOKENS_PER_SKILL = 4000;
+
+/**
+ * Resolves the per-skill token ceiling (env `SKILL_MAX_TOKENS_PER_SKILL`).
+ *
+ * The request budget alone is not enough: one oversized skill (taste-skill is
+ * ~30 KB) can consume most of the 14k budget and starve the other core skills,
+ * producing exactly the "the model forgot the rules" failure mode the selector
+ * exists to prevent. Capping each document keeps every selected skill present.
+ */
+export function resolveMaxTokensPerSkill(
+  env?: SkillRuntimeEnv,
+  maxTokens?: number
+): number {
+  const envVal = Number(env?.SKILL_MAX_TOKENS_PER_SKILL);
+  const configured =
+    Number.isFinite(envVal) && envVal >= 200 ? Math.floor(envVal) : DEFAULT_MAX_TOKENS_PER_SKILL;
+  // Never let the per-skill cap exceed the whole request budget.
+  if (typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0) {
+    return Math.min(configured, Math.floor(maxTokens));
+  }
+  return configured;
+}
+
 /**
  * Resolves whether to use Mode A ("direct") or Mode B ("tool") for a given
  * provider format and model id, configurable via skills.config.json and env.
@@ -242,6 +267,8 @@ export async function selectSkillsForCategory(
     registry,
   });
 
+  const maxTokensPerSkill = resolveMaxTokensPerSkill(options.env, maxTokens);
+
   const queryText = buildRecentUserQuery(options.messages);
   const queryLower = queryText.toLowerCase();
   const words = tokenizeQuery(queryText);
@@ -379,13 +406,15 @@ export async function selectSkillsForCategory(
     const rawTokens = estimateTokens(loaded.content);
     const nextIsCore = i + 1 < orderedQueue.length && orderedQueue[i + 1].core;
     // If another core skill follows, ensure it keeps at least 32% of budget (up to its estimated need)
-    const maxAllowedForThisCore =
+    const maxAllowedForThisCore = Math.min(
+      maxTokensPerSkill,
       meta.core && nextIsCore && maxTokens >= 1200
         ? Math.max(
             Math.floor(maxTokens * 0.62),
             effectiveRemaining - Math.min(orderedQueue[i + 1].estimatedTokens + 100, Math.floor(maxTokens * 0.38))
           )
-        : effectiveRemaining;
+        : effectiveRemaining
+    );
 
     if (rawTokens <= maxAllowedForThisCore) {
       selected.push({

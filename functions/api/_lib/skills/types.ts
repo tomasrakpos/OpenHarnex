@@ -73,6 +73,8 @@ export interface SkillRuntimeEnv {
   SKILL_CLASSIFIER_API_FORMAT?: string;
   SKILL_CLASSIFIER_TIMEOUT_MS?: string;
   SKILL_MAX_TOKENS?: string;
+  /** Per-skill ceiling so one oversized document cannot starve the rest. */
+  SKILL_MAX_TOKENS_PER_SKILL?: string;
   SKILL_DEFAULT_MODE?: string;
   SKILL_PROVIDER_MODES?: string;
   SKILL_MODEL_MODES?: string;
