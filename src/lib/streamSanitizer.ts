@@ -4,6 +4,8 @@
 // word-count checks) both during live token streaming and on final completion
 // so internal deliberations never reach the user-visible chat message.
 
+import { parseStatusTags } from "@/lib/liveStatus";
+
 const COMPLETE_THOUGHT_TAG_RE =
   /^\s*<(?:think|thinking|thought|scratchpad|internal_thoughts?|internal_monologue)\b[^>]*>[\s\S]*?<\/(?:think|thinking|thought|scratchpad|internal_thoughts?|internal_monologue)\s*>\s*/i;
 
@@ -391,33 +393,49 @@ export interface StreamSafetySanitizer {
   finalize: (finalText?: string) => string;
   /** Raw unsanitized buffer accumulated so far. */
   getRaw: () => string;
+  /** Latest `<status>` the model announced in this stream (hidden from the visible text). */
+  getLiveStatus: () => string | null;
 }
 
 /**
  * Stateful streaming wrapper around `sanitizeScratchpadLeakage` for `chats.ts`.
  * Preserves existing `seedContent` untouched when continuing a message mid-stream.
+ * `<status>…</status>` live-status tags are removed from the visible text
+ * (before scratchpad detection) and exposed through `getLiveStatus()`.
  */
 export function createStreamSafetySanitizer(seedContent = ""): StreamSafetySanitizer {
   const hasSeed = seedContent.length > 0;
   let rawBuffer = seedContent;
+  let liveStatus: string | null = null;
+  const visible = (full: string, streaming: boolean) => {
+    const parsed = parseStatusTags(full, { streaming });
+    if (parsed.status) liveStatus = parsed.status;
+    return parsed.text;
+  };
 
   return {
     push(deltaText = "") {
       if (deltaText) rawBuffer += deltaText;
-      if (hasSeed) return stripTrailingSuggestionScratchpad(rawBuffer);
-      return sanitizeScratchpadLeakage(rawBuffer, { isStreaming: true });
+      const text = visible(rawBuffer, true);
+      if (hasSeed) return stripTrailingSuggestionScratchpad(text);
+      return sanitizeScratchpadLeakage(text, { isStreaming: true });
     },
     reset() {
       rawBuffer = seedContent;
+      liveStatus = null;
     },
     finalize(finalText?: string) {
       const full = finalText && finalText.length >= rawBuffer.length ? finalText : rawBuffer || finalText || "";
       if (!full) return "";
-      if (hasSeed) return stripTrailingSuggestionScratchpad(full);
-      return sanitizeScratchpadLeakage(full, { isStreaming: false });
+      const text = visible(full, false);
+      if (hasSeed) return stripTrailingSuggestionScratchpad(text);
+      return sanitizeScratchpadLeakage(text, { isStreaming: false });
     },
     getRaw() {
       return rawBuffer;
+    },
+    getLiveStatus() {
+      return liveStatus;
     },
   };
 }

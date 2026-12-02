@@ -79,7 +79,7 @@ export function generateActionStatus(
   return fa ? "در حال آماده‌سازی پاسخ…" : "Preparing the answer…";
 }
 
-function stripContextNoise(raw: string): string {
+export function stripContextNoise(raw: string): string {
   if (!raw) return "";
   let s = raw;
   // Remove `=== CURRENT ACTIVE CODE STATE === ... ---` or `[CURRENT CODE STATE] ...` snapshots
@@ -107,6 +107,8 @@ export function extractDynamicStreamStatus(params: {
   streamText?: string;
   lang?: Lang;
   mode?: ActionStatusMode;
+  /** Optional replacement for the step-3 prompt-rule fallback. */
+  fallback?: string;
 }): string {
   const cleanPrompt = stripContextNoise(params.userPrompt);
   const streamText = params.streamText ?? "";
@@ -144,5 +146,6 @@ export function extractDynamicStreamStatus(params: {
   }
 
   // 3. Deterministic fresh derivation from the current turn's prompt
+  if (params.fallback) return params.fallback;
   return generateActionStatus(cleanPrompt || params.userPrompt, fa ? "fa" : "en", params.mode ?? "chat");
 }

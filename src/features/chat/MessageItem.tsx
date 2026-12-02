@@ -28,7 +28,6 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { OpenHarnexModelIcon } from "@/components/Logo";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { MenuFrame } from "@/components/ui/menu-frame";
-import { TextShimmer } from "@/components/ui/text-shimmer";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJellyStretch } from "@/lib/useJellyStretch";
 import { ArtifactCard } from "@/features/chat/ArtifactCard";
@@ -39,7 +38,9 @@ import {
   deriveFallbackFollowUpSuggestions,
   extractFollowUpSuggestions,
 } from "@/lib/followUpSuggestions";
-import { getDynamicStatus, resolveStatusMode } from "@/lib/statusManager";
+import { getStatusPhase, resolveLiveStatus, stripStatusTags } from "@/lib/liveStatus";
+import { resolveStatusMode } from "@/lib/statusManager";
+import { MessageStatusSlot } from "./StreamStatus";
 import { splitChatAndArtifact, looksLikeWebProject } from "@/lib/codefiles";
 import { isTechnicalErrorMessage, localizeError } from "@/lib/errors";
 import { errorHint } from "@/lib/http";
@@ -293,9 +294,11 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
       ? (matchedLocalRouter?.name ?? matchedPublicRouter?.name ?? message.modelDisplayName ?? t("router.badge"))
       : (model?.displayName ?? message.modelDisplayName ?? message.modelId ?? "");
 
-  const content = isStreaming ? streaming?.content ?? "" : message.content;
+  // `<status>` live-status tags are hidden from every human-facing surface
+  // (the sanitizer already strips them; this also covers older/partial rows).
+  const rawContent = isStreaming ? streaming?.content ?? "" : message.content;
+  const content = React.useMemo(() => stripStatusTags(rawContent, { streaming: isStreaming }), [rawContent, isStreaming]);
   const messagesForStatus = useChatsStore((s) => s.messages);
-  const storeStatusMessage = useChatsStore((s) => s.statusMessage);
   const userPrompt = React.useMemo(() => {
     // Walk parentId links (NEVER raw array indices, since IndexedDB arrays can be sorted by id!)
     const byId = new Map(messagesForStatus.map((m) => [m.id, m]));
@@ -322,28 +325,30 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
     prompt: userPrompt,
     previewEnabled: chatPreviewEnabled,
   });
-  const actionStatus = React.useMemo(() => {
-    const liveReasoning = isStreaming ? streaming?.reasoning : undefined;
-    const liveStreamText = isStreaming ? streaming?.content : undefined;
-    if (isStreaming && (liveReasoning || liveStreamText)) {
-      return getDynamicStatus(userPrompt, lang === "fa" ? "fa" : "en", statusMode, {
-        reasoning: liveReasoning,
-        streamText: liveStreamText,
-      });
-    }
-    if (isStreaming && storeStatusMessage.trim()) {
-      return storeStatusMessage;
-    }
-    return getDynamicStatus(userPrompt, lang === "fa" ? "fa" : "en", statusMode);
-  }, [
+  // Two-stage live status: "Thinking…" until the first stream chunk, then the
+  // concrete action (model <status> tag → stream signals → prompt verb/object).
+  const liveStatusTag = isStreaming ? streaming?.liveStatus ?? null : null;
+  const statusPhase = getStatusPhase({
     isStreaming,
-    streaming?.reasoning,
-    streaming?.content,
-    storeStatusMessage,
-    userPrompt,
-    lang,
-    statusMode,
-  ]);
+    content,
+    reasoning: isStreaming ? streaming?.reasoning : undefined,
+    liveStatus: liveStatusTag,
+  });
+  const actionStatus = React.useMemo(
+    () =>
+      statusPhase === "idle"
+        ? ""
+        : resolveLiveStatus({
+            phase: statusPhase,
+            userPrompt,
+            lang: lang === "fa" ? "fa" : "en",
+            mode: statusMode,
+            liveStatus: liveStatusTag,
+            reasoning: streaming?.reasoning || undefined,
+            streamText: content || undefined,
+          }),
+    [statusPhase, userPrompt, lang, statusMode, liveStatusTag, streaming?.reasoning, content],
+  );
   // BYOK transparency chip (spec 8.3): tokens in/out + estimated $ cost.
   const costChip = React.useMemo(() => {
     if (isStreaming) return null;
@@ -594,7 +599,7 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
               ) : null}
             </span>
           ) : null}
-          <span className="text-[10.5px] text-[var(--faint)]">{formatRelativeTime(message.createdAt, lang)}</span>
+          <MessageStatusSlot phase={statusPhase} status={actionStatus} time={formatRelativeTime(message.createdAt, lang)} />
         </div>
 
         {showReasoning && reasoning ? (
@@ -643,10 +648,6 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
           </>
         ) : displayText ? (
           <Markdown content={displayText} streaming={isStreaming} />
-        ) : isStreaming ? (
-          <div className="py-1.5 text-[12.5px] font-medium tracking-[0.01em]">
-            <TextShimmer>{actionStatus}</TextShimmer>
-          </div>
         ) : null}
 
         {errorMessage ? (

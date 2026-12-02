@@ -1364,6 +1364,57 @@ html.studio-open [data-radix-popper-content-wrapper] {
   }
 }
 
+/* ---- Live message status (two-stage: thinking → action) ---- */
+.status-pulse-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+.status-pulse-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  animation: status-pulse-ring 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.status-pulse-dot.is-thinking {
+  animation: status-pulse-breathe 1.2s ease-in-out infinite;
+}
+@keyframes status-pulse-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+@keyframes status-pulse-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+html[data-perf-tier="low"] .status-pulse-dot::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse-dot,
+  .status-pulse-dot::after {
+    animation: none;
+  }
+}
+
 /* ---- Build Result Card (in-chat unified preview artifact card) ---- */
 .brc {
   position: relative;

@@ -127,6 +127,8 @@ export interface StreamingState {
   consumesCredits?: boolean;
   skillId?: SkillId;
   skillSourcesCount?: number;
+  /** Latest `<status>` the model announced this turn (never part of `content`). */
+  liveStatus?: string | null;
 }
 
 interface ChatsState {
@@ -1860,6 +1862,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               ...state.streaming,
               content: sanitizedContent !== undefined ? sanitizedContent : state.streaming.content,
               reasoning: state.streaming.reasoning + (delta.reasoning ?? ""),
+              liveStatus: routerSanitizer.getLiveStatus() ?? state.streaming.liveStatus ?? null,
             },
           };
         });
@@ -2327,6 +2330,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               ...state.streaming,
               content: sanitizedContent !== undefined ? sanitizedContent : state.streaming.content,
               reasoning: state.streaming.reasoning + (delta.reasoning ?? ""),
+              liveStatus: serverSanitizer.getLiveStatus() ?? state.streaming.liveStatus ?? null,
             },
           };
         });
@@ -2496,6 +2500,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             ...state.streaming,
             content: sanitizedContent !== undefined ? sanitizedContent : state.streaming.content,
             reasoning: state.streaming.reasoning + (delta.reasoning ?? ""),
+            liveStatus: byokSanitizer.getLiveStatus() ?? state.streaming.liveStatus ?? null,
           },
         };
       });
