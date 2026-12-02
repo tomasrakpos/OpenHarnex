@@ -1,0 +1,25 @@
+name: chunks
+on:
+  push:
+    paths:
+      - '.github/workflows/chunks.yml'
+permissions:
+  contents: write
+jobs:
+  c:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://openharnex.pages.dev/assets
+          OUT=/tmp/o.md
+          printf '| chunk | live sha256 (16) | local sha256 (16) | match |\n|---|---|---|---|\n' > $OUT
+          declare -A L=( [ThreadComposer-BzeYGu-Z.js]=5a7e803a7781ebe6 [AuthPanel-DFolKdP0.js]=fc0c3b8d37d7c64d [ModelPicker-B8N_Lzke.js]=712ce0da2b42f180 [ui-SzZQJKrC.js]=b9c29da66e85eb7b [vendor-CDncjY7n.js]=dd47daf1236044f5 [db-CuaJ_lt6.js]=661a8a2bbd857380 [index-BUItMcGr.css]=a03a01b0645ac3bd )
+          for f in "${!L[@]}"; do
+            curl -sS -o /tmp/c " $B/$f" || curl -sS -o /tmp/c "$B/$f"
+            H=$(sha256sum /tmp/c | cut -c1-16)
+            echo "| $f | $H | ${L[$f]} | $([ "$H" = "${L[$f]}" ] && echo YES || echo NO) |" >> $OUT
+          done
+          cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
