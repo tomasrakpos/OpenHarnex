@@ -151,8 +151,17 @@ export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthC
       }
     }
     // Ensure a one-time signup grant exists in `user_credits` (idempotent on
-    // `user_id`) and read the authoritative balance.
-    const ensured = await ensureUserCredits(env, profile.id, DEFAULT_SIGNUP_CREDITS, profile.credits);
+    // `user_id`) and read the authoritative balance. Pass the configured
+    // app_settings.default_signup_credits (5.00 by default) so a fresh account
+    // never disagrees with what /api/admin/settings advertises; a failed
+    // settings read must not break /api/session, hence the guarded call.
+    let signupCredits = DEFAULT_SIGNUP_CREDITS;
+    try {
+      signupCredits = extractCreditPolicy(await getSettings(env)).signupCredits;
+    } catch {
+      // Fall back to the product default of 5.
+    }
+    const ensured = await ensureUserCredits(env, profile.id, signupCredits, profile.credits);
     profile = { ...profile, credits: ensured.balance };
   }
 
