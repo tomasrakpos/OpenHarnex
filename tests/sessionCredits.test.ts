@@ -54,13 +54,18 @@ class SessionDb {
   }
 }
 
-function installSupabaseMock(db: SessionDb) {
+function installSupabaseMock(db: SessionDb, options: { rejectToken?: string } = {}) {
   const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
     if (url.startsWith(`${ENV.SUPABASE_URL}/auth/v1/user`)) {
+      // Supabase Auth rejects an unknown/revoked token with 401.
+      const bearer = (new Headers(init?.headers).get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+      if (options.rejectToken && bearer === options.rejectToken) {
+        return json({ message: "invalid JWT" }, 401);
+      }
       return json({ id: USER.id, email: USER.email, user_metadata: { full_name: "New User" } });
     }
 
@@ -134,6 +139,57 @@ async function readSession(response: Response) {
 beforeEach(() => {
   vi.resetModules();
   vi.unstubAllGlobals();
+});
+
+describe("/api/session — auth failures are reported, never dressed up as a balance", () => {
+  it("rejects an invalid token with 401 instead of answering credits: 0", async () => {
+    const db = new SessionDb();
+    installSupabaseMock(db, { rejectToken: "revoked-or-invalid-jwt" });
+    const { handleSession } = await import("../functions/api/_lib/sessionHandlers");
+
+    // The token is verified against Supabase Auth; the mock answers 401 there.
+    const res = await handleSession(sessionRequest("revoked-or-invalid-jwt"), ENV);
+
+    expect(res.status).toBe(401);
+    const payload = (await res.json()) as { error?: { status?: number }; data?: { credits?: number } };
+    // No session body and, critically, no fabricated zero balance.
+    expect(payload.data).toBeUndefined();
+    expect(payload.error?.status).toBe(401);
+    // A rejected token must not create or touch any credit row.
+    expect(db.ledger).toHaveLength(0);
+    expect(db.userCredits.size).toBe(0);
+  });
+
+  it("answers 503 when the project is not configured, not an empty session", async () => {
+    const db = new SessionDb();
+    installSupabaseMock(db);
+    const { handleSession } = await import("../functions/api/_lib/sessionHandlers");
+
+    const res = await handleSession(sessionRequest(), {
+      SUPABASE_URL: ENV.SUPABASE_URL,
+      SUPABASE_ANON_KEY: ENV.SUPABASE_ANON_KEY,
+    });
+
+    expect(res.status).toBe(503);
+    const payload = (await res.json()) as { data?: unknown };
+    expect(payload.data).toBeUndefined();
+  });
+
+  it("returns the canonical ledger balance even when profiles.credits disagrees", async () => {
+    const db = new SessionDb();
+    installSupabaseMock(db);
+    const { handleSession } = await import("../functions/api/_lib/sessionHandlers");
+
+    // First request creates the profile + the 5.00 ledger row.
+    await handleSession(sessionRequest(), ENV);
+    // Simulate a legacy mirror drift: profiles.credits says 0, ledger says 5.
+    db.profiles.get(USER.id)!.credits = 0;
+
+    const data = await readSession(await handleSession(sessionRequest(), ENV));
+    // The session answers from `user_credits`, so a drifted mirror cannot lock
+    // an account that actually has credits.
+    expect(data.credits).toBe(5);
+  });
 });
 
 describe("/api/session — lazy 5-credit bootstrap", () => {
