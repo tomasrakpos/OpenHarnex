@@ -2745,7 +2745,23 @@ function flushOnLeave(): void {
   const state = useChatsStore.getState();
   const streaming = state.streaming;
   if (!streaming) return;
+  // 1. Local: persist the newest partial text so a reload shows it immediately.
   void flushPartialToDexie(useChatsStore.getState, streaming.messageId);
+  // 2. Cloud: mark the row `interrupted` server-side with the same partial text.
+  //    Without this the server row kept `status="streaming"` and no content, so
+  //    a reload (or another device) hydrated an empty bubble and the reply that
+  //    had already been generated was lost. `sendBeacon`/keepalive keeps the
+  //    request alive after the page is gone.
+  const partial = state.messages.find((m) => m.id === streaming.messageId);
+  try {
+    sendCloudInterruptBeacon(streaming.chatId, {
+      messageId: streaming.messageId,
+      content: streaming.content || partial?.content,
+      accessToken: activeStreamAccessToken,
+    });
+  } catch {
+    // Unload-time transport failures are best effort.
+  }
 }
 
 if (typeof window !== "undefined") {
