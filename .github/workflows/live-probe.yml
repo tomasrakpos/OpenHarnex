@@ -1,0 +1,40 @@
+name: live-probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe production (no secrets, no PII)
+        run: |
+          BASE=https://openharnex.pages.dev
+          OUT=/tmp/out.md
+          echo "### Live production probe (no secrets/PII)" > $OUT
+          echo '| check | result |' >> $OUT
+          echo '|---|---|' >> $OUT
+          curl -sS -o /tmp/index.html -D /tmp/index.h -w '%{http_code} %{time_total}' $BASE/ > /tmp/r.txt 2>&1 || true
+          echo "| GET / | $(cat /tmp/r.txt) |" >> $OUT
+          echo "| index headers | $(grep -iE '^(etag|cache-control|cf-cache-status|x-served-by)' /tmp/index.h | tr '\n' ' ' | sed 's/|/ /g') |" >> $OUT
+          echo "| deployed asset refs | $(grep -oE 'assets/[A-Za-z0-9._-]+\.(js|css)' /tmp/index.html | sort -u | tr '\n' ' ') |" >> $OUT
+          echo "| expected asset | index-CS1_0eMF.js (local dist of 02318e9) |" >> $OUT
+          curl -sS -o /tmp/a.js -w '%{http_code}' -H 'Accept: */*' $BASE/assets/index-CS1_0eMF.js > /tmp/r.txt 2>&1 || true
+          echo "| GET index-CS1_0eMF.js | $(cat /tmp/r.txt) bytes=$(stat -c%s /tmp/a.js 2>/dev/null) ctype=$(file -b /tmp/a.js | head -c 40) |" >> $OUT
+          curl -sS -o /tmp/cfg.json -w '%{http_code}' $BASE/api/config > /tmp/r.txt 2>&1 || true
+          echo "| GET /api/config | $(cat /tmp/r.txt) body=$(head -c 120 /tmp/cfg.json | tr '\n' ' ') |" >> $OUT
+          curl -sS -o /tmp/s1.json -w '%{http_code}' $BASE/api/session > /tmp/r.txt 2>&1 || true
+          echo "| GET /api/session (no auth) | $(cat /tmp/r.txt) body=$(head -c 160 /tmp/s1.json | tr '\n' ' ') |" >> $OUT
+          curl -sS -o /tmp/s2.json -w '%{http_code}' -H 'Authorization: Bearer bogus.invalid.token' $BASE/api/session > /tmp/r.txt 2>&1 || true
+          echo "| GET /api/session (bogus token) | $(cat /tmp/r.txt) body=$(head -c 160 /tmp/s2.json | tr '\n' ' ') |" >> $OUT
+          curl -sS -o /tmp/na.js -w '%{http_code}' $BASE/assets/does-not-exist-XYZ.js > /tmp/r.txt 2>&1 || true
+          echo "| GET missing asset | $(cat /tmp/r.txt) bytes=$(stat -c%s /tmp/na.js 2>/dev/null) first=$(head -c 60 /tmp/na.js | tr '\n' ' ') |" >> $OUT
+          curl -sS -o /dev/null -w '%{http_code}' $BASE/api/health > /tmp/r.txt 2>&1 || true
+          echo "| GET /api/health | $(cat /tmp/r.txt) |" >> $OUT
+          echo "---"; cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
