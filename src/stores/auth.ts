@@ -8,6 +8,7 @@ import {
 } from "@/lib/authService";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
 import { enforceLocalDataOwnership, performSecureLogout } from "@/lib/ownerData";
+import { previewMockAuthAllowed } from "@/lib/previewMockAuth";
 
 export const DEFAULT_SIGNUP_CREDITS = 5;
 
@@ -95,7 +96,9 @@ interface DevAccountSnapshot {
 const DEV_ACCOUNT_KEY = "openharnex.devAccount.v1";
 
 function canUseDevInstantAuth(): boolean {
-  return import.meta.env.DEV && !supabaseConfigured();
+  // DEV, or our own preview build (VITE_PREVIEW_MOCK_AUTH=1 on a preview host),
+  // and never when Supabase is configured (i.e. never on the real site).
+  return previewMockAuthAllowed() && !supabaseConfigured();
 }
 
 function readDevAccount(): DevAccountSnapshot | null {
@@ -119,7 +122,7 @@ function readDevAccount(): DevAccountSnapshot | null {
 }
 
 function writeDevAccount(snapshot: DevAccountSnapshot | null): void {
-  if (!import.meta.env.DEV) return;
+  if (!canUseDevInstantAuth()) return;
   try {
     if (snapshot) window.localStorage.setItem(DEV_ACCOUNT_KEY, JSON.stringify(snapshot));
     else window.localStorage.removeItem(DEV_ACCOUNT_KEY);
@@ -680,7 +683,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   },
 
   resetDevCredits: () => {
-    if (!import.meta.env.DEV) return;
+    if (!canUseDevInstantAuth()) return;
     const { devMockSession, user, profile, tokens } = get();
     if (!devMockSession || !profile) return;
     const nextProfile = { ...profile, credits: DEFAULT_SIGNUP_CREDITS };

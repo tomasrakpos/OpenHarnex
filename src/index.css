@@ -1785,3 +1785,25 @@ html[data-perf-tier="low"] .animate-spin {
 html[data-perf-tier="low"] * {
   scroll-behavior: auto !important;
 }
+
+/* Google account-chooser skeleton shown on the sign-in white cover. */
+@keyframes hx-gskel-shimmer {
+  0% { background-position: 180% 0; }
+  100% { background-position: -80% 0; }
+}
+.hx-gskel {
+  background-color: #dfe0e6;
+  background-image: linear-gradient(100deg, rgba(255, 255, 255, 0) 30%, rgba(255, 255, 255, 0.55) 50%, rgba(255, 255, 255, 0) 70%);
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  animation: hx-gskel-shimmer 1.6s ease-in-out infinite;
+}
+.hx-gskel-soft {
+  background-color: #e6e7ec;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hx-gskel {
+    animation: none;
+    background-image: none;
+  }
+}

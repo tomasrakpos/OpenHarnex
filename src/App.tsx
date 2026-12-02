@@ -3,7 +3,7 @@ import * as React from "react";
 import { Toaster, toast } from "sonner";
 import { ChatView } from "@/app/ChatView";
 import { resetProvidersOnce } from "@/db/defaults";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import type { SmokeLoginStage } from "@/components/ui/smoke-login";
 import { PlasmaShaderBackground } from "@/components/ui/plasma-shader-background";
 import { HeaderBlur } from "@/features/layout/HeaderBlur";
@@ -519,19 +519,39 @@ export default function App() {
                 onStageChange={setLoginStage}
               />
             </React.Suspense>
+            {/* Back fades out with the Google glow (same ~1.08s bloom), and the X below takes its place. */}
             <button
               type="button"
               data-slot="auth-back-button"
               onClick={handleAuthBack}
+              aria-hidden={loginStage !== "idle"}
+              tabIndex={loginStage === "idle" ? 0 : -1}
               className={cn(
-                "fixed start-3 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium backdrop-blur transition-all duration-500 focus-visible:outline-2 focus-visible:outline-offset-2",
+                "fixed start-3 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[12px] font-medium text-white/70 backdrop-blur transition-[opacity,filter,transform] ease-[cubic-bezier(0.28,0,0.18,1)] focus-visible:outline-2 focus-visible:outline-offset-2",
                 loginStage === "idle"
-                  ? "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white focus-visible:text-white focus-visible:outline-white/40"
-                  : "border-black/12 bg-black/[0.04] text-neutral-800 shadow-xs hover:bg-black/[0.08] hover:text-black focus-visible:text-black focus-visible:outline-black/35",
+                  ? "duration-300 hover:bg-white/10 hover:text-white focus-visible:text-white focus-visible:outline-white/40"
+                  : "pointer-events-none scale-110 opacity-0 blur-[6px] brightness-[2.5] duration-[1080ms]",
               )}
             >
               <ArrowLeft className="size-3.5 rtl:rotate-180" />
               {t("common.back")}
+            </button>
+            <button
+              type="button"
+              data-slot="auth-close-button"
+              onClick={handleAuthBack}
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              aria-hidden={loginStage === "idle"}
+              tabIndex={loginStage === "idle" ? -1 : 0}
+              className={cn(
+                "fixed start-3 top-[10.5px] z-40 grid size-9 place-items-center rounded-full text-[#1f1f1f] transition-opacity hover:bg-black/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black/35",
+                loginStage === "idle"
+                  ? "pointer-events-none opacity-0 duration-200"
+                  : "opacity-100 delay-500 duration-500",
+              )}
+            >
+              <X className="size-6" strokeWidth={2} />
             </button>
             <button
               type="button"

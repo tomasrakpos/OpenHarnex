@@ -292,8 +292,104 @@ export function SmokeLogin({
           "fixed inset-0 z-30 bg-white",
           showWhiteCover ? "pointer-events-auto" : "pointer-events-none",
         )}
-      />
+      >
+        {showWhiteCover ? <GoogleAccountChooserSkeleton rtl={fa} reduce={Boolean(reduce)} /> : null}
+      </motion.div>
     </>
+  );
+}
+
+/** Number of placeholder account rows in the chooser skeleton. */
+export const GOOGLE_CHOOSER_SKELETON_ROWS = 8;
+
+// Varied bar widths (px) so rows look like real names / emails, like Google's own skeleton.
+const ROW_BARS: ReadonlyArray<readonly [number, number]> = [
+  [86, 158],
+  [104, 158],
+  [96, 151],
+  [79, 151],
+  [79, 144],
+  [84, 143],
+  [86, 141],
+  [92, 152],
+];
+
+/**
+ * Light-gray skeleton of Google's "Choose an account" window (Chrome custom-tab look),
+ * shown on the white cover while the Google sign-in hands off. The real close (X)
+ * button is rendered by the parent (`auth-close-button`, z-40) over the X slot here.
+ */
+export function GoogleAccountChooserSkeleton({ rtl, reduce }: { rtl: boolean; reduce: boolean }) {
+  const appear = (i: number) => ({
+    initial: { opacity: 0, y: reduce ? 0 : 6 },
+    animate: { opacity: 1, y: 0 },
+    transition: {
+      duration: reduce ? 0.15 : 0.42,
+      delay: reduce ? 0 : 0.08 + i * 0.045,
+      ease: [0.22, 1, 0.36, 1] as const,
+    },
+  });
+
+  return (
+    <div
+      dir={rtl ? "rtl" : "ltr"}
+      data-slot="google-account-chooser-skeleton"
+      role="status"
+      aria-live="polite"
+      aria-label={rtl ? "در حال باز کردن انتخاب حساب گوگل" : "Opening Google account chooser"}
+      className="flex h-full w-full flex-col overflow-hidden bg-white"
+    >
+      {/* Browser-tab bar: X slot (start) · URL pill · overflow menu (end) */}
+      <motion.div
+        {...appear(0)}
+        className="flex h-[57px] shrink-0 items-center gap-3 border-b border-[#dadce0] bg-[#f6f7fb] px-3"
+      >
+        <span aria-hidden className="size-9 shrink-0" />
+        <span aria-hidden className="hx-gskel hx-gskel-soft h-[37px] min-w-0 flex-1 rounded-full" />
+        <span aria-hidden className="flex size-9 shrink-0 flex-col items-center justify-center gap-[3px]">
+          <span className="size-[4px] rounded-full bg-[#3c4043]" />
+          <span className="size-[4px] rounded-full bg-[#3c4043]" />
+          <span className="size-[4px] rounded-full bg-[#3c4043]" />
+        </span>
+      </motion.div>
+
+      {/* "Sign in with Google" header row */}
+      <motion.div
+        {...appear(1)}
+        className="flex h-12 shrink-0 items-center gap-3 border-b border-[#dadce0] px-3.5"
+      >
+        <span aria-hidden className="grid size-[26px] shrink-0 place-items-center">
+          <GoogleIcon className="size-[24px] opacity-25 grayscale" />
+        </span>
+        <span aria-hidden className="hx-gskel h-3 w-[136px] rounded-full" />
+      </motion.div>
+
+      <div className="mx-auto flex w-full max-w-[560px] min-h-0 flex-1 flex-col">
+        {/* Title + subtitle */}
+        <motion.div {...appear(2)} className="flex shrink-0 flex-col items-center px-6 pb-9 pt-[58px]">
+          <span aria-hidden className="hx-gskel h-[33px] w-[250px] max-w-[72%] rounded-[10px]" />
+          <span aria-hidden className="hx-gskel hx-gskel-soft mt-4 h-4 w-[312px] max-w-[90%] rounded-full" />
+        </motion.div>
+
+        {/* Account rows */}
+        <ul aria-hidden className="min-h-0 flex-1 overflow-hidden px-6">
+          {ROW_BARS.slice(0, GOOGLE_CHOOSER_SKELETON_ROWS).map(([top, bottom], i) => (
+            <motion.li
+              key={i}
+              {...appear(3 + i)}
+              data-slot="google-chooser-skeleton-row"
+              className="flex h-[66px] items-center gap-2.5 border-b border-[#e3e3e8] last:border-b-0"
+            >
+              <span className="hx-gskel size-[34px] shrink-0 rounded-full" />
+              <span className="flex min-w-0 flex-col items-start gap-2.5">
+                <span className="hx-gskel h-[13px] rounded-full" style={{ width: top }} />
+                <span className="hx-gskel hx-gskel-soft h-[11px] max-w-[60vw] rounded-full" style={{ width: bottom }} />
+              </span>
+            </motion.li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }
 

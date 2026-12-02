@@ -7,6 +7,7 @@
     "dev": "vite",
     "skills:sync": "node scripts/sync-skills-index.mjs",
     "build": "node scripts/sync-skills-index.mjs && tsc -b && vite build",
+    "build:preview": "node scripts/sync-skills-index.mjs && tsc -b && VITE_PREVIEW_MOCK_AUTH=1 vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
