@@ -1,6 +1,6 @@
 // Shared server logic authHandlers; update API callers when changing its contract.
 import { getSettings, type AuthEnv } from "./auth";
-import { supabaseUrl } from "./supabase";
+import { supabasePublicKey, supabaseUrl } from "./supabase";
 import { clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin, apiHeaders } from "../security";
 
 export type AuthRouteEnv = AuthEnv & { SUPABASE_ANON_KEY?: string };
@@ -14,10 +14,10 @@ function validPassword(value: string): boolean {
 }
 
 async function callAuth(env: AuthRouteEnv, path: string, body: unknown): Promise<Response> {
-  const anon = (env.SUPABASE_ANON_KEY ?? "").trim();
+  const apiKey = supabasePublicKey(env);
   return fetch(`${supabaseUrl(env)}/auth/v1/${path}`, {
     method: "POST",
-    headers: { apikey: anon, "Content-Type": "application/json" },
+    headers: { apikey: apiKey, "Content-Type": "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
   });
@@ -131,7 +131,7 @@ export async function handlePasswordReset(request: Request, env: AuthRouteEnv): 
       "Retry-After": String(ipLimit.retryAfter),
     });
   }
-  if (!supabaseUrl(env) || !(env.SUPABASE_ANON_KEY ?? "").trim()) {
+  if (!supabaseUrl(env) || !supabasePublicKey(env)) {
     return jsonError(request, env, 503, "Accounts are not configured on this server.", "cloud_disabled");
   }
   const parsed = await readJsonBody(request);
