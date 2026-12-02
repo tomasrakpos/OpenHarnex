@@ -1,4 +1,4 @@
-name: chunks2
+name: chunks2b
 on:
   push:
     paths:
@@ -12,20 +12,23 @@ jobs:
     steps:
       - run: |
           B=https://openharnex.pages.dev/assets
-          FILES="AdminApp-UoP4by46.js AuthPanel-DFolKdP0.js CapabilityChips-CTaSBeYh.js ChatSettingsDialog-CTFO1yqR.js CommandPalette-DybKTIus.js GlassIntro-CRvDqpRa.js Logo3D-DCIYH1Yw.js MessageItem-C-EwFotM.css MessageItem-CEPZsLSX.js ModelPicker-B8N_Lzke.js ProviderWizard-C3FFTljM.js ProvidersPage-7e68eXSB.css ProvidersPage-BBV6EvEy.js RightPanel-BQ6WSTOG.js SearchDialog-DfStFoSa.js SettingsDialog-CFx30cdr.js StudioWorkspace-CgRYv7nP.js ThreadComposer-BzeYGu-Z.js core-CCr0HmHi.js db-CuaJ_lt6.js dist-B4IpFy1D.js javascript-wDzz0qaB.js markdown-Cvjx9yec.js pdf-DwFNQ7fH.js previewHtml-DVUWZtuJ.js purify.es-DQ1PFpVK.js ui-SzZQJKrC.js vendor-CDncjY7n.js index-BUItMcGr.css"
+          FILES="AuthPanel-DFolKdP0.js ThreadComposer-BzeYGu-Z.js ModelPicker-B8N_Lzke.js RightPanel-BQ6WSTOG.js StudioWorkspace-CgRYv7nP.js SettingsDialog-CFx30cdr.js ProvidersPage-BBV6EvEy.js ProviderWizard-C3FFTljM.js core-CCr0HmHi.js purify.es-DQ1PFpVK.js AdminApp-UoP4by46.js CommandPalette-DybKTIus.js GlassIntro-CRvDqpRa.js MessageItem-CEPZsLSX.js SearchDialog-DfStFoSa.js"
           OUT=/tmp/o.md
-          echo "| file | status | bytes | looks_like_html |" > $OUT
+          echo "| file | prod status/size | f55c2e45 status/size |" > $OUT
           echo "|---|---|---|---|"
-          BAD=0
+          A_OK=0; B_OK=0
           for f in $FILES; do
-            CODE=$(curl -sS -o /tmp/c -w '%{http_code}' "$B/$f")
-            SZ=$(stat -c%s /tmp/c)
-            HTML=$(head -c 20 /tmp/c | grep -c '<!doctype html>' || true)
-            echo "| $f | $CODE | $SZ | $HTML |" >> $OUT
-            [ "$HTML" = "1" ] && BAD=$((BAD+1))
+            A=$(curl -sS -o /tmp/a -w '%{http_code}' "https://openharnex.pages.dev/assets/$f"); AS=$(stat -c%s /tmp/a)
+            B=$(curl -sS -o /tmp/b -w '%{http_code}' "https://f55c2e45.openharnex.pages.dev/assets/$f"); BS=$(stat -c%s /tmp/b)
+            [ "$AS" -gt 6000 ] && A_OK=$((A_OK+1)); [ "$BS" -gt 6000 ] && B_OK=$((B_OK+1))
+            echo "| $f | $A / $AS | $B / $BS |" >> $OUT
           done
           echo "" >> $OUT
-          echo "**HTML-fallback (broken) chunks: $BAD**" >> $OUT
+          echo "**present on prod: $A_OK/15 — present on f55c2e45: $B_OK/15**" >> $OUT
+          echo "" >> $OUT
+          echo "- prod index entry: $(curl -sS https://openharnex.pages.dev/ | grep -oE 'assets/index-[A-Za-z0-9._-]+[.]js' | head -1)" >> $OUT
+          echo "- f55c2e45 index entry: $(curl -sS https://f55c2e45.openharnex.pages.dev/ | grep -oE 'assets/index-[A-Za-z0-9._-]+[.]js' | head -1)" >> $OUT
+          echo "- prod missing-asset probe: $(curl -sS -o /dev/null -w '%{http_code}' https://openharnex.pages.dev/assets/definitely-missing-zzz.js)" >> $OUT
           cat $OUT
           gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
         env:
