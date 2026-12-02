@@ -2,7 +2,7 @@
 // Never returns secrets, versions of dependencies, or configuration values;
 // only booleans and coarse status strings.
 import { apiHeaders, type SecurityEnv } from "../security";
-import { supabaseConfigured, supabaseUrl, type SupabaseEnv } from "./supabase";
+import { supabaseConfigured, supabasePublicKey, supabaseUrl, type SupabaseEnv } from "./supabase";
 
 export type HealthEnv = SecurityEnv &
   SupabaseEnv & {
@@ -16,12 +16,12 @@ type CheckStatus = "ok" | "degraded" | "unconfigured";
 
 async function probeSupabase(env: HealthEnv): Promise<CheckStatus> {
   if (!supabaseConfigured(env)) return "unconfigured";
-  const anon = (env.SUPABASE_ANON_KEY ?? "").trim();
+  const apiKey = supabasePublicKey(env);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
     const res = await fetch(`${supabaseUrl(env)}/auth/v1/health`, {
-      headers: anon ? { apikey: anon } : {},
+      headers: apiKey ? { apikey: apiKey } : {},
       cache: "no-store",
       signal: controller.signal,
     });
