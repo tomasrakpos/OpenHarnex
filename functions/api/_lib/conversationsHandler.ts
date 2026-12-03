@@ -16,8 +16,10 @@
  */
 
 import { resolveAuth, type AuthEnv } from "./auth";
+import type { HandlerContext } from "./background";
 import { eq, sbFetch, sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from "../security";
+import { enforceRateLimit } from "./rateLimit";
 
 export type ConversationsEnv = AuthEnv & SupabaseEnv;
 
@@ -161,6 +163,7 @@ export async function messageIdInOtherConversation(
 export async function handleConversations(
   request: Request,
   env: ConversationsEnv,
+  ctx: HandlerContext = {},
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
@@ -172,12 +175,16 @@ export async function handleConversations(
     return jsonError(request, env, 503, "Cloud database is not configured on this server.", "cloud_disabled");
   }
 
-  const limitCheck = rateLimit("conversations", clientIp(request), 180, 60_000);
-  if (!limitCheck.ok) {
-    return jsonError(request, env, 429, "Too many requests. Please slow down.", "rate_limited", {
-      "Retry-After": String(limitCheck.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "conversations",
+    clientIp(request, env),
+    180,
+    60_000,
+    "Too many requests. Please slow down.",
+  );
+  if (limited) return limited;
 
   // Query-token fallback is accepted ONLY for the sendBeacon interrupt route
   // (navigator.sendBeacon cannot attach an Authorization header). Every other
@@ -198,7 +205,7 @@ export async function handleConversations(
     });
   }
 
-  const auth = await resolveAuth(effectiveRequest, env);
+  const auth = await resolveAuth(effectiveRequest, env, ctx);
   if (!auth) return jsonError(request, env, 401, "Sign in to access conversations.");
   if (auth.profile.status !== "active") {
     return jsonError(request, env, 403, "This account is blocked.", "account_blocked");

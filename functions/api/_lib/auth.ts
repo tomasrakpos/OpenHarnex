@@ -1,4 +1,5 @@
 // Shared server logic auth; update API callers when changing its contract.
+import { runInBackground, type HandlerContext } from "./background";
 import { jsonError } from "../security";
 import type { SecurityEnv } from "../security";
 import { DEFAULT_SIGNUP_CREDITS, ensureUserCredits, extractCreditPolicy } from "./credits";
@@ -74,7 +75,11 @@ export function toSessionProfile(profile: ProfileRow, isAdmin: boolean): Session
  * Authenticate the bearer token, create/refresh the profile, and resolve the
  * admin flag on the server. The browser never supplies its own role.
  */
-export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthContext | null> {
+export async function resolveAuth(
+  request: Request,
+  env: AuthEnv,
+  ctx?: HandlerContext,
+): Promise<AuthContext | null> {
   if (!supabaseConfigured(env)) return null;
   const user = await verifyAccessToken(request, env);
   if (!user) return null;
@@ -139,15 +144,29 @@ export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthC
       const patch: Record<string, unknown> = {};
       if (stale) patch.last_seen_at = new Date().toISOString();
       if (needsRole) patch.role = "admin";
-      try {
-        const updated = await sbJson<ProfileRow[]>(env, `profiles?id=${eq(user.id)}`, {
-          method: "PATCH",
-          headers: { Prefer: "return=representation" },
-          body: JSON.stringify(patch),
-        });
-        profile = updated[0] ?? profile;
-      } catch {
-        // A failed activity touch must not block the request.
+      if (needsRole) {
+        // A role change must be visible to the request that triggered it.
+        try {
+          const updated = await sbJson<ProfileRow[]>(env, `profiles?id=${eq(user.id)}`, {
+            method: "PATCH",
+            headers: { Prefer: "return=representation" },
+            body: JSON.stringify(patch),
+          });
+          profile = updated[0] ?? profile;
+        } catch {
+          // A failed role/activity write must not block the request.
+        }
+      } else {
+        // Pure activity touch: best-effort, and never in front of the response.
+        // Without waitUntil the edge runtime cancels it when the handler returns.
+        runInBackground(
+          ctx,
+          sbJson(env, `profiles?id=${eq(user.id)}`, {
+            method: "PATCH",
+            headers: { Prefer: "return=minimal" },
+            body: JSON.stringify(patch),
+          }),
+        );
       }
     }
     // Ensure a one-time signup grant exists in `user_credits` (idempotent on
@@ -172,8 +191,9 @@ export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthC
 export async function requireAdmin(
   request: Request,
   env: AuthEnv,
+  ctx?: HandlerContext,
 ): Promise<{ context: AuthContext } | { response: Response }> {
-  const context = await resolveAuth(request, env);
+  const context = await resolveAuth(request, env, ctx);
   if (!context) return { response: authError(request, env, 401, "Sign in to continue.") };
   if (!context.isAdmin) return { response: authError(request, env, 403, "Admin access required.") };
   if (context.profile.status !== "active") {

@@ -336,6 +336,9 @@ function PreviewPane() {
   const [savingManual, setSavingManual] = React.useState(false);
   const [copiedStyle, setCopiedStyle] = React.useState<ElementStylePatch | null>(null);
   const pendingCaptureIdRef = React.useRef<string | null>(null);
+  // Timestamp until which another TRIGGER_AI_FIX from the preview is ignored.
+  const aiFixCooldownUntilRef = React.useRef(0);
+  const AI_FIX_COOLDOWN_MS = 20_000;
   const pendingExportIdRef = React.useRef<string | null>(null);
   const captureSeqRef = React.useRef(0);
   const pendingPatchRef = React.useRef<ElementStylePatch | null>(null);
@@ -503,16 +506,29 @@ function PreviewPane() {
       const raw = event.data as Record<string, unknown> | null | undefined;
       if (!raw || typeof raw !== "object") return;
 
+      // Everything below is an instruction from the live preview frame: console
+      // lines, Studio edits, the watchdog handshake, and the one-click "fix
+      // this error" button that sends a paid AI request. Only the frame this
+      // panel mounted may send them. A message from any other window (a site
+      // that window.open()ed the app, a popup the sandboxed preview opened,
+      // another tab) is dropped before it reaches the chat or the Studio state.
+      const frame = iframeRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+
       // Phase 4.2: Watchdog handshake from preview iframe
       if (raw.__ohPreview === true && raw.type === "PREVIEW_READY") {
-        if (!iframeRef.current || event.source === iframeRef.current.contentWindow) {
-          markIframeReady();
-        }
+        markIframeReady();
         return;
       }
 
       // Phase 4.1: One-click AI Auto-Fix from #error-boundary inside preview iframe
       if (raw.type === "TRIGGER_AI_FIX") {
+        // The preview runs model-written code, which can post this message
+        // itself. An auto-fix spends credits (or the user's own key), so allow
+        // at most one per cooldown instead of letting a loop drain the balance.
+        const now = Date.now();
+        if (now < aiFixCooldownUntilRef.current) return;
+        aiFixCooldownUntilRef.current = now + AI_FIX_COOLDOWN_MS;
         const errMsg = typeof raw.error === "string" ? raw.error.trim().slice(0, 2400) : "Unknown runtime error";
         const langNow = useSettingsStore.getState().settings.lang;
         const fixPrompt =
@@ -525,9 +541,7 @@ function PreviewPane() {
       }
 
       if (raw.__apiset === true) {
-        if (!iframeRef.current || event.source === iframeRef.current.contentWindow) {
-          markIframeReady();
-        }
+        markIframeReady();
         const logData = raw as { __apiset: true; type?: string; args?: unknown[] };
         const type = (logData.type === "warn" || logData.type === "error" || logData.type === "info" || logData.type === "debug"
           ? logData.type
@@ -547,7 +561,6 @@ function PreviewPane() {
       }
 
       if (raw.__ohStudio !== true) return;
-      if (iframeRef.current && event.source !== iframeRef.current.contentWindow) return;
       markIframeReady();
       const data = raw as unknown as StudioFromIframeMessage;
 

@@ -1,6 +1,7 @@
 // Shared server logic modelsHandler; update API callers when changing its contract.
 import { sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
-import { apiHeaders, jsonError, rateLimit, clientIp, rejectedOrigin, type SecurityEnv } from "../security";
+import { apiHeaders, jsonError, clientIp, rejectedOrigin, type SecurityEnv } from "../security";
+import { enforceRateLimit } from "./rateLimit";
 
 export type ModelsEnv = SupabaseEnv & SecurityEnv;
 
@@ -36,12 +37,8 @@ export async function handleModels(request: Request, env: ModelsEnv = {}): Promi
   }
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
 
-  const limit = rateLimit("models", clientIp(request), 120, 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many requests.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(request, env, "models", clientIp(request, env), 120, 60_000, "Too many requests.");
+  if (limited) return limited;
 
   let rows: CatalogRow[] = [];
   if (!supabaseConfigured(env)) {

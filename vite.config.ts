@@ -260,16 +260,47 @@ function apiMiddleware(env: ServerEnv): Plugin {
  * The file holds preview API keys in plain text. It only exists while
  * `vite dev` is running, is never part of a build, and is meant for local
  * testing only.
+ *
+ * Because the dev server can be reached from the network (container previews,
+ * LAN testing), the store is locked down:
+ *   - loopback callers only, unless `DEV_ADMIN_STORE_REMOTE=true` is set;
+ *   - browser requests must be same-origin (`Sec-Fetch-Site`), which stops a
+ *     page the developer happens to have open from reading or overwriting it;
+ *   - the Host header must pass Vite's `allowedHosts` check (see below), which
+ *     is what defeats DNS rebinding against 127.0.0.1.
  */
-function devAdminStore(): Plugin {
+function devAdminStore(env: Record<string, string>): Plugin {
   const dir = path.resolve(__dirname, ".dev-admin");
   const file = path.join(dir, "state.json");
+  const allowRemote = (env.DEV_ADMIN_STORE_REMOTE ?? "").trim().toLowerCase() === "true";
 
   const install = (server: { middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void } }) => {
     server.middlewares.use((req, res, next) => {
       const requestPath = (req.url ?? "").split("?")[0] ?? "";
       if (requestPath !== "/api/dev-admin/state") {
         next();
+        return;
+      }
+      const remoteAddress = req.socket.remoteAddress ?? "";
+      const isLoopback =
+        remoteAddress === "127.0.0.1" ||
+        remoteAddress === "::1" ||
+        remoteAddress === "::ffff:127.0.0.1";
+      const fetchSite = String(req.headers["sec-fetch-site"] ?? "").toLowerCase();
+      const browserCrossOrigin = fetchSite === "cross-site" || fetchSite === "same-site";
+      if ((!isLoopback && !allowRemote) || browserCrossOrigin) {
+        res.statusCode = 403;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        res.end(
+          JSON.stringify({
+            error: {
+              message:
+                "The dev admin store is limited to same-origin requests from this machine. " +
+                "Set DEV_ADMIN_STORE_REMOTE=true to allow remote access.",
+            },
+          }),
+        );
         return;
       }
       void (async () => {
@@ -350,6 +381,11 @@ function devAdminStore(): Plugin {
 export default defineConfig(({ mode }) => {
   // Third argument "" loads every variable, including server-only secrets.
   const env = loadEnv(mode, process.cwd(), "");
+  const devHost = (env.DEV_HOST ?? "").trim() || "127.0.0.1";
+  const devAllowedHosts = (env.DEV_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   const buildSourcemap: boolean | "hidden" =
     env.BUILD_SOURCEMAP === "true" ? true : env.BUILD_SOURCEMAP === "hidden" ? "hidden" : false;
   const serverEnv: ServerEnv = {
@@ -455,10 +491,17 @@ export default defineConfig(({ mode }) => {
         Boolean((env.SUPABASE_URL ?? "").trim() && (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()),
       ),
     },
-    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss(), lucideDirectImports(), barrelDirectImports("three-stdlib", "index.js")],
+    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(env), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss(), lucideDirectImports(), barrelDirectImports("three-stdlib", "index.js")],
     server: {
-      host: "0.0.0.0",
-      allowedHosts: true,
+      // Loopback by default: the dev server carries every secret from .env and
+      // an unauthenticated admin preview store. Set DEV_HOST=0.0.0.0 to expose
+      // it (container previews, phone testing on the LAN).
+      host: devHost,
+      // Vite always accepts IP-address and localhost hosts. Named hosts (a
+      // tunnel or preview domain) must be listed in DEV_ALLOWED_HOSTS, e.g.
+      // DEV_ALLOWED_HOSTS=".e2b.app,preview.example.com". `true` would accept
+      // any Host header and make DNS rebinding against the dev server trivial.
+      allowedHosts: devAllowedHosts,
       warmup: {
         // Pre-transform primary routes and lazy dialogs right when dev starts
         // so first click on Providers, Settings, Wizard, or /admin never stalls.

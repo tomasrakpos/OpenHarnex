@@ -7,6 +7,14 @@
 
 export interface SecurityEnv {
   ALLOWED_ORIGIN?: string;
+  /**
+   * Set to `true`/`1` when the deployment sits behind a reverse proxy that
+   * rewrites `x-real-ip` / `x-forwarded-for` (nginx, Caddy, Fly, a container
+   * runtime…). Only then are those headers trusted for rate-limit bucketing.
+   */
+  TRUST_PROXY?: string;
+  /** Set automatically by Vercel (`VERCEL=1`); enables its edge-provided client IP header. */
+  VERCEL?: string;
 }
 
 /** Request headers the browser may send through the same-origin endpoints. */
@@ -132,22 +140,61 @@ export function jsonError(
   });
 }
 
+/** Loose IPv4/IPv6 shape check: keeps spoofed junk out of the bucket keys. */
+function normalizeAddress(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  return /^[0-9a-fA-F:.]{3,64}$/.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+/** Last address of a comma-separated forwarding chain (the hop the edge observed). */
+function lastAddress(header: string | null): string | null {
+  if (!header) return null;
+  const parts = header.split(",");
+  return normalizeAddress(parts[parts.length - 1]);
+}
+
+function truthy(value: string | undefined): boolean {
+  const normalized = (value ?? "").trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes";
+}
+
 /**
  * Client address for rate limiting.
  *
- * Cloudflare always sets `cf-connecting-ip` at the edge and strips any
- * client-supplied value, so it is the only header we trust. `x-real-ip` and
- * friends are trivially spoofable by clients and are deliberately ignored.
- * When the header is missing (local dev, non-Cloudflare runtimes) every caller
- * shares a single fixed bucket; the in-memory limiter is only a cheap abuse
- * guard anyway.
+ * Only headers the hosting edge is known to overwrite are trusted:
+ *   1. Cloudflare sets `cf-connecting-ip` and strips any client-supplied value.
+ *   2. Vercel sets `x-vercel-forwarded-for`; it is honoured only when the
+ *      runtime marks itself with `VERCEL=1` so that a client cannot inject the
+ *      header against a Cloudflare or self-hosted deployment.
+ *   3. `x-real-ip` / `x-forwarded-for` are spoofable and are read only when
+ *      `TRUST_PROXY` is enabled for deployments behind a trusted proxy.
  *
- * Production note: isolate memory is per-colo and short lived. For a hard
- * global limit, front the routes with Cloudflare Rate Limiting rules or back
- * `rateLimit` with a Durable Object / KV counter keyed by `clientIp()`.
+ * When nothing can be trusted (local dev, an unrecognised runtime) every caller
+ * shares the single `unknown-client` bucket. That used to be the case on
+ * Vercel too, which turned every per-IP limit into a site-wide one.
+ *
+ * Production note: isolate memory is per-colo and short lived. `enforceRateLimit`
+ * (functions/api/_lib/rateLimit.ts) can back the limiter with a shared Supabase
+ * counter; Cloudflare Rate Limiting rules are the other option.
  */
-export function clientIp(request: Request): string {
-  return request.headers.get("cf-connecting-ip")?.trim() || "unknown-client";
+export function clientIp(request: Request, env: SecurityEnv = {}): string {
+  const cloudflare = normalizeAddress(request.headers.get("cf-connecting-ip"));
+  if (cloudflare) return cloudflare;
+
+  if (truthy(env.VERCEL)) {
+    const vercel = lastAddress(request.headers.get("x-vercel-forwarded-for"));
+    if (vercel) return vercel;
+  }
+
+  if (truthy(env.TRUST_PROXY)) {
+    const real = normalizeAddress(request.headers.get("x-real-ip"));
+    if (real) return real;
+    const forwarded = lastAddress(request.headers.get("x-forwarded-for"));
+    if (forwarded) return forwarded;
+  }
+
+  return "unknown-client";
 }
 
 interface Bucket {

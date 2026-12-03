@@ -61,7 +61,9 @@ import {
   SupabaseRequestError,
 } from "./supabase";
 import { validateProviderBaseUrl, normalizeProviderBaseUrl, type ProviderFormat } from "./urlGuard";
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from "../security";
+import { checkRateLimit } from "./rateLimit";
+import { runInBackground, type HandlerContext } from "./background";
 import { sanitizeExtraHeaders } from "./extraHeaders";
 
 export type AdminEnv = AuthEnv &
@@ -480,12 +482,19 @@ async function removeKey(request: Request, env: AdminEnv, providerId: string, ke
 const VERIFY_LIMIT = 20;
 const VERIFY_WINDOW_MS = 60_000;
 
-async function verifyProvider(request: Request, env: AdminEnv): Promise<Response> {
+async function verifyProvider(request: Request, env: AdminEnv, ctx: HandlerContext = {}): Promise<Response> {
   // Verification makes the server perform outbound requests with a caller-
   // supplied URL and key, so it is the most abusable admin endpoint. Cap it per
   // IP independently of the login limit (an already-authenticated panel could
   // otherwise be driven into scanning or hammering upstreams for free).
-  const limit = rateLimit("admin-provider-verify", clientIp(request), VERIFY_LIMIT, VERIFY_WINDOW_MS);
+  const limit = await checkRateLimit(
+    request,
+    env,
+    "admin-provider-verify",
+    clientIp(request, env),
+    VERIFY_LIMIT,
+    VERIFY_WINDOW_MS,
+  );
   if (!limit.ok) {
     return jsonError(request, env, 429, `Too many verification attempts. Try again in ${limit.retryAfter}s.`, "rate_limited", {
       "Retry-After": String(limit.retryAfter),
@@ -593,7 +602,7 @@ async function verifyProvider(request: Request, env: AdminEnv): Promise<Response
     } catch {
       // Pre-0011 schema without the health columns — badge just won't persist.
     }
-    void logAdminAudit(env, {
+    runInBackground(ctx, logAdminAudit(env, {
       scope: "provider.verify",
       level: health.status === "offline" ? "error" : health.status === "degraded" ? "warn" : "info",
       providerId: existing.id,
@@ -606,7 +615,7 @@ async function verifyProvider(request: Request, env: AdminEnv): Promise<Response
         keyStatus: keyHealth.status,
         httpStatus: keyHealth.httpStatus ?? null,
       },
-    });
+    }));
   }
 
   return json(request, env, {
@@ -645,6 +654,7 @@ async function fetchUpstreamModels(
   env: AdminEnv,
   provider: ProviderRow,
   keys: Awaited<ReturnType<typeof listProviderKeys>>,
+  ctx: HandlerContext = {},
 ): Promise<{ ok: true; models: UpstreamModel[] } | { ok: false; message: string }> {
   const format = provider.api_format ?? "openai";
   const base = normalizeProviderBaseUrl(provider.base_url, format);
@@ -664,6 +674,7 @@ async function fetchUpstreamModels(
       },
     }),
     (line) => console.warn(`[admin-test] ${line}`),
+    { ctx },
   );
   if (!outcome.response) return { ok: false, message: outcome.failure?.message ?? "The provider did not respond." };
 
@@ -698,7 +709,12 @@ async function fetchUpstreamModels(
   return { ok: true, models };
 }
 
-async function runProviderTest(request: Request, env: AdminEnv, providerId: string): Promise<Response> {
+async function runProviderTest(
+  request: Request,
+  env: AdminEnv,
+  providerId: string,
+  ctx: HandlerContext = {},
+): Promise<Response> {
   const provider = await getProvider(env, providerId);
   if (!provider) return jsonError(request, env, 404, "Provider not found.");
   const keys = await listProviderKeys(env, providerId);
@@ -738,7 +754,7 @@ async function runProviderTest(request: Request, env: AdminEnv, providerId: stri
 
   // Fallback to legacy fetchUpstreamModels if decryption wasn't possible in tests
   if (!inspection) {
-    const listing = await fetchUpstreamModels(env, provider, usable);
+    const listing = await fetchUpstreamModels(env, provider, usable, ctx);
     if (!listing.ok) return jsonError(request, env, 502, listing.message, "test_failed");
     const fallbackModels = listing.models.slice(0, MAX_DISCOVERED_MODELS).map((entry) => ({
       id: entry.id,
@@ -1890,6 +1906,7 @@ async function diagnostics(request: Request, env: AdminEnv, authMode: string): P
 async function adminGate(
   request: Request,
   env: AdminEnv,
+  ctx: HandlerContext = {},
 ): Promise<{ authMode: string } | { response: Response }> {
   const token = request.headers.get("x-admin-key");
   if (token) {
@@ -1897,7 +1914,7 @@ async function adminGate(
     return { response: jsonError(request, env, 401, "The admin session expired. Sign in again.", "admin_token_invalid") };
   }
 
-  const gate = await requireAdmin(request, env);
+  const gate = await requireAdmin(request, env, ctx);
   if ("response" in gate) {
     // With no Supabase project, explain the password door instead of a bare 401.
     if (!supabaseConfigured(env) && (env.ADMIN_PASSWORD ?? "").trim()) {
@@ -1910,7 +1927,7 @@ async function adminGate(
   return { authMode: "session" };
 }
 
-export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise<Response> {
+export async function handleAdmin(request: Request, env: AdminEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
@@ -1930,14 +1947,14 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise
     return handleAdminLogin(request, env);
   }
 
-  const gate = await adminGate(request, env);
+  const gate = await adminGate(request, env, ctx);
   if ("response" in gate) return gate.response;
 
   try {
     const [first, id, third, fourth] = parts;
 
     if (first === "providers" && id === "verify" && !third && method === "POST") {
-      return await verifyProvider(request, env);
+      return await verifyProvider(request, env, ctx);
     }
 
     if (first === "diagnostics" && method === "GET") {
@@ -1983,7 +2000,7 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise
         if (method === "DELETE") return await removeKey(request, env, id, fourth);
       }
       if (id && third === "test" && method === "POST") {
-        return await runProviderTest(request, env, id);
+        return await runProviderTest(request, env, id, ctx);
       }
       if (id && third === "models" && !fourth && method === "GET") {
         const models = await sbJson<CatalogRow[]>(

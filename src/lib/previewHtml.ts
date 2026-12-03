@@ -56,6 +56,7 @@ const CONSOLE_SNIPPET = `<script>
     },ms);
   });
   window.addEventListener("message",function(ev){
+    if(!ev||ev.source!==window.parent)return;
     if(ev&&ev.data&&ev.data.__ohPreviewPing===true&&(document.readyState!=="loading"||hasRenderedDom())){
       notifyReady();
     }

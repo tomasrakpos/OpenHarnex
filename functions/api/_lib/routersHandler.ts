@@ -22,10 +22,12 @@
  */
 
 import { resolveAuth, type AuthEnv } from "./auth";
+import type { HandlerContext } from "./background";
 import type { ProviderRow } from "./providerKeys";
 import { broadcastCatalogChange, eq, sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
 import type { UserModelRow, UserProviderRow } from "./userProviders";
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from "../security";
+import { enforceRateLimit } from "./rateLimit";
 import {
   filterFreeEligibleModels,
   normalizeModelPricing,
@@ -674,19 +676,23 @@ export async function deleteAdminRouter(
 /* Public & User Router Endpoint (`/api/routers` & `/api/routers/:id`)        */
 /* -------------------------------------------------------------------------- */
 
-export async function handleRouters(request: Request, env: RoutersEnv = {}): Promise<Response> {
+export async function handleRouters(request: Request, env: RoutersEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
   }
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
 
-  const limit = rateLimit("routers", clientIp(request), 120, 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many requests.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "routers",
+    clientIp(request, env),
+    120,
+    60_000,
+    "Too many requests.",
+  );
+  if (limited) return limited;
 
   const url = new URL(request.url);
   const parts = url.pathname
@@ -704,7 +710,7 @@ export async function handleRouters(request: Request, env: RoutersEnv = {}): Pro
     return jsonError(request, env, 503, "Routers require server database configuration.");
   }
 
-  const auth = await resolveAuth(request, env);
+  const auth = await resolveAuth(request, env, ctx);
 
   // GET /api/routers -> public routers + authenticated user's own routers
   if (method === "GET" && !routerId) {

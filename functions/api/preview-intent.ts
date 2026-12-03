@@ -10,7 +10,8 @@ import {
   type SkillChatMessage,
   type SkillRuntimeEnv,
 } from "./_lib/skills";
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin, type SecurityEnv } from "./security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin, type SecurityEnv } from "./security";
+import { enforceRateLimit } from "./_lib/rateLimit";
 import { supabaseConfigured, verifyAccessToken, type SupabaseEnv } from "./_lib/supabase";
 
 export type PreviewIntentEnv = SecurityEnv & SkillRuntimeEnv & SupabaseEnv;
@@ -54,12 +55,8 @@ export async function handlePreviewIntent(request: Request, env: PreviewIntentEn
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
   if (request.method !== "POST") return jsonError(request, env, 405, "Method not allowed.");
 
-  const ipLimit = rateLimit("preview-intent", clientIp(request), 60, 60_000);
-  if (!ipLimit.ok) {
-    return jsonError(request, env, 429, "Too many requests.", "rate_limited", {
-      "Retry-After": String(ipLimit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(request, env, "preview-intent", clientIp(request, env), 60, 60_000, "Too many requests.");
+  if (limited) return limited;
 
   const parsed = await readJsonBody(request);
   if (!parsed.ok) {

@@ -6,15 +6,8 @@ import { inspectProvider } from "./_lib/providerInspector";
 import { supabaseConfigured, type SupabaseEnv } from "./_lib/supabase";
 import type { ApiFormat } from "./_lib/providerKeys";
 import { sanitizeExtraHeaders } from "./_lib/userProviders";
-import {
-  apiHeaders,
-  clientIp,
-  jsonError,
-  rateLimit,
-  readJsonBody,
-  rejectedOrigin,
-  type SecurityEnv,
-} from "./security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin, type SecurityEnv } from "./security";
+import { enforceRateLimit } from "./_lib/rateLimit";
 
 export type ProviderInspectEnv = SecurityEnv & SupabaseEnv;
 
@@ -42,17 +35,16 @@ export async function handleProviderInspect(
   // Anonymous callers (when accounts are enabled) get a tighter budget than
   // signed-in users: inspection makes outbound requests on the caller's behalf.
   const anonymous = supabaseConfigured(env) && !request.headers.get("authorization");
-  const limit = rateLimit(
+  const limited = await enforceRateLimit(
+    request,
+    env,
     anonymous ? "provider-inspect-anon" : "provider-inspect",
-    clientIp(request),
+    clientIp(request, env),
     anonymous ? 10 : 30,
     60_000,
+    "Too many inspection requests. Please wait a moment.",
   );
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many inspection requests. Please wait a moment.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  if (limited) return limited;
 
   const parsed = await readJsonBody(request);
   if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {

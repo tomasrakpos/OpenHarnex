@@ -1,7 +1,8 @@
 // Shared server logic authHandlers; update API callers when changing its contract.
 import { getSettings, type AuthEnv } from "./auth";
 import { supabasePublicKey, supabaseUrl } from "./supabase";
-import { clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin, apiHeaders } from "../security";
+import { clientIp, jsonError, readJsonBody, rejectedOrigin, apiHeaders } from "../security";
+import { checkRateLimit, enforceRateLimit } from "./rateLimit";
 
 export type AuthRouteEnv = AuthEnv & { SUPABASE_ANON_KEY?: string };
 
@@ -60,12 +61,16 @@ function authPayload(payload: AuthResponse) {
 }
 
 async function handleSignup(request: Request, env: AuthRouteEnv): Promise<Response> {
-  const limit = rateLimit("auth-signup", clientIp(request), 5, 60 * 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many sign-up attempts. Please wait and try again.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "auth-signup",
+    clientIp(request, env),
+    5,
+    60 * 60_000,
+    "Too many sign-up attempts. Please wait and try again.",
+  );
+  if (limited) return limited;
   const settings = await getSettings(env);
   if (!settings.signup_open) {
     return jsonError(request, env, 403, "Registration is currently closed.");
@@ -91,12 +96,16 @@ async function handleSignup(request: Request, env: AuthRouteEnv): Promise<Respon
 }
 
 async function handleLogin(request: Request, env: AuthRouteEnv): Promise<Response> {
-  const limit = rateLimit("auth-login", clientIp(request), 10, 15 * 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many sign-in attempts. Please wait a few minutes.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "auth-login",
+    clientIp(request, env),
+    10,
+    15 * 60_000,
+    "Too many sign-in attempts. Please wait a few minutes.",
+  );
+  if (limited) return limited;
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return jsonError(request, env, 400, "Invalid request body.");
   const value = parsed.value as { email?: unknown; password?: unknown };
@@ -125,12 +134,16 @@ async function handleLogin(request: Request, env: AuthRouteEnv): Promise<Respons
  * `supabase.auth.updateUser({ password })`.
  */
 export async function handlePasswordReset(request: Request, env: AuthRouteEnv): Promise<Response> {
-  const ipLimit = rateLimit("auth-reset", clientIp(request), 5, 60 * 60_000);
-  if (!ipLimit.ok) {
-    return jsonError(request, env, 429, "Too many reset requests. Please wait and try again.", "rate_limited", {
-      "Retry-After": String(ipLimit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "auth-reset",
+    clientIp(request, env),
+    5,
+    60 * 60_000,
+    "Too many reset requests. Please wait and try again.",
+  );
+  if (limited) return limited;
   if (!supabaseUrl(env) || !supabasePublicKey(env)) {
     return jsonError(request, env, 503, "Accounts are not configured on this server.", "cloud_disabled");
   }
@@ -140,7 +153,9 @@ export async function handlePasswordReset(request: Request, env: AuthRouteEnv): 
   const email = typeof value?.email === "string" ? value.email.trim().toLowerCase() : "";
   if (!validEmail(email)) return jsonError(request, env, 400, "Enter a valid email address.");
 
-  const emailLimit = rateLimit("auth-reset-email", email, 3, 60 * 60_000);
+  // Per-address cap on top of the per-IP one. An over-limit address still gets
+  // the generic answer below, so the endpoint never confirms that it exists.
+  const emailLimit = await checkRateLimit(request, env, "auth-reset-email", email, 3, 60 * 60_000);
   if (emailLimit.ok) {
     const redirectTo = `${new URL(request.url).origin}/`;
     try {

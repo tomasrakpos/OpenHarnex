@@ -48,7 +48,9 @@ import {
 } from "./userProviders";
 import { sbJson } from "./supabase";
 import { safeFetch, validateProviderBaseUrl, type ProviderFormat } from "./urlGuard";
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from "../security";
+import { enforceRateLimit } from "./rateLimit";
+import { runInBackground, type HandlerContext } from "./background";
 import {
   executeWithRouterFailover,
   ROUTER_MAX_FAILOVER_ATTEMPTS,
@@ -447,6 +449,7 @@ async function executeByokChat(
   userId: string,
   valid: ValidBody,
   target: ByokTarget,
+  ctx: HandlerContext = {},
 ): Promise<Response> {
   // Re-validate the provider base URL on every call: saved rows may have been
   // edited after the save-time check (raw PostgREST writes, legacy rows).
@@ -559,12 +562,12 @@ async function executeByokChat(
   try {
     upstream = await safeFetch(new URL(upstreamReq.url), upstreamReq.init, { timeoutMs: 45_000 });
   } catch {
-    void recordUsage(env, {
+    runInBackground(ctx, recordUsage(env, {
       ...baseRecord,
       completion_tokens: 0,
       status: "error",
       latency_ms: Date.now() - started,
-    });
+    }));
     return jsonError(request, env, 502, "Could not reach your custom provider. Please retry.", "provider_unreachable");
   }
 
@@ -630,12 +633,12 @@ async function executeByokChat(
   if (!upstream.ok) {
     const errText = await upstream.text().catch(() => "");
     const message = extractUpstreamError(errText) || `Upstream returned HTTP ${upstream.status}.`;
-    void recordUsage(env, {
+    runInBackground(ctx, recordUsage(env, {
       ...baseRecord,
       completion_tokens: 0,
       status: upstream.status >= 500 ? "error" : "rejected",
       latency_ms: Date.now() - started,
-    });
+    }));
     return jsonError(request, env, upstream.status, message, "provider_error");
   }
 
@@ -729,6 +732,7 @@ async function executeRouterChat(
   profile: ProfileRow,
   valid: ValidBody,
   routerId: string,
+  ctx: HandlerContext = {},
 ): Promise<Response> {
   const requestId = parseRequestId(request.headers);
   const resolved = await resolveRouterForChat(env, routerId, profile.id);
@@ -798,6 +802,8 @@ async function executeRouterChat(
               false,
             ),
           ),
+          undefined,
+          { ctx },
         );
         if (!outcome.response) throw new Error("router_classifier_failed");
         const json = await outcome.response.json();
@@ -894,7 +900,7 @@ async function executeRouterChat(
           );
         const outcome = await callWithRotation(env, provider, keys, build, (line) => {
           console.warn(`[server-chat:router] ${line}`);
-        }, { timeoutMs: ROUTER_UPSTREAM_TIMEOUT_MS });
+        }, { timeoutMs: ROUTER_UPSTREAM_TIMEOUT_MS, ctx });
         if (!outcome.response) {
           const failure = outcome.failure ?? { status: 503, message: "Upstream model unavailable." };
           return {
@@ -983,7 +989,7 @@ async function executeRouterChat(
     if (routerReservation) {
       await releaseCreditReservation(env, routerReservation);
     }
-    void logAdminAudit(env, {
+    runInBackground(ctx, logAdminAudit(env, {
       scope: "router.failover_exhausted",
       level: "error",
       routerId: resolved.router.id,
@@ -997,9 +1003,9 @@ async function executeRouterChat(
           error: (attempt.error ?? "").slice(0, 200),
         })),
       },
-    });
+    }));
     const firstMember = resolved.members[0];
-    void recordUsage(env, {
+    runInBackground(ctx, recordUsage(env, {
       user_id: profile.id,
       provider_id: billingSource === "site" ? (firstMember?.providerId ?? null) : null,
       model_id: billingSource === "site" ? (firstMember?.modelId ?? null) : null,
@@ -1011,7 +1017,7 @@ async function executeRouterChat(
       billing_source: billingSource,
       status: (failover.status ?? 502) >= 500 ? "error" : "rejected",
       latency_ms: Date.now() - started,
-    });
+    }));
     const exhaustedStatus = failover.status ?? 503;
     return jsonError(
       request,
@@ -1162,7 +1168,11 @@ async function executeRouterChat(
   });
 }
 
-export async function handleServerChat(request: Request, env: ChatEnv = {}): Promise<Response> {
+export async function handleServerChat(
+  request: Request,
+  env: ChatEnv = {},
+  ctx: HandlerContext = {},
+): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
@@ -1171,26 +1181,34 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
   if (request.method !== "POST") return jsonError(request, env, 405, "Method not allowed.");
   const requestId = parseRequestId(request.headers);
 
-  const ipLimit = rateLimit("server-chat", clientIp(request), 30, 60_000);
-  if (!ipLimit.ok) {
-    return jsonError(request, env, 429, "Too many requests. Please wait a moment.", "rate_limited", {
-      "Retry-After": String(ipLimit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "server-chat",
+    clientIp(request, env),
+    30,
+    60_000,
+    "Too many requests. Please wait a moment.",
+  );
+  if (limited) return limited;
 
-  const auth = await resolveAuth(request, env);
+  const auth = await resolveAuth(request, env, ctx);
   if (!auth) return jsonError(request, env, 401, "Sign in to use this model.");
   if (auth.profile.status !== "active") {
     const info = quotaMessage("blocked");
     return jsonError(request, env, 403, info.message, info.code);
   }
 
-  const userLimit = rateLimit("server-chat-user", auth.profile.id, 60, 60_000);
-  if (!userLimit.ok) {
-    return jsonError(request, env, 429, "Too many requests. Please wait a moment.", "rate_limited", {
-      "Retry-After": String(userLimit.retryAfter),
-    });
-  }
+  const userLimited = await enforceRateLimit(
+    request,
+    env,
+    "server-chat-user",
+    auth.profile.id,
+    60,
+    60_000,
+    "Too many requests. Please wait a moment.",
+  );
+  if (userLimited) return userLimited;
 
   const parsed = await readJsonBody(request);
   if (!parsed.ok) {
@@ -1203,7 +1221,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
   // Path 0: Free Model Router (Round-robin + 3-attempt pre-stream failover)
   // -------------------------------------------------------------------------
   if (valid.routerId) {
-    return executeRouterChat(request, env, auth.profile, valid, valid.routerId);
+    return executeRouterChat(request, env, auth.profile, valid, valid.routerId, ctx);
   }
 
   // -------------------------------------------------------------------------
@@ -1257,7 +1275,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
       upstreamModelId: valid.body.model,
       modelDisplayName: valid.body.model,
       userProviderId: null,
-    });
+    }, ctx);
   }
 
   // -------------------------------------------------------------------------
@@ -1304,7 +1322,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
       upstreamModelId,
       modelDisplayName,
       userProviderId: resolvedProvider.id,
-    });
+    }, ctx);
   }
 
   // -------------------------------------------------------------------------
@@ -1363,7 +1381,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
         upstreamModelId: userMatch.model.upstream_id,
         modelDisplayName: userMatch.model.display_name,
         userProviderId: userMatch.provider.id,
-      });
+      }, ctx);
     }
     // Diagnose whether the model exists and is enabled, yet hasn't passed
     // upstream provider verification (`upstream_verified = false`), so operators
@@ -1454,6 +1472,8 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
                 false,
               ),
             ),
+          undefined,
+          { ctx },
         );
         if (!judgeOutcome.response) throw new Error("catalog_classifier_failed");
         const json = await judgeOutcome.response.json();
@@ -1610,20 +1630,20 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
 
   const outcome = await callWithRotation(env, provider, keys, build, (line) => {
     console.warn(`[server-chat] ${line}`);
-  });
+  }, { ctx });
 
   if (!outcome.response) {
     if (reservation) {
       await releaseCreditReservation(env, reservation);
     }
     const failure = outcome.failure ?? { status: 503, message: "This model is temporarily unavailable." };
-    void recordUsage(env, {
+    runInBackground(ctx, recordUsage(env, {
       ...baseRecord,
       completion_tokens: 0,
       credits_charged: 0,
       status: failure.status >= 500 ? "error" : "rejected",
       latency_ms: Date.now() - started,
-    });
+    }));
     return jsonError(request, env, failure.status, failure.message, "model_unavailable");
   }
 

@@ -1,4 +1,5 @@
 // Shared server logic providerKeys; update API callers when changing its contract.
+import { runInBackground, type HandlerContext } from "./background";
 import { decryptSecret } from "./crypto";
 import { eq, sbJson, type SupabaseEnv } from "./supabase";
 import { scrubSecretText, stripStreamOptions } from "./upstream";
@@ -176,7 +177,7 @@ export async function callWithRotation(
   keys: ProviderKeyRow[],
   build: (apiKey: string) => Promise<{ url: string; init: RequestInit }>,
   log: (line: string) => void = () => undefined,
-  options?: { timeoutMs?: number },
+  options?: { timeoutMs?: number; ctx?: HandlerContext },
 ): Promise<RotationOutcome> {
   const timeoutMs =
     options && Number.isFinite(options.timeoutMs) && (options.timeoutMs as number) > 0
@@ -229,7 +230,7 @@ export async function callWithRotation(
       const reason = isTimeout ? "timeout" : "server";
       const errMsg = isTimeout ? "Request timed out." : "Provider host unreachable.";
       log(`key ${index}: ${reason}`);
-      void markKeyFailure(env, key, reason, errMsg);
+      runInBackground(options?.ctx, markKeyFailure(env, key, reason, errMsg));
       last = {
         status: isTimeout ? 504 : 502,
         message: isTimeout
@@ -258,7 +259,7 @@ export async function callWithRotation(
 
     if (response.ok) {
       // Health bookkeeping must never sit between the user and their answer.
-      void markKeySuccess(env, key.id);
+      runInBackground(options?.ctx, markKeySuccess(env, key.id));
       return { response, keyId: key.id, keyIndex: index, usedKeys: attempts };
     }
 
@@ -269,7 +270,7 @@ export async function callWithRotation(
     }
 
     const reason = cooldownReason(response.status, message);
-    void markKeyFailure(env, key, reason, message);
+    runInBackground(options?.ctx, markKeyFailure(env, key, reason, message));
     log(`key ${index}: ${reason} (HTTP ${response.status})`);
     last = { status: response.status, message };
   }

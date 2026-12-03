@@ -18,7 +18,8 @@
  * mechanism.
  */
 
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, type SecurityEnv } from "../security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, type SecurityEnv } from "../security";
+import { checkRateLimit } from "./rateLimit";
 
 export interface AdminAuthEnv extends SecurityEnv {
   ADMIN_PASSWORD?: string;
@@ -150,7 +151,7 @@ export async function handleAdminLogin(request: Request, env: AdminAuthEnv): Pro
     );
   }
 
-  const limit = rateLimit("admin-login", clientIp(request), LOGIN_LIMIT, LOGIN_WINDOW_MS);
+  const limit = await checkRateLimit(request, env, "admin-login", clientIp(request, env), LOGIN_LIMIT, LOGIN_WINDOW_MS);
   if (!limit.ok) {
     return jsonError(request, env, 429, `Too many attempts. Try again in ${limit.retryAfter}s.`, "rate_limited", {
       "Retry-After": String(limit.retryAfter),
