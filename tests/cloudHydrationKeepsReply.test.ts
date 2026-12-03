@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { cloudDtoToMessage } from "@/lib/cloudDb";
+import { flagInterruptedMessages } from "@/lib/interrupted";
 import type { Message } from "@/lib/types";
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -104,5 +105,48 @@ describe("every final assistant write is mirrored to the cloud", () => {
       if (!window.includes("upsertCloudMessage(")) missing.push(`line ${index + 1}: ${line.trim()}`);
     });
     expect(missing).toEqual([]);
+  });
+});
+
+// Regression — a finished reply must not be relabelled as an interruption.
+//
+// The finished-message objects in three generation paths (two router paths and
+// the BYOK path) never set `status`, so they inherited `"streaming"` from the
+// placeholder they spread. The text, `stats` and the cloud row were all correct,
+// yet the loader saw `status === "streaming"` and stamped `error.interrupted`:
+// the answer stayed on screen with a bogus "قطع شد" line under it.
+describe("a delivered reply is never flagged as interrupted", () => {
+  const delivered: Message = {
+    id: "33333333-3333-4333-8333-333333333333",
+    chatId: "44444444-4444-4444-8444-444444444444",
+    role: "assistant",
+    content: "پاسخ کامل مدل",
+    parentId: null,
+    attachments: [],
+    status: "streaming",
+    stats: { latencyMs: 900, tokensIn: 10, tokensOut: 5, finishReason: "stop" },
+    createdAt: 1,
+  };
+
+  it("promotes a completed body left as `streaming` instead of flagging it", async () => {
+    const [message] = await flagInterruptedMessages([delivered]);
+    expect(message!.status).toBe("completed");
+    expect(message!.error).toBeUndefined();
+  });
+
+  it("still flags an empty streaming placeholder (a real interruption)", async () => {
+    const [message] = await flagInterruptedMessages([{ ...delivered, content: "", stats: undefined }]);
+    expect(message!.status).toBe("interrupted");
+    expect(message!.error?.message).toBe("error.interrupted");
+  });
+
+  it("still flags a body with text but no stats (nothing settled the stream)", async () => {
+    const [message] = await flagInterruptedMessages([{ ...delivered, stats: undefined }]);
+    expect(message!.status).toBe("interrupted");
+  });
+
+  it("never rewrites an in-flight message that is the active stream", async () => {
+    const [message] = await flagInterruptedMessages([{ ...delivered, content: "…", stats: undefined }], delivered.id);
+    expect(message!.status).toBe("streaming");
   });
 });

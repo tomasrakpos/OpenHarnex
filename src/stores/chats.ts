@@ -1928,6 +1928,15 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             ...(result.skillSourcesCount ? { skillSourcesCount: result.skillSourcesCount } : {}),
             content: finalContent,
             reasoning: finalReasoning || undefined,
+            // Never inherit the placeholder's `streaming`: a finished reply left
+            // as `streaming` is exactly what the loader converts into
+            // `error.interrupted` on the next load, so the answer was shown next
+            // to a bogus error.
+            status: controller.signal.aborted
+              ? "interrupted"
+              : finalContent
+                ? "completed"
+                : "error",
             stats: {
               latencyMs: result.latencyMs,
               tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
@@ -2245,6 +2254,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           ...(skillSourcesCount > 0 ? { skillSourcesCount } : {}),
           content: finalContent,
           reasoning: finalReasoning || undefined,
+          status: controller.signal.aborted
+            ? "interrupted"
+            : finalContent
+              ? "completed"
+              : "error",
           stats: {
             latencyMs: result.latencyMs,
             tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
@@ -2690,6 +2704,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
           finishReason: result.finishReason,
         },
+        status: controller.signal.aborted
+          ? "interrupted"
+          : finalContent
+            ? "completed"
+            : "error",
         error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
       };
       await db.messages.put(finished);
