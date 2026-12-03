@@ -250,7 +250,7 @@ color features plus a multi-stop gradient editor.
 
 ### i18n
 
-13 new keys × EN/FA: `preview.studio.{formatLabel, cssVariable, variableHint,
+14 new keys × EN/FA: `preview.studio.{formatLabel, cssVariable, variableHint,
 eyedropper, swatches, tokenPalette, recents, clearRecents, gradStops, addStop,
 removeStop, gradPosition, gradShape, gradCenter}`.
 
