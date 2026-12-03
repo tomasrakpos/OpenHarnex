@@ -13,6 +13,7 @@ const en: Dict = {
 
   "common.save": "Save",
   "common.cancel": "Cancel",
+  "common.confirm": "Confirm",
   "common.close": "Close",
   "common.delete": "Delete",
   "common.edit": "Edit",
@@ -743,6 +744,7 @@ const fa: Dict = {
 
   "common.save": "ذخیره",
   "common.cancel": "انصراف",
+  "common.confirm": "تأیید",
   "common.close": "بستن",
   "common.delete": "حذف",
   "common.edit": "ویرایش",
