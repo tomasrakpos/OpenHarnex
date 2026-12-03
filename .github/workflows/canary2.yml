@@ -12,6 +12,9 @@ jobs:
     steps:
       - run: |
           set -uo pipefail
+          # make sure the report is posted even when a probe step fails
+          exec > /tmp/console.log 2>&1
+          set +e
           B=https://openharnex.pages.dev
           curl -sS $B/ -o /tmp/i.html
           E=$(grep -oE 'assets/index-[A-Za-z0-9._-]+[.]js' /tmp/i.html | head -1)
@@ -49,5 +52,6 @@ print((items[0] or {}).get("id","") if items else "")' 2>/dev/null)
           } > $OUT
           cat $OUT
           gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat $OUT)" > /dev/null
+          tail -40 /tmp/console.log
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
