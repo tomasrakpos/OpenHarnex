@@ -136,6 +136,30 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     await flush();
     expect(store().past.length).toBeLessThan(before);
 
+    // M8: breakpoint keyboard shortcuts (1/2/3) + ViewportBar width feedback.
+    const bar = host.querySelector("[data-studio-viewport-bar]");
+    expect(bar).toBeTruthy();
+    const bpTabs = Array.from(bar!.querySelectorAll('[role="tab"]'));
+    expect(bpTabs).toHaveLength(3);
+    expect(bpTabs[1]!.getAttribute("title")).toContain("768px");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "2", bubbles: true }));
+    });
+    await flush();
+    expect(store().breakpoint).toBe("tablet");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true }));
+    });
+    await flush();
+    expect(store().breakpoint).toBe("mobile");
+    expect(bar!.textContent).toContain("390px");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
+    });
+    await flush();
+    expect(store().breakpoint).toBe("base");
+    expect(bar!.textContent).toContain("1280px");
+
     // Multi-select design panel.
     const kids = store().doc.nodes[rootId]!.children.slice(0, 2);
     await act(async () => {

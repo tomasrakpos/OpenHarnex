@@ -316,3 +316,39 @@ Gates (all executed): `npm run typecheck` clean; `npx vitest run` 943/96;
 Known limitation (documented, not fixed): `hover`-trigger animations do not
 fire on touch devices (`:hover` has no touch equivalent); the editor Play
 button remains the only touch preview.
+
+
+---
+
+## M8 addendum — Responsive polish (inspector overhaul)
+
+The responsive editing core was already in place (ViewportBar breakpoint
+switcher, responsiveOverride scoping, desktop-first cascade, per-breakpoint
+visibility, export media queries via `rangeFor`/`mediaFor`, configurable
+`tabletMax`/`mobileMax`). M8 closed the remaining experience gaps:
+
+1. **`deviceWidth` moved to `canvas/fit.ts`** — it lived in the heavy
+   `Canvas.tsx` React module and was untestable; now a pure helper next to
+   `canvasPad`/`fitZoom` with the same clamping contract:
+   `mobile = min(390, mobileMax)`, `tablet = clamp(mobileMax+1 … 768 by
+   tabletMax)`, `base = max(tabletMax+1, 1280)`. `Canvas.tsx` and
+   `Dialogs.tsx` (PreviewDialog) updated to the `doc.settings` signature.
+2. **Breakpoint keyboard shortcuts** — `1` / `2` / `3` switch desktop /
+   tablet / mobile in `handleShortcut` (guarded by `isEditableTarget`, no
+   modifier needed; digits were previously unused).
+3. **Width feedback** — ViewportBar breakpoint tooltips now read
+   `"<name> · <width>px · <shortcut>"`, plus a live monospace width chip
+   next to the switcher (hidden below `sm` to keep the phone bar compact).
+   PreviewDialog shows the frame width next to the device tabs.
+4. **Tests** — 5 `deviceWidth` unit cases in `tests/studioUi.test.ts`
+   (defaults, narrow tabletMax, narrow mobileMax, wide tabletMax, sanitizer
+   boundaries); DOM smoke drives the real `1/2/3` keydown path and asserts
+   the store breakpoint + width chip (`768px` → `390px` → `1280px`).
+
+Verified unchanged: export cascade order (base rules → tablet media → mobile
+media) matches `cascadeFor`; `applyStudioStyles` override-off semantics
+(write base + clear conflicting child overrides) remain covered by
+`tests/studioEngine.test.ts`.
+
+Gates (all executed): `npm run typecheck` clean; `npx vitest run` 948/96;
+`npx vitest run --config vitest.dom.config.ts` 24/8; `npm run build` ✓ 15.1s.

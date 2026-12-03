@@ -4,7 +4,8 @@ import * as React from "react";
 import { toast } from "sonner";
 import { serializeDocument, updateSettings } from "../engine/document";
 import { exportComponent, exportSite } from "../engine/render";
-import { deviceWidth, sanitizeCustomHtml } from "../canvas/Canvas";
+import { deviceWidth } from "../canvas/fit";
+import { sanitizeCustomHtml } from "../canvas/Canvas";
 import { useStudioT } from "../i18n";
 import { addVersion, listVersions, loadVersion, type VersionRow } from "../state/persistence";
 import { useStudioStore } from "../state/store";
@@ -40,7 +41,7 @@ export function PreviewDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     };
   }, [doc, open]);
   const html = React.useMemo(() => (open ? exportSite(doc, sanitizeCustomHtml).singleFile : ""), [doc, open, nonce, iconsReady]); // eslint-disable-line react-hooks/exhaustive-deps
-  const width = device === "base" ? "100%" : `${deviceWidth(doc, device)}px`;
+  const width = device === "base" ? "100%" : `${deviceWidth(doc.settings, device)}px`;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="hx-theme flex h-[92dvh] w-[min(1400px,calc(100vw-2rem))] max-w-none flex-col gap-3 sm:w-[min(1400px,calc(100vw-2rem))]" aria-describedby={undefined}>
@@ -62,6 +63,11 @@ export function PreviewDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               </TabsTrigger>
             </TabsList>
           </Tabs>
+          {device !== "base" ? (
+            <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
+              {deviceWidth(doc.settings, device)}px
+            </span>
+          ) : null}
           <SmallButton onClick={() => setNonce((n) => n + 1)}>↻</SmallButton>
           <span className="text-[11.5px] text-[var(--muted-foreground)]">{t("studio.preview.note")}</span>
         </div>

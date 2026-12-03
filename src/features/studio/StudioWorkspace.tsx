@@ -61,6 +61,10 @@ function handleShortcut(e: KeyboardEvent, actions: { fit: () => void }): void {
     if (key === "v") return run(() => s.setCanvasTool("select"));
     if (key === "m") return run(() => s.setCanvasTool("move"));
     if (key === "h") return run(() => s.setCanvasTool("pan"));
+    // M8: breakpoint shortcuts — 1 desktop, 2 tablet, 3 mobile.
+    if (key === "1") return run(() => s.setBreakpoint("base"));
+    if (key === "2") return run(() => s.setBreakpoint("tablet"));
+    if (key === "3") return run(() => s.setBreakpoint("mobile"));
   }
   if (s.aiDraft) return; // structural edits are paused while an AI draft is previewed
   if (mod && key === "d") return run(s.duplicateSelection);

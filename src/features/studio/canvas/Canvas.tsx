@@ -20,7 +20,7 @@ import type { StudioDocument } from "../engine/types";
 import { useStudioT } from "../i18n";
 import { applyStudioStyles, useDisplayedDoc, useStudioStore } from "../state/store";
 import { CanvasNode, CanvasRenderContext } from "./CanvasNode";
-import { canvasPad, fitZoom } from "./fit";
+import { canvasPad, deviceWidth, fitZoom } from "./fit";
 import { computeDrop, elementFor, getDragPayload, rectOf, setDragPayload, type DropTarget, type Rect } from "./dnd";
 
 // Allow inline styles in custom HTML but strip url()/expression vectors.
@@ -97,12 +97,6 @@ export interface CanvasContextMenuRequest {
   y: number;
 }
 
-export function deviceWidth(doc: StudioDocument, bp: "base" | "tablet" | "mobile"): number {
-  if (bp === "mobile") return Math.min(390, doc.settings.mobileMax);
-  if (bp === "tablet") return Math.max(doc.settings.mobileMax + 1, Math.min(768, doc.settings.tabletMax));
-  return Math.max(doc.settings.tabletMax + 1, 1280);
-}
-
 export function Canvas({
   onContextMenu,
   onKeyDown,
@@ -128,7 +122,7 @@ export function Canvas({
   const [drop, setDrop] = React.useState<DropTarget | null>(null);
   const [fonts] = React.useState(collectFontFaces);
 
-  const frameW = deviceWidth(doc, breakpoint);
+  const frameW = deviceWidth(doc.settings, breakpoint);
   const viewportMin = Math.max(400, (viewportH - 80) / zoom);
   const frameH = Math.max(viewportMin, contentHeight);
 
