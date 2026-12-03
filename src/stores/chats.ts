@@ -342,7 +342,15 @@ export function resolveTarget(chat: Chat): { provider: Provider; model: AIModel 
 
 export function activeThread(messages: Message[], chat: Chat | null | undefined): Message[] {
   if (!chat) return [];
-  return buildThread(messages, chat.currentLeafId);
+  // `chat.currentLeafId` can be written by several independent actors: the send
+  // path, branch switching, cloud hydration, and the account-sync engine (which
+  // replaces the whole chat row on every pull — every 60s, and on each focus or
+  // visibility change). Any of them can persist a stale leaf that points at the
+  // user's question instead of the reply, and then the finished answer is simply
+  // not in the rendered thread. Deriving the leaf from the message tree means no
+  // stale writer can ever hide a reply again; an intentional branch switch still
+  // works because it parks the leaf on a real terminal node.
+  return buildThread(messages, resumeLeaf(messages, chat.currentLeafId));
 }
 
 /**

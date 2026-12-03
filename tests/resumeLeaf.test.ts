@@ -13,6 +13,7 @@
 // question. `resumeLeaf` now derives the leaf from the tree instead.
 import { describe, expect, it } from "vitest";
 import { buildThread, resumeLeaf } from "@/lib/branching";
+import { activeThread } from "@/stores/chats";
 import type { Message } from "@/lib/types";
 
 const at = (iso: string) => Date.parse(iso);
@@ -110,5 +111,30 @@ describe("hydration does not regress to a shorter local copy", () => {
   it("keeps the previous leaf when the cloud has not received it yet", () => {
     // Local copy already has the reply; the cloud fetch is still missing it.
     expect(resumeLeaf([user], "asst-1")).toBe("asst-1");
+  });
+});
+
+// The render path is the last line of defence. `chat.currentLeafId` can be
+// overwritten by any writer — cloud hydration, the account-sync engine (replaces
+// the whole chat row every 60s, on focus and on visibility change), an older
+// build, or another device. Even with a stale leaf on the chat, the reply must
+// stay rendered.
+describe("activeThread ignores a stale leaf written by another actor", () => {
+  it("renders the reply even when the chat row points at the question", () => {
+    const chat = { id: "chat-1", currentLeafId: "user-1" } as Parameters<typeof activeThread>[1];
+    const thread = activeThread([assistant, user], chat);
+    expect(thread.map((m) => m.id)).toEqual(["user-1", "asst-1"]);
+  });
+
+  it("still honours an intentional branch switch to an older terminal node", () => {
+    const olderReply = msg({
+      id: "asst-0",
+      role: "assistant",
+      content: "old reply",
+      parentId: "user-1",
+      createdAt: at("2026-12-03T15:38:00.000Z"),
+    });
+    const chat = { id: "chat-1", currentLeafId: "asst-0" } as Parameters<typeof activeThread>[1];
+    expect(activeThread([assistant, user, olderReply], chat).map((m) => m.id)).toEqual(["user-1", "asst-0"]);
   });
 });
