@@ -6,6 +6,7 @@
 import { getDef, type RenderContext } from "./registry";
 import { escapeHtml, escapeInlineScript, sanitizeStylesheet } from "./sanitize";
 import { STYLE_STATES } from "./types";
+import { tokensRootCss } from "./tokens";
 import type { Breakpoint, NodeAnimation, StudioDocument, StudioNode, StyleDecl, StyleState } from "./types";
 import { isRaw, isSlot, VOID_TAGS, type VChild, type VNode } from "./vnode";
 
@@ -216,7 +217,8 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
   }
   void forced;
 
-  const parts = [base.join("\n")];
+  const tokenBlock = tokensRootCss(doc);
+  const parts = [tokenBlock, base.join("\n")].filter(Boolean);
   for (const bp of ["tablet", "mobile"] as const) {
     if (media[bp].length) parts.push(`${mediaFor(doc, bp)} {\n${media[bp].join("\n")}\n}`);
   }

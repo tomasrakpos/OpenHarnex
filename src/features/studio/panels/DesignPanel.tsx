@@ -44,6 +44,7 @@ import { IconMediaSection } from "./IconMediaSection";
 import { AccessibilitySection } from "./AccessibilitySection";
 import { StatePicker } from "./StatePicker";
 import { StructureSection } from "./StructureSection";
+import { TokensSection } from "./TokensSection";
 import {
   BoxSides,
   StyleColor,
@@ -155,6 +156,13 @@ export function DesignPanel() {
         <ResponsiveSection node={node} ids={ids} bp={bp} />
         {ids.length === 1 ? <AccessibilitySection node={node} /> : null}
         {ids.length === 1 ? <StructureSection node={node} /> : null}
+        <Section
+          title={t("studio.sec.tokens")}
+          defaultOpen={false}
+          keywords={["tokens", "design tokens", "variables", "theme", "palette", "brand", "design system", "css variables", "colors", "typography scale", "spacing scale"]}
+        >
+          <TokensSection />
+        </Section>
         {ids.length === 1 ? <AdvancedSection node={node} /> : null}
       </StyleCtx.Provider>
     </PropSearchProvider>

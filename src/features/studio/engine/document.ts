@@ -12,6 +12,7 @@ import {
   sanitizeCssValue,
   sanitizeStylesheet,
 } from "./sanitize";
+import { sanitizeTokenList } from "./tokens";
 import {
   BREAKPOINTS,
   STYLE_STATES,
@@ -803,6 +804,10 @@ export function parseDocument(json: string | unknown): StudioDocument {
       if (clean && clean.id === k) ext[k] = clean;
     }
     if (Object.keys(ext).length) doc = { ...doc, externalComponents: ext };
+  }
+  if (Array.isArray(r.tokens)) {
+    const tokens = sanitizeTokenList(r.tokens);
+    if (tokens.length) doc = { ...doc, tokens };
   }
   doc.createdAt = typeof r.createdAt === "number" ? r.createdAt : doc.createdAt;
   return doc;

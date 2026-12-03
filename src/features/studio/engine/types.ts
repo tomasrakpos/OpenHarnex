@@ -154,8 +154,24 @@ export interface StudioDocument {
   nodes: Record<string, StudioNode>;
   settings: DocumentSettings;
   externalComponents?: Record<string, ImportedComponentAsset>;
+  /** Design tokens — emitted as engine-reserved --hs-tok-* CSS variables. */
+  tokens?: DesignToken[];
   createdAt: number;
   updatedAt: number;
+}
+
+export const TOKEN_KINDS = ["color", "fontFamily", "fontSize", "spacing", "radius", "shadow", "border"] as const;
+export type TokenKind = (typeof TOKEN_KINDS)[number];
+
+export interface DesignToken {
+  id: string;
+  /** Human-facing name, e.g. "brand-primary". Drives the CSS variable slug. */
+  name: string;
+  kind: TokenKind;
+  /** Raw CSS value, e.g. "#5a45f2", "16px", "0 4px 12px rgba(0,0,0,.1)". */
+  value: string;
+  /** Engine-reserved variable name, e.g. "--hs-tok-brand-primary". */
+  varName: string;
 }
 
 /** Portable subtree: used for templates, clipboard, saved components and AI inserts. */
