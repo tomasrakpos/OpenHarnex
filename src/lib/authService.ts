@@ -23,6 +23,7 @@ import {
   cloudDtoToMessage,
   fetchCloudConversationDetail,
 } from "@/lib/cloudDb";
+import { resumeLeaf } from "@/lib/branching";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
 import { navigateToLobby, parseChatIdFromPath } from "@/lib/urlRouter";
 
@@ -450,6 +451,12 @@ export async function hydrateUserData(
   if (!options?.force && Date.now() - lastAt < 4_000) return;
   hydratedForUser.set(userId, Date.now());
 
+  // Never rewrite the open conversation while a reply is streaming: the cloud
+  // rows are a step behind, and re-hydrating mid-stream is what made a finished
+  // answer disappear under the user. The next load catches up.
+  const { useChatsStore } = await import("@/stores/chats");
+  if (useChatsStore.getState().streaming) return;
+
   try {
     // The open conversation is the one thing the list-level sync cannot restore:
     // its messages and artifact versions are fetched in full so a reload on a
@@ -462,10 +469,11 @@ export async function hydrateUserData(
         const existingMsgs = await db.messages.where("chatId").equals(routeChatId).toArray();
         const msgMap = new Map(existingMsgs.map((m) => [m.id, m]));
         const hydratedMessages = detail.messages.map((m) => cloudDtoToMessage(m, msgMap.get(m.id)));
-        const lastLeaf =
-          hydratedMessages.length > 0
-            ? hydratedMessages[hydratedMessages.length - 1]!.id
-            : (existingChat?.currentLeafId ?? null);
+        // Pick the leaf from the tree, never from array order: the cloud sorts by
+        // `created_at`, and the assistant row is inserted just before its user
+        // prompt, so the last row is the question — taking it as the leaf hid the
+        // reply that had just been displayed.
+        const lastLeaf = resumeLeaf(hydratedMessages, existingChat?.currentLeafId ?? null);
 
         const chatObj = {
           ...cloudDtoToChat(detail.conversation, existingChat),
@@ -484,8 +492,7 @@ export async function hydrateUserData(
       }
     }
 
-    const [{ useChatsStore }, { useProvidersStore }, { useRoutersStore }] = await Promise.all([
-      import("@/stores/chats"),
+    const [{ useProvidersStore }, { useRoutersStore }] = await Promise.all([
       import("@/stores/providers"),
       import("@/stores/routers"),
     ]);

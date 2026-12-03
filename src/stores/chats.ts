@@ -7,7 +7,7 @@ import {
   listChats,
 } from "@/db";
 import { getProviderKey } from "@/db/vault";
-import { buildThread, deepestLeaf, lastLeaf } from "@/lib/branching";
+import { buildThread, deepestLeaf, lastLeaf, resumeLeaf } from "@/lib/branching";
 import { streamChat } from "@/lib/chatClient";
 import { extractProjectFiles, looksLikeWebProject, mergeProjectFileVersions } from "@/lib/codefiles";
 import { flagInterruptedMessages } from "@/lib/interrupted";
@@ -789,10 +789,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       const cloudDetail = await fetchCloudConversationDetail(routeChatId);
       if (cloudDetail?.conversation) {
         const hydratedMessages = cloudDetail.messages.map((m) => cloudDtoToMessage(m));
-        const leaf =
-          hydratedMessages.length > 0
-            ? hydratedMessages[hydratedMessages.length - 1]!.id
-            : null;
+        const leaf = resumeLeaf(hydratedMessages);
         targetChat = { ...cloudDtoToChat(cloudDetail.conversation), currentLeafId: leaf };
         await db.chats.put(targetChat);
         if (hydratedMessages.length > 0) await db.messages.bulkPut(hydratedMessages);
@@ -1069,10 +1066,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     await db.chats.put(updatedChat);
     // Phase 3: Transition URL from `/` Lobby to `/c/:id` upon sending first message
     navigateToConversation(updatedChat.id);
-    // Phase 1: Mirror conversation + user message + streaming placeholder to PostgreSQL
-    void upsertCloudConversation(updatedChat, activeSkillMode).then(() => {
-      void upsertCloudMessage(updatedChat.id, userMessage, "completed");
-      void upsertCloudMessage(updatedChat.id, assistantMessage, "streaming");
+    // Phase 1: Mirror conversation + user message + streaming placeholder to PostgreSQL.
+    // Order matters: the prompt must be inserted BEFORE the assistant row. The
+    // cloud lists messages by `created_at`, and inserting the assistant first made
+    // it look older than its own question — every reload then resumed the thread
+    // at the question and the finished reply was invisible (see `resumeLeaf`).
+    void upsertCloudConversation(updatedChat, activeSkillMode).then(async () => {
+      await upsertCloudMessage(updatedChat.id, userMessage, "completed");
+      await upsertCloudMessage(updatedChat.id, assistantMessage, "streaming");
     });
 
     const messages = [...get().messages, userMessage, assistantMessage];
