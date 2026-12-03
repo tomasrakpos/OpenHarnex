@@ -40,6 +40,10 @@ import { DASHBOARD_DEFS } from "./catalog/defs-dashboard";
 import { ECOMMERCE_DEFS } from "./catalog/defs-ecommerce";
 import { EFFECTS_DEFS } from "./catalog/defs-effects";
 import { FEEDBACK_DEFS } from "./catalog/defs-feedback";
+import { CONTENT2_DEFS } from "./catalog/defs-content2";
+import { DATAVIZ2_DEFS } from "./catalog/defs-dataviz2";
+import { MKT2_DEFS } from "./catalog/defs-mkt2";
+import { UX2_DEFS } from "./catalog/defs-ux2";
 import { FORMS_DEFS } from "./catalog/defs-forms";
 import { HERO_DEFS } from "./catalog/defs-hero";
 import { LAYOUT_DEFS } from "./catalog/defs-layout";
@@ -2117,6 +2121,10 @@ const defs: ComponentDef[] = [
   ...ECOMMERCE_DEFS,
   ...FEEDBACK_DEFS,
   ...ADVANCED_DEFS,
+  ...CONTENT2_DEFS,
+  ...DATAVIZ2_DEFS,
+  ...UX2_DEFS,
+  ...MKT2_DEFS,
 ];
 
 // Fail fast on duplicate component types — the library counts by unique id,

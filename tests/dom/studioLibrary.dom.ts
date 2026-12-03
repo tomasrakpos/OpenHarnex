@@ -84,11 +84,11 @@ describe("Harnex Studio library panel (jsdom)", () => {
     const leftPanel = host.querySelector("aside")!;
     const canvasFrame = () => host.querySelector("iframe")!;
 
-    // --- Catalog count badge: 162 insertable entries. The engine CATALOG has
-    // exactly 163 (138 components + 25 templates — asserted in studioCatalog
-    // tests); the page root is the 138th component but is not insertable, so
-    // the panel deliberately shows 162. ---
-    expect(leftPanel.textContent ?? "").toContain("162 components");
+    // --- Catalog count badge: 193 insertable entries. The engine CATALOG has
+    // exactly 194 (169 components + 25 templates — asserted in studioCatalog
+    // tests); the page root is one component but is not insertable, so the
+    // panel deliberately shows 193. ---
+    expect(leftPanel.textContent ?? "").toContain("193 components");
 
     // --- Search filters to the "Pricing Card" component. ---
     const search = leftPanel.querySelector<HTMLInputElement>("input")!;

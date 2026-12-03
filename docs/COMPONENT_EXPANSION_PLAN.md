@@ -130,3 +130,65 @@ keyframes. Additions in this change:
 6. Inspector advanced section.
 7. Tests (unit + DOM), typecheck, production build, dev-server smoke.
 8. Commit, push branch, open PR to `main`, merge if permitted.
+
+---
+
+## M5 addendum — component expansion (31 new defs, catalog 138 → 169)
+
+Executed on branch `arena/205d63db-openharnex` as part of the inspector-overhaul task.
+Method: every candidate was checked against the authoritative 138-type list
+(`Object.keys(COMPONENTS)` via a temporary vitest dump — grepping `defs-*.ts` alone
+undercounts, because ~33 defs are declared inline in `registry.ts`). Colliding or
+near-duplicate candidates were dropped and replaced (e.g. the first draft's
+`alert`, `toast`, `checkbox`, `switch`, `stepper`, `rating`, `carousel`, `pagination`,
+`otp-input`, `logo-cloud`, `avatar-group`, `coupon-box`, `dock`, `tab-bar`,
+`image-comparison`, `tag-input`, `tool-step`, `typing-indicator`, `progress-bar`,
+`skeleton-card`, `side-nav`, `breadcrumbs`, `order-summary`, `testimonial-wall`,
+`faq-section`, `newsletter`… all already existed or duplicated an existing type).
+The 31 shipped additions are genuinely new units, not style variants:
+
+**Content & business** (`defs-content2.ts`): article-card, case-study-card,
+changelog-entry, course-card, job-card, event-card.
+
+**Data viz** (`defs-dataviz2.ts`): funnel-chart, heatmap-grid (deterministic from
+seed), gantt-chart (items `start,length`), sparkline (SVG, area-fill option),
+progress-ring (SVG gauge), api-endpoint-list (method badges parsed from the
+endpoint string). The catalog already treats chart types as separate components
+(bar/line/donut), so these follow the same granularity.
+
+**UX / AI / utility** (`defs-ux2.ts`): chat-thread, onboarding-checklist,
+loading-spinner (reuses the `.hs-spin` runtime animation), reading-progress,
+skip-link (a11y), typewriter-text (CSS steps reveal + caret), product-gallery,
+filter-bar, countdown-timer.
+
+**Marketing / commerce / layout** (`defs-mkt2.ts`): bento-grid, device-frame
+(phone/laptop/browser), contact-info-block (label→icon rules), review-summary,
+login-card + newsletter-inline (both hook the export form runtime via
+`data-hs-form`), comparison-table + cta-banner (component gap-fills for concepts
+that previously existed only as section templates — same precedent as hero-split,
+which ships as both component and template), sticky-cta-bar, floating-action.
+
+Runtime extensions in `engine/render.ts`: `.hs-skip-link`, gallery hover/active
+rules, `@keyframes hs-typing` + `hs-caret-blink`; RUNTIME_JS gained three IIFE
+blocks (reading-progress scroll listener, gallery thumbnail switching, live
+countdown). All degrade gracefully on canvas (initial static state, same as
+modal/drawer) and under `prefers-reduced-motion` (the export already neutralizes
+`hs-*` animations).
+
+Positioning note: sticky-cta-bar / floating-action / reading-progress use
+`position:sticky|absolute` on canvas and `fixed` on export, decided by
+`ctx.mode` at render time.
+
+Tests: `tests/studioCatalogM5.test.ts` (27 tests — registration, valid vnode
+trees, insert→serialize→parse round-trips with `checkIntegrity`, export bundle
+hooks, per-component clamping/parsing/sanitization/mode assertions).
+`tests/studioCatalog.test.ts` counts updated to 169 defs / 194 catalog entries;
+`tests/dom/studioLibrary.dom.ts` badge assertion updated 162 → 193 (page root
+remains non-insertable).
+
+Gates (all executed): `npm run typecheck` (tsc -b) clean; `npx vitest run`
+881/94 files; `npx vitest run --config vitest.dom.config.ts` 24/8;
+`npm run build` ✓ 15.3s.
+
+Note: the root `tsconfig.json` is solution-style (`files: []` + references), so a
+bare `tsc --noEmit` checks nothing — always use `npm run typecheck` / `npm run build`.

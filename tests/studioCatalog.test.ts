@@ -35,12 +35,13 @@ describe("studio catalog", () => {
     expect(new Set(ids).size).toBe(ids.length);
     // Displayed count must equal the real number of insertable entries.
     expect(CATALOG.length).toBe(Object.keys(COMPONENTS).length + TEMPLATES.length);
-    // Exact delivery counts: 138 unique component defs + 25 section templates.
-    expect(Object.keys(COMPONENTS)).toHaveLength(138);
-    expect(new Set(Object.keys(COMPONENTS)).size).toBe(138);
+    // Exact delivery counts: 169 unique component defs + 25 section templates
+    // (138 before the M5 expansion, which added 31 genuinely unique comps).
+    expect(Object.keys(COMPONENTS)).toHaveLength(169);
+    expect(new Set(Object.keys(COMPONENTS)).size).toBe(169);
     expect(TEMPLATES).toHaveLength(25);
-    expect(CATALOG).toHaveLength(163);
-    expect(CATALOG.filter((entry) => entry.kind === "component")).toHaveLength(138);
+    expect(CATALOG).toHaveLength(194);
+    expect(CATALOG.filter((entry) => entry.kind === "component")).toHaveLength(169);
     expect(CATALOG.filter((entry) => entry.kind === "template")).toHaveLength(25);
   });
 

@@ -441,6 +441,15 @@ img, video { max-width: 100%; }
 .hs-shimmer-text { display: inline-block; font-weight: 800; letter-spacing: -0.02em; background: linear-gradient(100deg, #5a45f2 20%, #0e9bab 40%, #f59e0b 60%, #5a45f2 80%); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hs-shimmer-text 3.2s linear infinite; }
 @keyframes hs-shimmer-text { to { background-position: 200% center; } }
 .hs-gradient-text { display: inline-block; font-weight: 800; letter-spacing: -0.02em; -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* ---- M5 expansion runtime classes ---- */
+.hs-skip-link { position: absolute; left: -9999px; top: 12px; z-index: 9999; padding: 10px 18px; border-radius: 10px; background: #0b1020; color: #fff; font-weight: 600; text-decoration: none; }
+.hs-skip-link:focus { left: 12px; }
+.hs-gallery-thumbs img { transition: transform 150ms ease; }
+.hs-gallery-thumbs button:hover img { transform: translateY(-2px); }
+.hs-gallery-thumb.is-active { outline: 2px solid #5a45f2; outline-offset: 2px; }
+@keyframes hs-typing { from { width: 0; } }
+@keyframes hs-caret-blink { 50% { border-color: transparent; } }
 `.trim();
 }
 
@@ -554,6 +563,52 @@ export const RUNTIME_JS = `(function () {
       msg.textContent = form.getAttribute("data-hs-success") || "Thanks!";
       form.replaceWith(msg);
     });
+  });
+  // ---- M5: reading progress bar ----
+  var rpBar = document.querySelector("[data-hs-reading-progress]");
+  if (rpBar) {
+    var rpUpdate = function () {
+      var scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      var pct = scrollable > 0 ? Math.min(100, Math.max(0, (window.scrollY / scrollable) * 100)) : 0;
+      rpBar.style.width = pct + "%";
+    };
+    window.addEventListener("scroll", rpUpdate, { passive: true });
+    rpUpdate();
+  }
+  // ---- M5: product gallery thumbnails ----
+  document.querySelectorAll("[data-hs-gallery]").forEach(function (gallery) {
+    var main = gallery.querySelector("[data-hs-gallery-main]");
+    var thumbs = gallery.querySelectorAll("[data-hs-gallery-thumb]");
+    thumbs.forEach(function (thumb) {
+      thumb.addEventListener("click", function () {
+        var src = thumb.getAttribute("data-src");
+        if (main && src) main.setAttribute("src", src);
+        thumbs.forEach(function (other) { other.classList.remove("is-active"); });
+        thumb.classList.add("is-active");
+      });
+    });
+  });
+  // ---- M5: countdown timer ----
+  document.querySelectorAll("[data-hs-countdown]").forEach(function (root) {
+    var target = Date.parse(root.getAttribute("data-hs-countdown") || "");
+    if (!isFinite(target)) return;
+    var cells = {
+      days: root.querySelector('[data-hs-cd="days"]'),
+      hours: root.querySelector('[data-hs-cd="hours"]'),
+      mins: root.querySelector('[data-hs-cd="mins"]'),
+      secs: root.querySelector('[data-hs-cd="secs"]')
+    };
+    var pad = function (n) { return n < 10 ? "0" + n : String(n); };
+    var tick = function () {
+      var left = Math.max(0, target - Date.now());
+      var total = Math.floor(left / 1000);
+      if (cells.days) cells.days.textContent = pad(Math.floor(total / 86400));
+      if (cells.hours) cells.hours.textContent = pad(Math.floor((total % 86400) / 3600));
+      if (cells.mins) cells.mins.textContent = pad(Math.floor((total % 3600) / 60));
+      if (cells.secs) cells.secs.textContent = pad(total % 60);
+    };
+    tick();
+    setInterval(tick, 1000);
   });
 })();`;
 
