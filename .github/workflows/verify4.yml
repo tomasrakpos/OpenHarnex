@@ -27,6 +27,9 @@ jobs:
           echo "| bundle has profileLoading flag | $(grep -c 'profileLoading' /tmp/app.js || true) |" >> $OUT
           echo "| bundle has data-credits-state | $(grep -c 'data-credits-state' /tmp/app.js || true) |" >> $OUT
           echo "| bundle has data-auth-state | $(grep -c 'data-auth-state' /tmp/app.js || true) |" >> $OUT
+          # the vanishing-reply fixes: tree-derived leaf + explicit finished status
+          echo "| bundle resolves leaf from tree (Set(...parentId)) | $(grep -c 'Set(.*parentId' /tmp/app.js || true) |" >> $OUT
+          echo "| bundle has interrupted-guard | $(grep -c 'error.interrupted' /tmp/app.js || true) |" >> $OUT
           sed -i 's/|/¦/g' $OUT; cat $OUT
           gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(sed -i 's/|/¦/g' $OUT; cat $OUT)" > /dev/null
         env:
