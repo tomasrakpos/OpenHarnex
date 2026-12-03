@@ -18,6 +18,7 @@ import {
   wrapNodes,
 } from "../src/features/studio/engine/document";
 import { applyAiPatch, extractJson, parseAiPatch } from "../src/features/studio/engine/aiPatch";
+import { applyStudioStyles } from "../src/features/studio/state/store";
 import { canAccept, COMPONENTS, TEMPLATES } from "../src/features/studio/engine/registry";
 import { exportComponent, exportSite, generateNodeCss } from "../src/features/studio/engine/render";
 import { parseDeclarations, sanitizeCssValue, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
@@ -287,5 +288,27 @@ describe("studio sanitizers", () => {
     const parsed = parseDeclarations("color: red; behavior: url(x); padding: 4px 8px; bad");
     expect(parsed.styles).toEqual({ color: "red", padding: "4px 8px" });
     expect(parsed.rejected).toHaveLength(2);
+  });
+
+  it("syncs mobile/tablet edits across desktop and tablet by default without reverting", () => {
+    const { doc, button } = docWithSection();
+    // Simulate an existing mobile override + base color
+    let next = setStyles(doc, [button], "base", "default", { color: "#111111", "font-size": "15px" });
+    next = setStyles(next, [button], "mobile", "default", { color: "#222222" });
+
+    // Editing in mobile mode with responsiveOverride=false persists to base/tablet/mobile
+    next = applyStudioStyles(next, [button], "mobile", "default", { color: "#ea580c", "border-radius": "20px" }, false);
+    const node = next.nodes[button]!;
+    expect(resolveDecl(node, "mobile", "default").color).toBe("#ea580c");
+    expect(resolveDecl(node, "tablet", "default").color).toBe("#ea580c");
+    expect(resolveDecl(node, "base", "default").color).toBe("#ea580c");
+    expect(resolveDecl(node, "base", "default")["border-radius"]).toBe("20px");
+
+    // Opting into responsiveOverride=true isolates edits to mobile only
+    next = applyStudioStyles(next, [button], "mobile", "default", { "font-size": "13px" }, true);
+    const updated = next.nodes[button]!;
+    expect(resolveDecl(updated, "mobile", "default")["font-size"]).toBe("13px");
+    expect(resolveDecl(updated, "tablet", "default")["font-size"]).toBe("15px");
+    expect(resolveDecl(updated, "base", "default")["font-size"]).toBe("15px");
   });
 });

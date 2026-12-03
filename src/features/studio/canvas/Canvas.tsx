@@ -8,16 +8,19 @@
 // lines) lives in a separate overlay layer that is never part of the render.
 
 import DOMPurify from "dompurify";
+import { ArrowDown, ArrowUp, CopyPlus, Move, RotateCw, Trash2 } from "lucide-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { setProps, setStyles } from "../engine/document";
-import { getDef, type RenderContext } from "../engine/registry";
+import { GlassButton } from "@/components/ui/glass-button";
+import { resolveDecl, setProps } from "../engine/document";
+import { getDef, TEMPLATES, type RenderContext } from "../engine/registry";
 import { componentRuntimeCss, generateNodeCss } from "../engine/render";
 import { sanitizeStylesheet } from "../engine/sanitize";
 import type { StudioDocument } from "../engine/types";
 import { useStudioT } from "../i18n";
-import { useDisplayedDoc, useStudioStore } from "../state/store";
+import { applyStudioStyles, useDisplayedDoc, useStudioStore } from "../state/store";
 import { CanvasNode, CanvasRenderContext } from "./CanvasNode";
+import { TwentyFirstCanvasIslands } from "./TwentyFirstIslands";
 import { canvasPad, fitZoom } from "./fit";
 import { computeDrop, elementFor, getDragPayload, rectOf, setDragPayload, type DropTarget, type Rect } from "./dnd";
 
@@ -71,19 +74,20 @@ function collectFontFaces(): string {
   return out.join("\n");
 }
 
-function helperCss(dropLabel: string, emptyLabel: string, viewportMin: number, bodyBg: string): string {
+function helperCss(dropLabel: string, emptyLabel: string, viewportMin: number, bodyBg: string, showOutlines: boolean, canvasTool: string): string {
   const q = (s: string) => JSON.stringify(s);
   return `
 html { background: ${bodyBg}; }
-body { min-height: 0 !important; }
+body { min-height: 0 !important; cursor: ${canvasTool === "pan" ? "grab" : canvasTool === "move" ? "move" : "default"}; }
 .hs-page { min-height: ${Math.round(viewportMin)}px !important; }
 * { user-select: none; -webkit-user-select: none; }
 img, a, svg { -webkit-user-drag: none; }
-a, button, summary, input, textarea, label, select { cursor: default !important; }
+a, button, summary, input, textarea, label, select { cursor: ${canvasTool === "pan" ? "grab" : canvasTool === "move" ? "move" : "default"} !important; }
+${showOutlines ? `[data-hs-id]:not([data-hs-id="page"]) { outline: 1px dashed rgba(90, 69, 242, 0.34); outline-offset: -1px; }` : ""}
 [data-hs-empty] { min-height: 72px; position: relative; outline: 1.5px dashed rgba(234, 88, 12, 0.4); outline-offset: -4px; }
 [data-hs-empty]::after { content: ${q(dropLabel)}; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 500 12px/1.2 system-ui, sans-serif; color: rgba(234, 88, 12, 0.75); pointer-events: none; }
 [data-hs-empty="page"] { outline: none; }
-[data-hs-empty="page"]::after { content: ${q(emptyLabel)}; font-size: 15px; color: rgba(92, 100, 120, 0.8); }
+[data-hs-empty="page"]::after { content: ${q(emptyLabel)}; font-size: 15px; color: rgba(92, 100, 120, 0.8); padding-bottom: 56px; }
 [data-hs-editing] { user-select: text !important; -webkit-user-select: text !important; cursor: text !important; outline: 2px solid #ea580c !important; outline-offset: 3px; }
 [data-hs-editing] * { user-select: text !important; }
 `;
@@ -113,6 +117,8 @@ export function Canvas({
   const doc = useDisplayedDoc();
   const breakpoint = useStudioStore((s) => s.breakpoint);
   const zoom = useStudioStore((s) => s.zoom);
+  const canvasTool = useStudioStore((s) => s.canvasTool);
+  const showOutlines = useStudioStore((s) => s.showOutlines);
   const animationPreview = useStudioStore((s) => s.animationPreview);
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -281,8 +287,15 @@ export function Canvas({
     const inEditing = (target: EventTarget | null) =>
       !!(target as Element | null)?.closest?.("[data-hs-editing]");
 
-    let press: { x: number; y: number; ids: string[] } | null = null;
+    let press: { x: number; y: number; sx: number; sy: number; ids: string[]; alt: boolean } | null = null;
     let moving = false;
+    let panning: { x: number; y: number; sl: number; st: number } | null = null;
+    let freeMove: {
+      ids: string[];
+      startX: number;
+      startY: number;
+      bases: { id: string; left: number; top: number; pos: string }[];
+    } | null = null;
 
     const commitEdit = (cancel: boolean) => {
       const s = store.getState();
@@ -300,9 +313,61 @@ export function Canvas({
 
     const onMouseMove = (e: MouseEvent) => {
       const s = store.getState();
+      if (panning && scrollRef.current) {
+        scrollRef.current.scrollLeft = panning.sl - (e.screenX - panning.x);
+        scrollRef.current.scrollTop = panning.st - (e.screenY - panning.y);
+        return;
+      }
+      if (freeMove) {
+        const dxRaw = (e.screenX - freeMove.startX) / zoomRef.current;
+        const dyRaw = (e.screenY - freeMove.startY) / zoomRef.current;
+        const snap = s.snapGrid && !e.shiftKey ? 4 : 1;
+        const dx = Math.round(dxRaw / snap) * snap;
+        const dy = Math.round(dyRaw / snap) * snap;
+        s.commit(
+          (d) => {
+            let next = d;
+            for (const b of freeMove!.bases) {
+              const patch: Record<string, string> = {
+                left: `${Math.round(b.left + dx)}px`,
+                top: `${Math.round(b.top + dy)}px`,
+              };
+              if (b.pos === "static") patch.position = "relative";
+              next = applyStudioStyles(next, [b.id], s.breakpoint, "default", patch, s.responsiveOverride);
+            }
+            return next;
+          },
+          { coalesce: `free-move-${freeMove.ids.join(",")}` },
+        );
+        return;
+      }
       if (press && !moving && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4 && !s.aiDraft) {
         const movable = press.ids.filter((id) => id !== s.doc.rootId && !s.doc.nodes[id]?.locked);
         if (movable.length) {
+          const firstDecl = resolveDecl(s.doc.nodes[movable[0]!]!, s.breakpoint, "default");
+          const shouldFreeMove =
+            s.canvasTool === "move" ||
+            press.alt ||
+            firstDecl.position === "absolute" ||
+            firstDecl.position === "fixed";
+          if (shouldFreeMove) {
+            freeMove = {
+              ids: movable,
+              startX: press.sx,
+              startY: press.sy,
+              bases: movable.map((id) => {
+                const decl = resolveDecl(s.doc.nodes[id]!, s.breakpoint, "default");
+                return {
+                  id,
+                  left: parseFloat(decl.left ?? "0") || 0,
+                  top: parseFloat(decl.top ?? "0") || 0,
+                  pos: decl.position ?? "static",
+                };
+              }),
+            };
+            s.setHover(null);
+            return;
+          }
           moving = true;
           setDragPayload({ kind: "move", ids: movable });
           s.setHover(null);
@@ -317,9 +382,16 @@ export function Canvas({
     };
 
     const onMouseDown = (e: MouseEvent) => {
+      const s = store.getState();
+      if (e.button === 1 || (e.button === 0 && s.canvasTool === "pan")) {
+        if (scrollRef.current) {
+          e.preventDefault();
+          panning = { x: e.screenX, y: e.screenY, sl: scrollRef.current.scrollLeft, st: scrollRef.current.scrollTop };
+        }
+        return;
+      }
       if (e.button !== 0) return;
       if (inEditing(e.target)) return;
-      const s = store.getState();
       if (s.editingTextId) commitEdit(false);
       e.preventDefault();
       (document.activeElement as HTMLElement | null)?.blur?.();
@@ -329,7 +401,7 @@ export function Canvas({
         return;
       }
       if (!s.selection.includes(id)) s.select([id]);
-      press = { x: e.clientX, y: e.clientY, ids: store.getState().selection };
+      press = { x: e.clientX, y: e.clientY, sx: e.screenX, sy: e.screenY, ids: store.getState().selection, alt: e.altKey };
     };
 
     const onMouseUp = () => {
@@ -344,6 +416,8 @@ export function Canvas({
       }
       press = null;
       moving = false;
+      freeMove = null;
+      panning = null;
     };
 
     const onClick = (e: MouseEvent) => {
@@ -504,13 +578,29 @@ export function Canvas({
   );
   const runtimeCss = React.useMemo(() => componentRuntimeCss(doc), [doc.settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const userCss = React.useMemo(() => sanitizeStylesheet(doc.settings.customCss), [doc.settings.customCss]);
-  const helper = helperCss(t("studio.canvas.dropHere"), t("studio.canvas.empty"), viewportMin, doc.settings.bodyBackground);
+  const helper = helperCss(t("studio.canvas.dropHere"), t("studio.canvas.empty"), viewportMin, doc.settings.bodyBackground, showOutlines, canvasTool);
+  const isPageEmpty = (doc.nodes[doc.rootId]?.children.length ?? 0) === 0;
 
   return (
     <div
       ref={scrollRef}
-      className="studio-canvas-bg hx-scroll relative h-full min-w-0 flex-1 overflow-auto"
+      className={`studio-canvas-bg hx-scroll relative h-full min-w-0 flex-1 overflow-auto ${canvasTool === "pan" ? "cursor-grab active:cursor-grabbing" : ""}`}
       onMouseDown={(e) => {
+        if (canvasTool === "pan" && scrollRef.current) {
+          const el = scrollRef.current;
+          const start = { x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop };
+          const move = (ev: MouseEvent) => {
+            el.scrollLeft = start.sl - (ev.clientX - start.x);
+            el.scrollTop = start.st - (ev.clientY - start.y);
+          };
+          const up = () => {
+            window.removeEventListener("mousemove", move);
+            window.removeEventListener("mouseup", up);
+          };
+          window.addEventListener("mousemove", move);
+          window.addEventListener("mouseup", up);
+          return;
+        }
         if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasPad) useStudioStore.getState().select([]);
       }}
     >
@@ -553,7 +643,8 @@ export function Canvas({
                   idoc.body,
                 )
               : null}
-            <Overlay idoc={idoc} doc={doc} zoom={zoom} tick={layoutTick} drop={drop} />
+            <TwentyFirstCanvasIslands idoc={idoc} doc={doc} tick={layoutTick} />
+            <Overlay idoc={idoc} doc={doc} zoom={zoom} tick={layoutTick} drop={drop} isPageEmpty={isPageEmpty} />
           </div>
         </div>
       </div>
@@ -564,24 +655,31 @@ export function Canvas({
 // ---------------------------------------------------------------------------
 // Overlay (editor chrome — never rendered into the site)
 // ---------------------------------------------------------------------------
+type ResizeDir = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
+
 function Overlay({
   idoc,
   doc,
   zoom,
   tick,
   drop,
+  isPageEmpty,
 }: {
   idoc: Document | null;
   doc: StudioDocument;
   zoom: number;
   tick: number;
   drop: DropTarget | null;
+  isPageEmpty: boolean;
 }) {
+  const t = useStudioT();
   const selection = useStudioStore((s) => s.selection);
   const hoverId = useStudioStore((s) => s.hoverId);
   const editingTextId = useStudioStore((s) => s.editingTextId);
+  const snapGrid = useStudioStore((s) => s.snapGrid);
+  const bp = useStudioStore((s) => s.breakpoint);
   const aiTouched = useStudioStore((s) => (s.aiDraft && !s.aiDraft.showBefore ? s.aiDraft.touched : null));
-  const [resizing, setResizing] = React.useState<{ w: number; h: number } | null>(null);
+  const [hud, setHud] = React.useState<string | null>(null);
 
   const rectFor = React.useCallback(
     (id: string): Rect | null => {
@@ -600,37 +698,166 @@ function Overlay({
   const selected = selection.map((id) => ({ id, rect: rectFor(id) })).filter((s): s is { id: string; rect: Rect } => !!s.rect);
   const single = selected.length === 1 ? selected[0]! : null;
   const singleNode = single ? doc.nodes[single.id] : null;
-  const canResize = !!singleNode && singleNode.type !== "page" && !singleNode.locked && !editingTextId;
+  const canManipulate = !!singleNode && singleNode.type !== "page" && !singleNode.locked && !editingTextId;
+  const singleDecl = singleNode ? resolveDecl(singleNode, bp, "default") : {};
+  const isAbs = singleDecl.position === "absolute";
 
-  const startResize = (axis: "x" | "y" | "xy") => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!single) return;
+  const startResize = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!single || !singleNode) return;
     e.preventDefault();
     e.stopPropagation();
     const target = e.currentTarget;
     target.setPointerCapture(e.pointerId);
-    const start = { x: e.clientX, y: e.clientY, w: single.rect.w, h: single.rect.h };
+    const decl0 = resolveDecl(singleNode, bp, "default");
+    const start = {
+      x: e.clientX,
+      y: e.clientY,
+      w: single.rect.w,
+      h: single.rect.h,
+      left: parseFloat(decl0.left ?? "0") || 0,
+      top: parseFloat(decl0.top ?? "0") || 0,
+      pos: decl0.position ?? "static",
+    };
     const id = single.id;
-    const s0 = useStudioStore.getState();
-    const bp = s0.breakpoint;
     const move = (ev: PointerEvent) => {
+      const snap = snapGrid && !ev.shiftKey ? 4 : 1;
       const dx = (ev.clientX - start.x) / zoom;
       const dy = (ev.clientY - start.y) / zoom;
-      let w = Math.max(8, Math.round(start.w + dx));
-      let h = Math.max(8, Math.round(start.h + dy));
-      if (axis === "xy" && ev.shiftKey) h = Math.round((w / start.w) * start.h);
-      const decl: Record<string, string> = {};
-      if (axis !== "y") decl.width = `${w}px`;
-      if (axis !== "x") decl.height = `${h}px`;
-      if (axis === "y") w = start.w;
-      if (axis === "x") h = start.h;
-      setResizing({ w, h });
-      useStudioStore.getState().commit((d) => setStyles(d, [id], bp, "default", decl), { coalesce: `resize-${id}` });
+      let w = start.w;
+      let h = start.h;
+      let leftDelta = 0;
+      let topDelta = 0;
+      if (dir.includes("e")) w = Math.max(12, Math.round((start.w + dx) / snap) * snap);
+      if (dir.includes("w")) {
+        w = Math.max(12, Math.round((start.w - dx) / snap) * snap);
+        leftDelta = start.w - w;
+      }
+      if (dir.includes("s")) h = Math.max(12, Math.round((start.h + dy) / snap) * snap);
+      if (dir.includes("n")) {
+        h = Math.max(12, Math.round((start.h - dy) / snap) * snap);
+        topDelta = start.h - h;
+      }
+      if ((dir === "nw" || dir === "ne" || dir === "sw" || dir === "se") && ev.shiftKey && start.w > 0) {
+        h = Math.max(12, Math.round((w / start.w) * start.h));
+      }
+      const patch: Record<string, string> = {};
+      if (dir.includes("e") || dir.includes("w")) patch.width = `${w}px`;
+      if (dir.includes("n") || dir.includes("s")) patch.height = `${h}px`;
+      if (leftDelta !== 0 && (start.pos === "absolute" || start.pos === "relative" || start.pos === "fixed")) {
+        patch.left = `${Math.round(start.left + leftDelta)}px`;
+      }
+      if (topDelta !== 0 && (start.pos === "absolute" || start.pos === "relative" || start.pos === "fixed")) {
+        patch.top = `${Math.round(start.top + topDelta)}px`;
+      }
+      setHud(`${w} × ${h}px`);
+      const sNow = useStudioStore.getState();
+      sNow.commit((d) => applyStudioStyles(d, [id], bp, "default", patch, sNow.responsiveOverride), { coalesce: `resize-${id}` });
     };
     const up = () => {
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", up);
       target.removeEventListener("pointercancel", up);
-      setResizing(null);
+      setHud(null);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+
+  const startFreeMoveGrip = (e: React.PointerEvent<HTMLElement>) => {
+    if (!single || !singleNode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const decl0 = resolveDecl(singleNode, bp, "default");
+    const baseLeft = parseFloat(decl0.left ?? "0") || 0;
+    const baseTop = parseFloat(decl0.top ?? "0") || 0;
+    const pos = decl0.position ?? "static";
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const id = single.id;
+    const move = (ev: PointerEvent) => {
+      const snap = snapGrid && !ev.shiftKey ? 4 : 1;
+      const dx = Math.round(((ev.clientX - startX) / zoom) / snap) * snap;
+      const dy = Math.round(((ev.clientY - startY) / zoom) / snap) * snap;
+      const patch: Record<string, string> = {
+        left: `${Math.round(baseLeft + dx)}px`,
+        top: `${Math.round(baseTop + dy)}px`,
+      };
+      if (pos === "static") patch.position = "relative";
+      setHud(`X ${Math.round(baseLeft + dx)} · Y ${Math.round(baseTop + dy)}`);
+      const sNow = useStudioStore.getState();
+      sNow.commit((d) => applyStudioStyles(d, [id], bp, "default", patch, sNow.responsiveOverride), { coalesce: `grip-move-${id}` });
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      setHud(null);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+
+  const startRotate = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!single) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const boxEl = target.parentElement;
+    const boxRect = boxEl?.getBoundingClientRect();
+    if (!boxRect) return;
+    const cx = boxRect.left + boxRect.width / 2;
+    const cy = boxRect.top + boxRect.height / 2;
+    const id = single.id;
+    const move = (ev: PointerEvent) => {
+      const rawDeg = (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI + 90;
+      const deg = ev.shiftKey ? Math.round(rawDeg / 15) * 15 : Math.round(rawDeg);
+      const normalized = ((deg + 180) % 360 + 360) % 360 - 180;
+      setHud(`${normalized}°`);
+      const sNow = useStudioStore.getState();
+      sNow.commit(
+        (d) => applyStudioStyles(d, [id], bp, "default", { rotate: normalized === 0 ? null : `${normalized}deg` }, sNow.responsiveOverride),
+        { coalesce: `rotate-${id}` },
+      );
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      setHud(null);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+
+  const startRadius = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!single || !singleNode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const decl0 = resolveDecl(singleNode, bp, "default");
+    const startR = parseFloat(decl0["border-radius"] ?? "0") || 0;
+    const startX = e.clientX;
+    const id = single.id;
+    const maxR = Math.round(Math.min(single.rect.w, single.rect.h) / 2);
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / zoom;
+      const nextR = Math.max(0, Math.min(maxR, Math.round(startR + dx)));
+      setHud(`R ${nextR}px`);
+      const sNow = useStudioStore.getState();
+      sNow.commit((d) => applyStudioStyles(d, [id], bp, "default", { "border-radius": `${nextR}px` }, sNow.responsiveOverride), { coalesce: `radius-${id}` });
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      setHud(null);
     };
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", up);
@@ -644,18 +871,36 @@ function Overlay({
       style={{ left: r.x, top: r.y, width: r.w, height: r.h, ...style }}
     />
   );
-  const handle = (cls: string, axis: "x" | "y" | "xy", style: React.CSSProperties, label: string) => (
+  const handle = (cls: string, dir: ResizeDir, style: React.CSSProperties, label: string) => (
     <div
       role="separator"
       aria-label={label}
-      onPointerDown={startResize(axis)}
-      className={`pointer-events-auto absolute rounded-full border bg-white ${cls}`}
+      onPointerDown={startResize(dir)}
+      className={`pointer-events-auto absolute rounded-full border bg-white shadow-xs transition-transform hover:scale-125 ${cls}`}
       style={{ width: 9 * inv, height: 9 * inv, borderWidth: 1.5 * inv, borderColor: "var(--primary)", ...style }}
     />
   );
 
+  const starterIds = ["hero-split", "navbar-glass", "bento-grid", "contact-form", "comparison-table"];
+  const starters = TEMPLATES.filter((tpl) => starterIds.includes(tpl.id));
+  const store = useStudioStore.getState();
+
   return (
     <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+      {isPageEmpty ? (
+        <div className="pointer-events-auto absolute inset-x-0 top-[54%] flex flex-wrap items-center justify-center gap-2 px-6">
+          {starters.map((tpl) => (
+            <GlassButton
+              key={tpl.id}
+              variant="pill"
+              size="sm"
+              onClick={() => store.insert(tpl.build(), doc.rootId)}
+            >
+              + {tpl.label}
+            </GlassButton>
+          ))}
+        </div>
+      ) : null}
       {aiTouched?.map((id) => {
         const r = rectFor(id);
         return r
@@ -666,26 +911,136 @@ function Overlay({
       {selected.map(({ id, rect }) => (
         <React.Fragment key={id}>
           {box(rect, { outline: `${1.5 * inv}px solid var(--primary)` }, `sel-${id}`)}
-          <div
-            className="absolute whitespace-nowrap rounded-[5px] bg-[var(--primary)] px-1.5 py-0.5 text-[11px] font-medium text-white shadow-sm"
-            style={{
-              left: rect.x,
-              top: rect.y < 22 * inv ? rect.y + 2 * inv : rect.y - 2 * inv,
-              transform: `scale(${inv}) translateY(${rect.y < 22 * inv ? "0" : "-100%"})`,
-              transformOrigin: "0 0",
-            }}
-          >
-            {doc.nodes[id]?.locked ? "🔒 " : ""}
-            {doc.nodes[id]?.name}
-            {single?.id === id ? ` · ${Math.round(resizing?.w ?? rect.w)}×${Math.round(resizing?.h ?? rect.h)}` : ""}
-          </div>
+          {!canManipulate ? (
+            <div
+              className="absolute whitespace-nowrap rounded-full bg-[var(--primary)] px-2 py-0.5 text-[11px] font-medium text-white shadow-sm"
+              style={{
+                left: rect.x,
+                top: rect.y < 24 * inv ? rect.y + 4 * inv : rect.y - 4 * inv,
+                transform: `scale(${inv}) translateY(${rect.y < 24 * inv ? "0" : "-100%"})`,
+                transformOrigin: "0 0",
+              }}
+            >
+              {doc.nodes[id]?.locked ? "🔒 " : ""}
+              {doc.nodes[id]?.name}
+            </div>
+          ) : null}
         </React.Fragment>
       ))}
-      {single && canResize ? (
+      {single && canManipulate ? (
         <div className="absolute" style={{ left: single.rect.x, top: single.rect.y, width: single.rect.w, height: single.rect.h }}>
-          {handle("cursor-ew-resize", "x", { right: -5 * inv, top: "50%", marginTop: -4.5 * inv }, "Resize width")}
-          {handle("cursor-ns-resize", "y", { bottom: -5 * inv, left: "50%", marginLeft: -4.5 * inv }, "Resize height")}
-          {handle("cursor-nwse-resize", "xy", { right: -5 * inv, bottom: -5 * inv }, "Resize")}
+          {/* Floating mini-toolbar above selected element */}
+          <div
+            className="pointer-events-auto absolute left-0 flex items-center gap-0.5 whitespace-nowrap rounded-full border border-foreground/10 bg-[var(--surface-1)]/94 px-1.5 py-0.5 shadow-lg backdrop-blur-md"
+            style={{
+              top: single.rect.y < 46 * inv ? single.rect.h + 8 * inv : -8 * inv,
+              transform: `scale(${inv}) translateY(${single.rect.y < 46 * inv ? "0" : "-100%"})`,
+              transformOrigin: "0 0",
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <span className="max-w-[110px] truncate px-1.5 text-[11px] font-semibold text-[var(--primary)]">
+              {singleNode.name}
+            </span>
+            <button
+              type="button"
+              title="Drag to move freely anywhere"
+              aria-label="Drag to move freely"
+              onPointerDown={startFreeMoveGrip}
+              className="grid size-6 cursor-move place-items-center rounded-full text-[var(--muted-foreground)] transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground"
+            >
+              <Move className="size-3" />
+            </button>
+            <button
+              type="button"
+              title={t("studio.tool.moveUp")}
+              aria-label={t("studio.tool.moveUp")}
+              onClick={() => store.reorderSelection("up")}
+              className="grid size-6 place-items-center rounded-full text-[var(--muted-foreground)] transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground"
+            >
+              <ArrowUp className="size-3" />
+            </button>
+            <button
+              type="button"
+              title={t("studio.tool.moveDown")}
+              aria-label={t("studio.tool.moveDown")}
+              onClick={() => store.reorderSelection("down")}
+              className="grid size-6 place-items-center rounded-full text-[var(--muted-foreground)] transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground"
+            >
+              <ArrowDown className="size-3" />
+            </button>
+            <button
+              type="button"
+              title={t("studio.ctx.duplicate")}
+              aria-label={t("studio.ctx.duplicate")}
+              onClick={store.duplicateSelection}
+              className="grid size-6 place-items-center rounded-full text-[var(--muted-foreground)] transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground"
+            >
+              <CopyPlus className="size-3" />
+            </button>
+            <GlassButton variant="pill" size="xs" active={isAbs} title={t("studio.tool.freePos")} onClick={store.toggleAbsolutePosition}>
+              {isAbs ? "Free" : "Flow"}
+            </GlassButton>
+            <button
+              type="button"
+              title={t("studio.ctx.delete")}
+              aria-label={t("studio.ctx.delete")}
+              onClick={store.removeSelection}
+              className="grid size-6 place-items-center rounded-full text-[var(--destructive)] transition-colors hover:bg-[var(--destructive-soft)]"
+            >
+              <Trash2 className="size-3" />
+            </button>
+          </div>
+
+          {/* Live dimension / coordinate / angle HUD */}
+          {hud ? (
+            <div
+              className="absolute left-1/2 -bottom-6 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--primary)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-white shadow-sm"
+              style={{ transform: `translateX(-50%) scale(${inv})`, transformOrigin: "50% 0" }}
+            >
+              {hud}
+            </div>
+          ) : null}
+
+          {/* Rotation stem + handle */}
+          <div
+            className="pointer-events-none absolute left-1/2 bg-[var(--primary)]"
+            style={{ width: 1.5 * inv, height: 14 * inv, top: -14 * inv, marginLeft: -0.75 * inv }}
+          />
+          <div
+            role="slider"
+            aria-label="Rotate element"
+            aria-valuenow={parseFloat(singleDecl.rotate ?? "0") || 0}
+            title="Drag to rotate (Shift = 15° snap)"
+            onPointerDown={startRotate}
+            className="pointer-events-auto absolute left-1/2 grid cursor-grab place-items-center rounded-full border bg-white text-[var(--primary)] shadow-xs active:cursor-grabbing"
+            style={{ width: 14 * inv, height: 14 * inv, top: -24 * inv, marginLeft: -7 * inv, borderWidth: 1.5 * inv, borderColor: "var(--primary)" }}
+          >
+            <RotateCw style={{ width: 8 * inv, height: 8 * inv }} />
+          </div>
+
+          {/* Corner radius handle */}
+          {single.rect.w > 48 && single.rect.h > 48 ? (
+            <div
+              role="slider"
+              aria-label="Adjust corner radius"
+              aria-valuenow={parseFloat(singleDecl["border-radius"] ?? "0") || 0}
+              title="Drag horizontally to adjust corner radius"
+              onPointerDown={startRadius}
+              className="pointer-events-auto absolute cursor-ew-resize rounded-full border bg-white shadow-xs transition-transform hover:scale-125"
+              style={{ width: 8 * inv, height: 8 * inv, left: 10 * inv, top: 10 * inv, borderWidth: 1.5 * inv, borderColor: "var(--primary)" }}
+            />
+          ) : null}
+
+          {/* 8-point resize handles */}
+          {handle("cursor-ns-resize", "n", { top: -4.5 * inv, left: "50%", marginLeft: -4.5 * inv }, "Resize top")}
+          {handle("cursor-ns-resize", "s", { bottom: -4.5 * inv, left: "50%", marginLeft: -4.5 * inv }, "Resize height")}
+          {handle("cursor-ew-resize", "w", { left: -4.5 * inv, top: "50%", marginTop: -4.5 * inv }, "Resize left")}
+          {handle("cursor-ew-resize", "e", { right: -4.5 * inv, top: "50%", marginTop: -4.5 * inv }, "Resize width")}
+          {handle("cursor-nwse-resize", "nw", { left: -4.5 * inv, top: -4.5 * inv }, "Resize top-left")}
+          {handle("cursor-nesw-resize", "ne", { right: -4.5 * inv, top: -4.5 * inv }, "Resize top-right")}
+          {handle("cursor-nesw-resize", "sw", { left: -4.5 * inv, bottom: -4.5 * inv }, "Resize bottom-left")}
+          {handle("cursor-nwse-resize", "se", { right: -4.5 * inv, bottom: -4.5 * inv }, "Resize")}
         </div>
       ) : null}
       {drop ? (

@@ -92,6 +92,45 @@ export interface DocumentSettings {
   fontFamily: string;
 }
 
+export type ImportedPropType = "string" | "number" | "boolean" | "color" | "select" | "textarea" | "url";
+
+export interface ImportedPropDef {
+  key: string;
+  label: string;
+  type: ImportedPropType;
+  defaultValue?: unknown;
+  options?: string[];
+  description?: string;
+}
+
+export interface ImportedComponentFile {
+  path: string;
+  content: string;
+  role: "component" | "demo" | "style" | "util";
+}
+
+export interface ImportedComponentAsset {
+  id: string;
+  source: "harnex-native" | "21st.dev" | "shadcn-url" | "svgl" | "manual";
+  ref: string;
+  name: string;
+  description?: string;
+  author?: string;
+  category?: string;
+  url?: string;
+  license?: string;
+  files: ImportedComponentFile[];
+  entryPath: string;
+  demoPath?: string;
+  dependencies: Record<string, string>;
+  registryDependencies: string[];
+  cssVars?: Record<string, string>;
+  customCss?: string;
+  propSchema: ImportedPropDef[];
+  variants?: string[];
+  installedAt: number;
+}
+
 export interface StudioDocument {
   version: 1;
   id: string;
@@ -99,6 +138,7 @@ export interface StudioDocument {
   rootId: string;
   nodes: Record<string, StudioNode>;
   settings: DocumentSettings;
+  externalComponents?: Record<string, ImportedComponentAsset>;
   createdAt: number;
   updatedAt: number;
 }

@@ -8,7 +8,7 @@ import { escapeHtml, sanitizeElementId, sanitizeHref, sanitizeMediaSrc } from ".
 import type { NodeSpec, StudioNode } from "./types";
 import { h, SLOT, type VChild, type VNode } from "./vnode";
 
-export type ComponentCategory = "layout" | "basic" | "interactive" | "advanced" | "media" | "custom";
+export type ComponentCategory = "layout" | "basic" | "forms" | "data" | "interactive" | "advanced" | "media" | "custom";
 
 export type FieldKind = "text" | "textarea" | "url" | "media" | "select" | "number" | "boolean" | "icon" | "items";
 
@@ -790,7 +790,7 @@ const defs: ComponentDef[] = [
   {
     type: "form",
     label: "Form",
-    category: "interactive",
+    category: "forms",
     icon: "ClipboardList",
     description: "Form container",
     container: true,
@@ -826,7 +826,7 @@ const defs: ComponentDef[] = [
   {
     type: "input",
     label: "Input",
-    category: "interactive",
+    category: "forms",
     icon: "TextCursorInput",
     description: "Labeled form field",
     container: false,
@@ -863,6 +863,1298 @@ const defs: ComponentDef[] = [
       return h("label", { ...baseAttrs(node), class: "hs-field" }, [h("span", {}, [str(node.props.label)]), field]);
     },
   },
+  // ---- expanded layout ----------------------------------------------------
+  {
+    type: "box",
+    label: "Box / Card",
+    category: "layout",
+    icon: "SquareDashed",
+    description: "Free styled container card",
+    container: true,
+    fields: [LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "box",
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "flex-direction": "column",
+            gap: "12px",
+            padding: "24px",
+            "border-radius": TOKENS.radius,
+            "background-color": TOKENS.surface1,
+            border: `1px solid ${TOKENS.border}`,
+            "box-shadow": TOKENS.shadow,
+            "min-height": "100px",
+          },
+        },
+      },
+    }),
+    render: (node) => containerAttrs(node),
+  },
+  {
+    type: "columns3",
+    label: "3 Columns",
+    category: "layout",
+    icon: "Columns3",
+    description: "Three equal columns",
+    container: true,
+    fields: [LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "columns3",
+      styles: {
+        base: { default: { display: "grid", "grid-template-columns": "repeat(3, minmax(0, 1fr))", gap: "20px", width: "100%" } },
+        tablet: { default: { "grid-template-columns": "repeat(2, minmax(0, 1fr))" } },
+        mobile: { default: { "grid-template-columns": "1fr" } },
+      },
+      children: [1, 2, 3].map((n) => ({
+        type: "stack",
+        name: `Column ${n}`,
+        styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "12px", "min-height": "80px" } } },
+      })),
+    }),
+    render: (node) => containerAttrs(node),
+  },
+  {
+    type: "sidebar-layout",
+    label: "Sidebar Split",
+    category: "layout",
+    icon: "SplitSquareHorizontal",
+    description: "Sidebar + main content",
+    container: true,
+    fields: [LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "sidebar-layout",
+      styles: {
+        base: { default: { display: "grid", "grid-template-columns": "260px minmax(0, 1fr)", gap: "24px", width: "100%", "align-items": "start" } },
+        mobile: { default: { "grid-template-columns": "1fr" } },
+      },
+      children: [
+        { type: "stack", name: "Sidebar", styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "10px", padding: "16px", "border-radius": TOKENS.radius, "background-color": TOKENS.surface2, "min-height": "160px" } } } },
+        { type: "stack", name: "Main", styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "16px", "min-height": "160px" } } } },
+      ],
+    }),
+    render: (node) => containerAttrs(node),
+  },
+  {
+    type: "center",
+    label: "Center Frame",
+    category: "layout",
+    icon: "Box",
+    description: "Horizontally & vertically centered box",
+    container: true,
+    fields: [LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "center",
+      styles: { base: { default: { display: "flex", "flex-direction": "column", "align-items": "center", "justify-content": "center", gap: "12px", padding: "32px", width: "100%", "min-height": "160px" } } },
+    }),
+    render: (node) => containerAttrs(node),
+  },
+  // ---- expanded basic -----------------------------------------------------
+  {
+    type: "glass-button",
+    label: "Glass Button",
+    category: "basic",
+    icon: "MousePointerClick",
+    description: "Frosted liquid-glass CTA button",
+    container: false,
+    textProp: "text",
+    fields: [
+      { key: "text", label: "Label", kind: "text" },
+      { key: "href", label: "Link (optional)", kind: "url", placeholder: "https://…" },
+      { key: "newTab", label: "Open in new tab", kind: "boolean" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "glass-button",
+      props: { text: "Explore Studio", href: "" },
+      styles: {
+        base: {
+          default: {
+            display: "inline-flex",
+            "align-items": "center",
+            "justify-content": "center",
+            gap: "8px",
+            padding: "11px 22px",
+            "border-radius": "9999px",
+            border: "1px solid rgba(255, 255, 255, 0.35)",
+            "background-image": "linear-gradient(135deg, rgba(90, 69, 242, 0.28), rgba(14, 155, 171, 0.2))",
+            "backdrop-filter": "blur(14px) saturate(160%)",
+            "-webkit-backdrop-filter": "blur(14px) saturate(160%)",
+            color: TOKENS.foreground,
+            "font-size": "14px",
+            "font-weight": "600",
+            cursor: "pointer",
+            "text-decoration": "none",
+            "box-shadow": "inset 0 1px 0 rgba(255,255,255,0.55), 0 8px 24px rgba(90, 69, 242, 0.22)",
+            transition: "transform 180ms ease, box-shadow 180ms ease",
+          },
+          hover: { transform: "translateY(-1px) scale(1.02)", "box-shadow": "inset 0 1px 0 rgba(255,255,255,0.7), 0 12px 28px rgba(90, 69, 242, 0.3)" },
+        },
+      },
+    }),
+    render: (node, ctx) => {
+      const href = str(node.props.href).trim();
+      if (href) {
+        return {
+          ...h("a", { ...baseAttrs(node), href: sanitizeHref(href), ...(node.props.newTab ? { target: "_blank", rel: "noopener noreferrer" } : {}) }, [str(node.props.text)]),
+          textProp: "text",
+        };
+      }
+      return { ...h("button", { ...baseAttrs(node), type: "button", ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) }, [str(node.props.text)]), textProp: "text" };
+    },
+  },
+  {
+    type: "icon-button",
+    label: "Icon Button",
+    category: "basic",
+    icon: "CircleDot",
+    description: "Circular action button",
+    container: false,
+    fields: [
+      { key: "icon", label: "Icon", kind: "icon" },
+      { key: "label", label: "Aria label", kind: "text" },
+      { key: "href", label: "Link (optional)", kind: "url" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "icon-button",
+      props: { icon: "arrow-up-right", label: "Action", href: "" },
+      styles: {
+        base: {
+          default: {
+            display: "inline-flex",
+            "align-items": "center",
+            "justify-content": "center",
+            width: "42px",
+            height: "42px",
+            "border-radius": "9999px",
+            border: `1px solid ${TOKENS.border}`,
+            "background-color": TOKENS.surface1,
+            color: TOKENS.foreground,
+            cursor: "pointer",
+            "box-shadow": "0 4px 12px rgba(20, 28, 60, 0.08)",
+            transition: "transform 160ms ease, border-color 160ms ease",
+          },
+          hover: { transform: "scale(1.06)", "border-color": TOKENS.primary },
+        },
+      },
+    }),
+    render: (node, ctx) => {
+      const href = str(node.props.href).trim();
+      const ic = iconSvg(str(node.props.icon, "arrow-up-right"), 18);
+      const label = str(node.props.label, "Action");
+      if (href) return h("a", { ...baseAttrs(node), href: sanitizeHref(href), "aria-label": label }, [ic]);
+      return h("button", { ...baseAttrs(node), type: "button", "aria-label": label, ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) }, [ic]);
+    },
+  },
+  {
+    type: "button-group",
+    label: "Button Group",
+    category: "basic",
+    icon: "MoreHorizontal",
+    description: "Primary & secondary actions",
+    container: true,
+    fields: [LEAF_FIELDS_ID],
+    defaults: (): NodeSpec => ({
+      type: "button-group",
+      styles: { base: { default: { display: "flex", "flex-wrap": "wrap", gap: "10px", "align-items": "center" } } },
+      children: [
+        { type: "button", props: { text: "Get started", href: "" } },
+        {
+          type: "button",
+          props: { text: "Learn more", href: "" },
+          styles: {
+            base: {
+              default: {
+                display: "inline-flex",
+                "align-items": "center",
+                "justify-content": "center",
+                padding: "12px 22px",
+                "border-radius": "9999px",
+                border: `1px solid ${TOKENS.border}`,
+                "background-color": TOKENS.surface1,
+                color: TOKENS.foreground,
+                "font-size": "15px",
+                "font-weight": "600",
+                cursor: "pointer",
+              },
+            },
+          },
+        },
+      ],
+    }),
+    render: (node) => containerAttrs(node),
+  },
+  {
+    type: "badge",
+    label: "Badge / Pill",
+    category: "basic",
+    icon: "Tag",
+    description: "Status pill or label",
+    container: false,
+    textProp: "text",
+    fields: [{ key: "text", label: "Text", kind: "text" }, LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "badge",
+      props: { text: "New release" },
+      styles: {
+        base: {
+          default: {
+            display: "inline-flex",
+            "align-items": "center",
+            gap: "6px",
+            padding: "5px 12px",
+            "border-radius": "9999px",
+            "background-color": TOKENS.primarySoft,
+            color: TOKENS.primary,
+            "font-size": "12px",
+            "font-weight": "600",
+            "letter-spacing": "0.02em",
+          },
+        },
+      },
+    }),
+    render: (node) => ({ ...h("span", baseAttrs(node), [str(node.props.text, "Badge")]), textProp: "text" }),
+  },
+  {
+    type: "blockquote",
+    label: "Blockquote",
+    category: "basic",
+    icon: "Quote",
+    description: "Highlighted quote with author",
+    container: false,
+    textProp: "text",
+    fields: [
+      { key: "text", label: "Quote", kind: "textarea" },
+      { key: "author", label: "Author", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "blockquote",
+      props: { text: "Design is not just what it looks like and feels like. Design is how it works.", author: "Steve Jobs" },
+      styles: {
+        base: {
+          default: {
+            margin: "0",
+            padding: "18px 22px",
+            "border-left": `4px solid ${TOKENS.primary}`,
+            "background-color": TOKENS.surface2,
+            "border-radius": "0 14px 14px 0",
+            "font-size": "17px",
+            "font-style": "italic",
+            color: TOKENS.foreground,
+            "max-width": "640px",
+          },
+        },
+      },
+    }),
+    render: (node) => {
+      const author = str(node.props.author).trim();
+      return {
+        ...h("blockquote", baseAttrs(node), [
+          h("p", { style: "margin:0" }, [str(node.props.text)]),
+          ...(author ? [h("footer", { style: "margin-top:8px;font-style:normal;font-size:13px;color:#5c6478;font-weight:600" }, [`— ${author}`])] : []),
+        ]),
+        textProp: "text",
+      };
+    },
+  },
+  {
+    type: "list",
+    label: "Feature List",
+    category: "basic",
+    icon: "ListChecks",
+    description: "Checklist or bullet items",
+    container: false,
+    fields: [
+      { key: "items", label: "Items", kind: "items", columns: ["Item", "Subtext"] },
+      { key: "ordered", label: "Numbered list", kind: "boolean" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "list",
+      props: {
+        ordered: false,
+        items: [
+          { a: "Visual drag & drop editor", b: "Move & resize freely" },
+          { a: "Responsive breakpoints", b: "Desktop, tablet & mobile" },
+          { a: "Clean HTML & CSS export", b: "Zero lock-in" },
+        ],
+      },
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "flex-direction": "column",
+            gap: "10px",
+            margin: "0",
+            padding: "0",
+            "list-style": "none",
+            "font-size": "15px",
+            color: TOKENS.foregroundSoft,
+          },
+        },
+      },
+    }),
+    render: (node) => {
+      const ordered = Boolean(node.props.ordered);
+      const tag = ordered ? "ol" : "ul";
+      const items = readItems(node.props.items);
+      return h(
+        tag,
+        { ...baseAttrs(node), class: "hs-list" },
+        items.map((item, idx) =>
+          h("li", { class: "hs-list-item" }, [
+            h("span", { class: "hs-list-marker" }, [ordered ? `${idx + 1}.` : "✓"]),
+            h("span", {}, [
+              h("strong", {}, [item.a]),
+              ...(item.b ? [h("span", { class: "hs-list-sub" }, [` — ${item.b}`])] : []),
+            ]),
+          ]),
+        ),
+      );
+    },
+  },
+  {
+    type: "avatar",
+    label: "Avatar",
+    category: "basic",
+    icon: "UserCircle",
+    description: "Circular profile photo",
+    container: false,
+    fields: [
+      { key: "src", label: "Photo URL (https)", kind: "media" },
+      { key: "name", label: "Name / Alt", kind: "text" },
+      { key: "status", label: "Online dot", kind: "boolean" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "avatar",
+      props: { src: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&q=80", name: "Sara", status: true },
+      styles: { base: { default: { position: "relative", display: "inline-block", width: "52px", height: "52px" } } },
+    }),
+    render: (node) => {
+      const src = sanitizeMediaSrc(node.props.src);
+      return h("div", { ...baseAttrs(node), class: "hs-avatar" }, [
+        h("img", {
+          src: src || "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+          alt: str(node.props.name, "User"),
+          draggable: "false",
+        }),
+        ...(node.props.status ? [h("span", { class: "hs-avatar-dot", "aria-hidden": "true" })] : []),
+      ]);
+    },
+  },
+  {
+    type: "code-block",
+    label: "Code Block",
+    category: "basic",
+    icon: "Code2",
+    description: "Monospace code snippet",
+    container: false,
+    textProp: "code",
+    fields: [{ key: "code", label: "Code", kind: "textarea" }, LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "code-block",
+      props: { code: 'const studio = createHarnex({\n  mode: "visual",\n  export: ["html", "css", "js"]\n});' },
+      styles: {
+        base: {
+          default: {
+            margin: "0",
+            padding: "16px 20px",
+            "border-radius": "14px",
+            "background-color": "#0f172a",
+            color: "#e2e8f0",
+            "font-family": '"JetBrains Mono Variable", ui-monospace, monospace',
+            "font-size": "13px",
+            "line-height": "1.6",
+            overflow: "auto",
+            "max-width": "100%",
+          },
+        },
+      },
+    }),
+    render: (node) => ({ ...h("pre", baseAttrs(node), [h("code", {}, [str(node.props.code)])]), textProp: "code" }),
+  },
+  {
+    type: "kbd",
+    label: "Shortcut Key",
+    category: "basic",
+    icon: "Keyboard",
+    description: "Keyboard shortcut cap",
+    container: false,
+    textProp: "text",
+    fields: [{ key: "text", label: "Keys", kind: "text" }, LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "kbd",
+      props: { text: "⌘ K" },
+      styles: {
+        base: {
+          default: {
+            display: "inline-flex",
+            "align-items": "center",
+            padding: "3px 8px",
+            "border-radius": "7px",
+            "background-color": TOKENS.surface2,
+            border: `1px solid ${TOKENS.border}`,
+            "box-shadow": "0 2px 0 rgba(9,12,25,0.08)",
+            "font-family": '"JetBrains Mono Variable", ui-monospace, monospace',
+            "font-size": "12px",
+            "font-weight": "600",
+            color: TOKENS.foreground,
+          },
+        },
+      },
+    }),
+    render: (node) => ({ ...h("kbd", baseAttrs(node), [str(node.props.text, "⌘K")]), textProp: "text" }),
+  },
+  // ---- expanded forms -----------------------------------------------------
+  {
+    type: "textarea",
+    label: "Textarea",
+    category: "forms",
+    icon: "FormInput",
+    description: "Multi-line text input",
+    container: false,
+    fields: [
+      { key: "label", label: "Label", kind: "text" },
+      { key: "name", label: "Field name", kind: "text" },
+      { key: "placeholder", label: "Placeholder", kind: "text" },
+      { key: "rows", label: "Rows", kind: "number" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "textarea",
+      props: { label: "Message", name: "message", placeholder: "Tell us about your project…", rows: 4 },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "6px", width: "100%", "font-size": "14px", color: TOKENS.foregroundSoft } } },
+    }),
+    render: (node, ctx) =>
+      h("label", { ...baseAttrs(node), class: "hs-field" }, [
+        h("span", {}, [str(node.props.label, "Message")]),
+        h("textarea", {
+          name: str(node.props.name, "message"),
+          rows: String(Math.max(2, Math.min(16, num(node.props.rows, 4)))),
+          placeholder: str(node.props.placeholder),
+          ...(ctx.mode === "canvas" ? { tabindex: "-1", readonly: true } : {}),
+        }),
+      ]),
+  },
+  {
+    type: "select",
+    label: "Select Box",
+    category: "forms",
+    icon: "ChevronDown",
+    description: "Dropdown select control",
+    container: false,
+    fields: [
+      { key: "label", label: "Label", kind: "text" },
+      { key: "name", label: "Field name", kind: "text" },
+      { key: "items", label: "Options", kind: "items", columns: ["Label", "Value"] },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "select",
+      props: {
+        label: "Plan",
+        name: "plan",
+        items: [{ a: "Starter", b: "starter" }, { a: "Pro", b: "pro" }, { a: "Enterprise", b: "enterprise" }],
+      },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "6px", width: "100%", "font-size": "14px", color: TOKENS.foregroundSoft } } },
+    }),
+    render: (node, ctx) =>
+      h("label", { ...baseAttrs(node), class: "hs-field" }, [
+        h("span", {}, [str(node.props.label, "Select")]),
+        h(
+          "select",
+          { name: str(node.props.name, "select"), ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) },
+          readItems(node.props.items).map((opt) => h("option", { value: opt.b || opt.a }, [opt.a])),
+        ),
+      ]),
+  },
+  {
+    type: "checkbox",
+    label: "Checkbox",
+    category: "forms",
+    icon: "CheckSquare",
+    description: "Checkbox toggle with label",
+    container: false,
+    textProp: "label",
+    fields: [
+      { key: "label", label: "Label", kind: "text" },
+      { key: "checked", label: "Checked by default", kind: "boolean" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "checkbox",
+      props: { label: "I agree to the terms and conditions", checked: true },
+      styles: { base: { default: { display: "inline-flex", "align-items": "center", gap: "10px", "font-size": "14px", color: TOKENS.foregroundSoft, cursor: "pointer" } } },
+    }),
+    render: (node, ctx) => ({
+      ...h("label", { ...baseAttrs(node), class: "hs-check" }, [
+        h("input", { type: "checkbox", ...(node.props.checked ? { checked: true } : {}), ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) }),
+        h("span", {}, [str(node.props.label, "Checkbox")]),
+      ]),
+      textProp: "label",
+    }),
+  },
+  {
+    type: "switch",
+    label: "Switch",
+    category: "forms",
+    icon: "ToggleRight",
+    description: "Modern pill toggle switch",
+    container: false,
+    textProp: "label",
+    fields: [
+      { key: "label", label: "Label", kind: "text" },
+      { key: "checked", label: "On by default", kind: "boolean" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "switch",
+      props: { label: "Enable notifications", checked: true },
+      styles: { base: { default: { display: "inline-flex", "align-items": "center", gap: "10px", "font-size": "14px", color: TOKENS.foregroundSoft, cursor: "pointer" } } },
+    }),
+    render: (node, ctx) => ({
+      ...h("label", { ...baseAttrs(node), class: "hs-switch" }, [
+        h("input", { type: "checkbox", ...(node.props.checked ? { checked: true } : {}), ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) }),
+        h("span", { class: "hs-switch-track", "aria-hidden": "true" }, [h("span", { class: "hs-switch-thumb" })]),
+        h("span", {}, [str(node.props.label, "Toggle")]),
+      ]),
+      textProp: "label",
+    }),
+  },
+  {
+    type: "radio-group",
+    label: "Radio Group",
+    category: "forms",
+    icon: "CircleDot",
+    description: "Single-choice radio list",
+    container: false,
+    fields: [
+      { key: "label", label: "Group label", kind: "text" },
+      { key: "name", label: "Field name", kind: "text" },
+      { key: "items", label: "Options", kind: "items", columns: ["Label", "Value"] },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "radio-group",
+      props: {
+        label: "Billing cycle",
+        name: "billing",
+        items: [{ a: "Monthly", b: "monthly" }, { a: "Yearly (Save 20%)", b: "yearly" }],
+      },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "8px", border: "0", padding: "0", margin: "0", "font-size": "14px", color: TOKENS.foregroundSoft } } },
+    }),
+    render: (node, ctx) => {
+      const name = str(node.props.name, "radio") || node.id.slice(0, 8);
+      return h("fieldset", { ...baseAttrs(node), class: "hs-radio-group" }, [
+        h("legend", { class: "hs-radio-legend" }, [str(node.props.label, "Choose one")]),
+        ...readItems(node.props.items).map((opt, idx) =>
+          h("label", { class: "hs-check" }, [
+            h("input", {
+              type: "radio",
+              name,
+              value: opt.b || opt.a,
+              ...(idx === 0 ? { checked: true } : {}),
+              ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}),
+            }),
+            h("span", {}, [opt.a]),
+          ]),
+        ),
+      ]);
+    },
+  },
+  {
+    type: "range-slider",
+    label: "Range Slider",
+    category: "forms",
+    icon: "SlidersHorizontal",
+    description: "Interactive slider control",
+    container: false,
+    fields: [
+      { key: "label", label: "Label", kind: "text" },
+      { key: "min", label: "Min", kind: "number" },
+      { key: "max", label: "Max", kind: "number" },
+      { key: "value", label: "Default value", kind: "number" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "range-slider",
+      props: { label: "Budget ($k)", min: 0, max: 100, value: 60 },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "6px", width: "100%", "font-size": "14px", color: TOKENS.foregroundSoft } } },
+    }),
+    render: (node, ctx) =>
+      h("label", { ...baseAttrs(node), class: "hs-field" }, [
+        h("span", {}, [str(node.props.label, "Range")]),
+        h("input", {
+          type: "range",
+          min: String(num(node.props.min, 0)),
+          max: String(num(node.props.max, 100)),
+          value: String(num(node.props.value, 50)),
+          style: "padding:0;accent-color:#5a45f2",
+          ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}),
+        }),
+      ]),
+  },
+  {
+    type: "search-bar",
+    label: "Search Bar",
+    category: "forms",
+    icon: "Search",
+    description: "Search input with action button",
+    container: false,
+    fields: [
+      { key: "placeholder", label: "Placeholder", kind: "text" },
+      { key: "buttonText", label: "Button label", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "search-bar",
+      props: { placeholder: "Search docs, templates, components…", buttonText: "Search" },
+      styles: { base: { default: { display: "flex", "align-items": "center", gap: "8px", width: "100%", "max-width": "480px", padding: "6px", "border-radius": "9999px", border: `1px solid ${TOKENS.border}`, "background-color": TOKENS.surface1, "box-shadow": "0 4px 16px rgba(20,28,60,0.06)" } } },
+    }),
+    render: (node, ctx) =>
+      h("div", { ...baseAttrs(node), class: "hs-search-bar" }, [
+        h("input", {
+          type: "search",
+          placeholder: str(node.props.placeholder, "Search…"),
+          ...(ctx.mode === "canvas" ? { tabindex: "-1", readonly: true } : {}),
+        }),
+        h("button", { type: "button", class: "hs-search-btn", ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) }, [str(node.props.buttonText, "Search")]),
+      ]),
+  },
+  {
+    type: "file-upload",
+    label: "File Upload",
+    category: "forms",
+    icon: "UploadCloud",
+    description: "Drag-and-drop upload zone",
+    container: false,
+    fields: [
+      { key: "title", label: "Title", kind: "text" },
+      { key: "hint", label: "Hint", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "file-upload",
+      props: { title: "Drop files here or click to browse", hint: "PNG, JPG, PDF up to 10 MB" },
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "flex-direction": "column",
+            "align-items": "center",
+            "justify-content": "center",
+            gap: "6px",
+            padding: "28px 20px",
+            "border-radius": TOKENS.radius,
+            border: "1.5px dashed rgba(90, 69, 242, 0.35)",
+            "background-color": TOKENS.primarySoft,
+            "text-align": "center",
+            width: "100%",
+          },
+        },
+      },
+    }),
+    render: (node, ctx) =>
+      h("label", { ...baseAttrs(node), class: "hs-upload" }, [
+        iconSvg("cloud", 26),
+        h("strong", { style: "font-size:14px;color:#0b1020" }, [str(node.props.title, "Upload file")]),
+        h("span", { style: "font-size:12px;color:#5c6478" }, [str(node.props.hint, "")]),
+        h("input", { type: "file", style: "display:none", ...(ctx.mode === "canvas" ? { disabled: true } : {}) }),
+      ]),
+  },
+  // ---- data & display -----------------------------------------------------
+  {
+    type: "table",
+    label: "Table",
+    category: "data",
+    icon: "Table",
+    description: "Structured data table",
+    container: false,
+    fields: [
+      { key: "headers", label: "Headers (comma-separated)", kind: "text" },
+      { key: "items", label: "Rows (Col 1 | Col 2,Col 3)", kind: "items", columns: ["Name / Col 1", "Remaining cells (comma)"] },
+      { key: "striped", label: "Striped rows", kind: "boolean" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "table",
+      props: {
+        headers: "Feature, Starter, Pro, Enterprise",
+        striped: true,
+        items: [
+          { a: "Projects", b: "3, Unlimited, Unlimited" },
+          { a: "Custom Domain", b: "—, Included, Included" },
+          { a: "AI Assistant", b: "Basic, Priority, Dedicated" },
+          { a: "Export HTML/CSS", b: "Yes, Yes, Yes" },
+        ],
+      },
+      styles: {
+        base: {
+          default: {
+            width: "100%",
+            "border-radius": TOKENS.radius,
+            overflow: "auto",
+            border: `1px solid ${TOKENS.border}`,
+            "background-color": TOKENS.surface1,
+            "box-shadow": "0 4px 16px rgba(20, 28, 60, 0.06)",
+          },
+        },
+      },
+    }),
+    render: (node) => {
+      const headers = str(node.props.headers, "Column 1, Column 2")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const rows = readItems(node.props.items);
+      return h("div", { ...baseAttrs(node), class: node.props.striped ? "hs-table-wrap hs-table-striped" : "hs-table-wrap" }, [
+        h("table", { class: "hs-table" }, [
+          h("thead", {}, [h("tr", {}, headers.map((col) => h("th", {}, [col])))]),
+          h(
+            "tbody",
+            {},
+            rows.map((r) => {
+              const rest = r.b ? r.b.split(",").map((s) => s.trim()) : [];
+              const cells = [r.a, ...rest];
+              while (cells.length < headers.length) cells.push("—");
+              return h("tr", {}, cells.slice(0, Math.max(headers.length, cells.length)).map((c) => h("td", {}, [c])));
+            }),
+          ),
+        ]),
+      ]);
+    },
+  },
+  {
+    type: "stat-card",
+    label: "Stat / KPI",
+    category: "data",
+    icon: "BarChart3",
+    description: "Metric card with trend",
+    container: false,
+    textProp: "value",
+    fields: [
+      { key: "label", label: "Metric label", kind: "text" },
+      { key: "value", label: "Value", kind: "text" },
+      { key: "delta", label: "Trend badge", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "stat-card",
+      props: { label: "Monthly Revenue", value: "$48,920", delta: "+18.4%" },
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "flex-direction": "column",
+            gap: "6px",
+            padding: "20px",
+            "border-radius": TOKENS.radius,
+            "background-color": TOKENS.surface1,
+            border: `1px solid ${TOKENS.border}`,
+            "box-shadow": TOKENS.shadow,
+            "min-width": "200px",
+          },
+        },
+      },
+    }),
+    render: (node) => ({
+      ...h("div", { ...baseAttrs(node), class: "hs-stat-card" }, [
+        h("span", { class: "hs-stat-label" }, [str(node.props.label, "Metric")]),
+        h("div", { class: "hs-stat-row" }, [
+          h("strong", { class: "hs-stat-value" }, [str(node.props.value, "0")]),
+          ...(str(node.props.delta) ? [h("span", { class: "hs-stat-delta" }, [str(node.props.delta)])] : []),
+        ]),
+      ]),
+      textProp: "value",
+    }),
+  },
+  {
+    type: "progress",
+    label: "Progress Bar",
+    category: "data",
+    icon: "Activity",
+    description: "Percentage progress indicator",
+    container: false,
+    fields: [
+      { key: "label", label: "Label", kind: "text" },
+      { key: "value", label: "Percent (0-100)", kind: "number" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "progress",
+      props: { label: "Project completion", value: 72 },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "8px", width: "100%", "max-width": "420px" } } },
+    }),
+    render: (node) => {
+      const pct = Math.min(100, Math.max(0, num(node.props.value, 65)));
+      return h("div", { ...baseAttrs(node), class: "hs-progress" }, [
+        h("div", { class: "hs-progress-head" }, [h("span", {}, [str(node.props.label, "Progress")]), h("span", {}, [`${pct}%`])]),
+        h("div", { class: "hs-progress-track", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, [
+          h("div", { class: "hs-progress-fill", style: `width:${pct}%` }),
+        ]),
+      ]);
+    },
+  },
+  {
+    type: "alert",
+    label: "Alert Banner",
+    category: "data",
+    icon: "AlertCircle",
+    description: "Info, success, or warning callout",
+    container: false,
+    textProp: "text",
+    fields: [
+      { key: "title", label: "Title", kind: "text" },
+      { key: "text", label: "Message", kind: "textarea" },
+      {
+        key: "tone",
+        label: "Tone",
+        kind: "select",
+        options: ["info", "success", "warning", "danger"].map((v) => ({ value: v, label: v })),
+      },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "alert",
+      props: { title: "Heads up", text: "You can drag any component freely or double-click to edit text.", tone: "info" },
+      styles: { base: { default: { width: "100%", "max-width": "640px" } } },
+    }),
+    render: (node) => {
+      const tone = ["info", "success", "warning", "danger"].includes(str(node.props.tone)) ? str(node.props.tone) : "info";
+      return {
+        ...h("div", { ...baseAttrs(node), class: `hs-alert hs-alert-${tone}`, role: "alert" }, [
+          h("strong", {}, [str(node.props.title, "Notice")]),
+          h("p", {}, [str(node.props.text)]),
+        ]),
+        textProp: "text",
+      };
+    },
+  },
+  {
+    type: "timeline",
+    label: "Timeline",
+    category: "data",
+    icon: "GitCommitVertical",
+    description: "Vertical steps or roadmap",
+    container: false,
+    fields: [{ key: "items", label: "Steps", kind: "items", columns: ["Title", "Description"] }, LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "timeline",
+      props: {
+        items: [
+          { a: "Step 1 · Plan", b: "Drop sections and structure your page." },
+          { a: "Step 2 · Customize", b: "Adjust colors, glass effects, and spacing." },
+          { a: "Step 3 · Export", b: "Download clean static HTML, CSS & JS." },
+        ],
+      },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "16px", width: "100%", "max-width": "560px" } } },
+    }),
+    render: (node) =>
+      h(
+        "div",
+        { ...baseAttrs(node), class: "hs-timeline" },
+        readItems(node.props.items).map((item) =>
+          h("div", { class: "hs-timeline-item" }, [
+            h("span", { class: "hs-timeline-dot", "aria-hidden": "true" }),
+            h("div", { class: "hs-timeline-content" }, [h("strong", {}, [item.a]), ...(item.b ? [h("p", {}, [item.b])] : [])]),
+          ]),
+        ),
+      ),
+  },
+  {
+    type: "skeleton",
+    label: "Skeleton Loader",
+    category: "data",
+    icon: "Loader",
+    description: "Placeholder loading shimmer block",
+    container: false,
+    fields: [LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "skeleton",
+      styles: { base: { default: { width: "100%", height: "80px", "border-radius": "14px", "background-image": "linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%)" } } },
+    }),
+    render: (node) => h("div", { ...baseAttrs(node), class: "hs-skeleton", "aria-hidden": "true" }),
+  },
+  // ---- expanded interactive & navigation ----------------------------------
+  {
+    type: "sidebar-nav",
+    label: "Sidebar Menu",
+    category: "interactive",
+    icon: "PanelLeft",
+    description: "Vertical navigation menu",
+    container: false,
+    fields: [
+      { key: "title", label: "Heading", kind: "text" },
+      { key: "items", label: "Links", kind: "items", columns: ["Label", "URL"] },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "sidebar-nav",
+      props: {
+        title: "Workspace",
+        items: [
+          { a: "Overview", b: "#overview" },
+          { a: "Analytics", b: "#analytics" },
+          { a: "Customers", b: "#customers" },
+          { a: "Settings", b: "#settings" },
+        ],
+      },
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "flex-direction": "column",
+            gap: "4px",
+            padding: "14px",
+            width: "240px",
+            "border-radius": TOKENS.radius,
+            "background-color": TOKENS.surface1,
+            border: `1px solid ${TOKENS.border}`,
+          },
+        },
+      },
+    }),
+    render: (node) =>
+      h("nav", { ...baseAttrs(node), class: "hs-sidenav" }, [
+        ...(str(node.props.title) ? [h("div", { class: "hs-sidenav-title" }, [str(node.props.title)])] : []),
+        ...readItems(node.props.items).map((item, i) =>
+          h("a", { href: sanitizeHref(item.b), class: i === 0 ? "is-active" : "" }, [item.a]),
+        ),
+      ]),
+  },
+  {
+    type: "breadcrumb",
+    label: "Breadcrumb",
+    category: "interactive",
+    icon: "ChevronsRight",
+    description: "Page hierarchy trail",
+    container: false,
+    fields: [{ key: "items", label: "Trail", kind: "items", columns: ["Label", "URL"] }, LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "breadcrumb",
+      props: { items: [{ a: "Home", b: "#" }, { a: "Studio", b: "#" }, { a: "Components", b: "" }] },
+      styles: { base: { default: { display: "flex", "align-items": "center", gap: "8px", "font-size": "13px", color: TOKENS.muted } } },
+    }),
+    render: (node) => {
+      const items = readItems(node.props.items);
+      const children: VChild[] = [];
+      items.forEach((item, idx) => {
+        if (idx > 0) children.push(h("span", { "aria-hidden": "true", style: "opacity:0.45" }, ["/"]));
+        children.push(
+          item.b && idx < items.length - 1
+            ? h("a", { href: sanitizeHref(item.b), style: "color:inherit;text-decoration:none" }, [item.a])
+            : h("span", { style: "color:#0b1020;font-weight:600" }, [item.a]),
+        );
+      });
+      return h("nav", { ...baseAttrs(node), "aria-label": "Breadcrumb" }, children);
+    },
+  },
+  {
+    type: "pagination",
+    label: "Pagination",
+    category: "interactive",
+    icon: "Navigation",
+    description: "Page number controls",
+    container: false,
+    fields: [
+      { key: "pages", label: "Total pages", kind: "number" },
+      { key: "active", label: "Active page", kind: "number" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "pagination",
+      props: { pages: 5, active: 2 },
+      styles: { base: { default: { display: "inline-flex", "align-items": "center", gap: "6px" } } },
+    }),
+    render: (node) => {
+      const total = Math.min(10, Math.max(2, Math.round(num(node.props.pages, 5))));
+      const active = Math.min(total, Math.max(1, Math.round(num(node.props.active, 1))));
+      return h("nav", { ...baseAttrs(node), class: "hs-pagination", "aria-label": "Pagination" }, [
+        h("a", { href: "#prev", class: "hs-page-btn" }, ["‹"]),
+        ...Array.from({ length: total }, (_, i) =>
+          h("a", { href: `#page-${i + 1}`, class: i + 1 === active ? "hs-page-btn is-active" : "hs-page-btn" }, [String(i + 1)]),
+        ),
+        h("a", { href: "#next", class: "hs-page-btn" }, ["›"]),
+      ]);
+    },
+  },
+  {
+    type: "drawer",
+    label: "Drawer / Sheet",
+    category: "interactive",
+    icon: "PanelRightOpen",
+    description: "Slide-over side drawer",
+    container: true,
+    fields: [
+      { key: "trigger", label: "Trigger button", kind: "text" },
+      { key: "title", label: "Drawer title", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: (): NodeSpec => ({
+      type: "drawer",
+      props: { trigger: "Open drawer", title: "Quick Panel" },
+      children: [
+        { type: "paragraph", props: { text: "Add navigation, filters, or cart items inside this drawer." } },
+      ],
+    }),
+    render: (node, ctx) =>
+      h("div", { ...baseAttrs(node), class: "hs-drawer-wrap" }, [
+        h("button", { type: "button", class: "hs-modal-trigger", "data-hs-drawer-open": "1", ...(ctx.mode === "canvas" ? { tabindex: "-1" } : {}) }, [
+          str(node.props.trigger, "Open drawer"),
+        ]),
+        h("aside", { class: "hs-drawer", ...(ctx.mode === "canvas" ? { "data-hs-canvas": "1" } : {}) }, [
+          h("div", { class: "hs-drawer-head" }, [
+            h("strong", {}, [str(node.props.title, "Panel")]),
+            h("button", { type: "button", class: "hs-drawer-close", "data-hs-drawer-close": "1" }, ["×"]),
+          ]),
+          h("div", { class: "hs-drawer-body" }, [SLOT]),
+        ]),
+      ]),
+  },
+  {
+    type: "popover",
+    label: "Popover",
+    category: "interactive",
+    icon: "MessageCircle",
+    description: "Toggleable floating card",
+    container: false,
+    fields: [
+      { key: "trigger", label: "Button text", kind: "text" },
+      { key: "title", label: "Popover title", kind: "text" },
+      { key: "body", label: "Popover body", kind: "textarea" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "popover",
+      props: { trigger: "More info", title: "Pro Tip", body: "Click to inspect or customize this floating card." },
+      styles: { base: { default: { position: "relative", display: "inline-block" } } },
+    }),
+    render: (node) =>
+      h("details", { ...baseAttrs(node), class: "hs-dropdown" }, [
+        h("summary", {}, [str(node.props.trigger, "Info")]),
+        h("div", { class: "hs-dropdown-menu", style: "min-width:240px;padding:12px" }, [
+          h("strong", { style: "font-size:13px;margin-bottom:4px" }, [str(node.props.title)]),
+          h("span", { style: "font-size:12.5px;color:#5c6478" }, [str(node.props.body)]),
+        ]),
+      ]),
+  },
+  {
+    type: "carousel",
+    label: "Carousel Strip",
+    category: "interactive",
+    icon: "GalleryHorizontal",
+    description: "Horizontal scrollable cards",
+    container: true,
+    fields: [LEAF_FIELDS_ID],
+    defaults: (): NodeSpec => ({
+      type: "carousel",
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "flex-direction": "row",
+            gap: "16px",
+            overflow: "auto",
+            padding: "8px 4px 16px",
+            width: "100%",
+          },
+        },
+      },
+      children: [1, 2, 3, 4].map((n) => ({
+        type: "box",
+        name: `Slide ${n}`,
+        styles: {
+          base: {
+            default: {
+              "min-width": "260px",
+              flex: "0 0 auto",
+              padding: "20px",
+              "border-radius": TOKENS.radius,
+              "background-color": TOKENS.surface1,
+              border: `1px solid ${TOKENS.border}`,
+              "box-shadow": TOKENS.shadow,
+              display: "flex",
+              "flex-direction": "column",
+              gap: "8px",
+            },
+          },
+        },
+        children: [
+          { type: "badge", props: { text: `Slide 0${n}` } },
+          { type: "heading", props: { text: `Featured item ${n}`, level: "4" }, styles: { base: { default: { "font-size": "18px", "font-weight": "700", margin: "0" } } } },
+          { type: "paragraph", props: { text: "Horizontal scroll container ready for cards or photos." } },
+        ],
+      })),
+    }),
+    render: (node) => h("div", { ...baseAttrs(node), class: "hs-carousel" }, [SLOT]),
+  },
+  {
+    type: "marquee",
+    label: "Tag Strip",
+    category: "interactive",
+    icon: "ArrowLeftRight",
+    description: "Row of highlight pills",
+    container: false,
+    fields: [{ key: "items", label: "Tags", kind: "items", columns: ["Label", "URL"] }, LEAF_FIELDS_ID],
+    defaults: () => ({
+      type: "marquee",
+      props: { items: [{ a: "Fast", b: "#" }, { a: "Responsive", b: "#" }, { a: "Liquid Glass", b: "#" }, { a: "Zero Lock-in", b: "#" }, { a: "AI Ready", b: "#" }] },
+      styles: { base: { default: { display: "flex", "flex-wrap": "wrap", gap: "10px", "align-items": "center", "justify-content": "center", width: "100%" } } },
+    }),
+    render: (node) =>
+      h(
+        "div",
+        { ...baseAttrs(node), class: "hs-marquee" },
+        readItems(node.props.items).map((item) => h("span", { class: "hs-marquee-pill" }, [item.a])),
+      ),
+  },
+  {
+    type: "footer-nav",
+    label: "Footer Bar",
+    category: "interactive",
+    icon: "PanelBottom",
+    description: "Compact copyright + links footer",
+    container: false,
+    fields: [
+      { key: "brand", label: "Brand / Copyright", kind: "text" },
+      { key: "items", label: "Links", kind: "items", columns: ["Label", "URL"] },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "footer-nav",
+      props: {
+        brand: "© 2026 OpenHarnex",
+        items: [{ a: "Privacy", b: "#privacy" }, { a: "Terms", b: "#terms" }, { a: "Contact", b: "#contact" }],
+      },
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "align-items": "center",
+            "justify-content": "space-between",
+            "flex-wrap": "wrap",
+            gap: "16px",
+            width: "100%",
+            padding: "24px",
+            "border-top": `1px solid ${TOKENS.border}`,
+            "font-size": "13.5px",
+            color: TOKENS.muted,
+          },
+        },
+      },
+    }),
+    render: (node) =>
+      h("footer", baseAttrs(node), [
+        h("span", {}, [str(node.props.brand, "© OpenHarnex")]),
+        h("div", { class: "hs-nav-links" }, readItems(node.props.items).map((item) => h("a", { href: sanitizeHref(item.b) }, [item.a]))),
+      ]),
+  },
+  // ---- expanded media -----------------------------------------------------
+  {
+    type: "audio",
+    label: "Audio Player",
+    category: "media",
+    icon: "Volume2",
+    description: "HTML5 audio player",
+    container: false,
+    fields: [
+      { key: "src", label: "Audio URL (https)", kind: "media" },
+      { key: "title", label: "Track title", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "audio",
+      props: { src: "https://interactive-examples.mdn.mozilla.net/media/cc0-audio/t-rex-roar.mp3", title: "Audio Track" },
+      styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "8px", padding: "14px", "border-radius": TOKENS.radius, "background-color": TOKENS.surface1, border: `1px solid ${TOKENS.border}`, width: "100%", "max-width": "380px" } } },
+    }),
+    render: (node) => {
+      const src = sanitizeMediaSrc(node.props.src);
+      return h("div", baseAttrs(node), [
+        ...(str(node.props.title) ? [h("strong", { style: "font-size:13px" }, [str(node.props.title)])] : []),
+        h("audio", { controls: true, style: "width:100%", ...(src ? { src } : {}) }),
+      ]);
+    },
+  },
+  {
+    type: "svg-shape",
+    label: "Shape / Blob",
+    category: "media",
+    icon: "Shapes",
+    description: "Decorative geometric SVG shape",
+    container: false,
+    fields: [
+      {
+        key: "shape",
+        label: "Shape",
+        kind: "select",
+        options: ["circle", "ring", "blob", "star", "pill"].map((v) => ({ value: v, label: v })),
+      },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "svg-shape",
+      props: { shape: "blob" },
+      styles: { base: { default: { width: "140px", height: "140px", color: TOKENS.primary, display: "inline-flex" } } },
+    }),
+    render: (node) => {
+      const shape = str(node.props.shape, "blob");
+      const child: VNode =
+        shape === "circle"
+          ? h("circle", { cx: "50", cy: "50", r: "45", fill: "currentColor" })
+          : shape === "ring"
+            ? h("circle", { cx: "50", cy: "50", r: "38", fill: "none", stroke: "currentColor", "stroke-width": "10" })
+            : shape === "pill"
+              ? h("rect", { x: "5", y: "25", width: "90", height: "50", rx: "25", fill: "currentColor" })
+              : shape === "star"
+                ? h("polygon", { points: "50,5 63,36 96,38 70,59 78,92 50,74 22,92 30,59 4,38 37,36", fill: "currentColor" })
+                : h("path", { d: "M47.5,-59.8C60.9,-50.3,70.7,-34.8,74.8,-17.8C78.9,-0.8,77.3,17.8,68.2,31.9C59.2,46,42.7,55.6,25.4,62.3C8.2,69,-9.8,72.8,-26.4,67.8C-43,62.8,-58.1,49,-66.3,31.9C-74.5,14.8,-75.7,-5.6,-68.7,-22.7C-61.7,-39.8,-46.4,-53.5,-30.5,-62.3C-14.6,-71.1,1.9,-75,18.2,-71.3C34.5,-67.7,34.1,-69.3,47.5,-59.8Z", transform: "translate(50 50) scale(0.62)", fill: "currentColor" });
+      return h("svg", { ...baseAttrs(node), viewBox: "0 0 100 100", "aria-hidden": "true" }, [child]);
+    },
+  },
+  {
+    type: "map-card",
+    label: "Location Card",
+    category: "media",
+    icon: "MapPin",
+    description: "Address & map preview card",
+    container: false,
+    fields: [
+      { key: "place", label: "Place name", kind: "text" },
+      { key: "address", label: "Address", kind: "text" },
+      LEAF_FIELDS_ID,
+    ],
+    defaults: () => ({
+      type: "map-card",
+      props: { place: "OpenHarnex HQ", address: "548 Market St, San Francisco, CA" },
+      styles: {
+        base: {
+          default: {
+            padding: "20px",
+            "border-radius": TOKENS.radius,
+            "background-image": "linear-gradient(135deg, rgba(90,69,242,0.12), rgba(14,155,171,0.12))",
+            border: `1px solid ${TOKENS.border}`,
+            display: "flex",
+            "align-items": "center",
+            gap: "14px",
+            width: "100%",
+            "max-width": "380px",
+          },
+        },
+      },
+    }),
+    render: (node) =>
+      h("div", baseAttrs(node), [
+        h("span", { style: "display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#5a45f2;color:#fff;flex:none" }, [iconSvg("map-pin", 20)]),
+        h("div", {}, [
+          h("strong", { style: "display:block;font-size:15px;color:#0b1020" }, [str(node.props.place, "Location")]),
+          h("span", { style: "font-size:13px;color:#5c6478" }, [str(node.props.address, "")]),
+        ]),
+      ]),
+  },
   // ---- custom ----------------------------------------------------------------
   {
     type: "html",
@@ -877,6 +2169,58 @@ const defs: ComponentDef[] = [
       props: { html: "<div style=\"padding:16px;border:1px dashed #8b92a6;border-radius:12px\">Custom HTML</div>" },
     }),
     render: (node, ctx) => h("div", baseAttrs(node), [{ html: ctx.sanitizeHtml(str(node.props.html)) }]),
+  },
+  {
+    type: "component-21st",
+    label: "21st.dev Component",
+    category: "custom",
+    icon: "Blocks",
+    description: "Isolated React & Tailwind component imported from 21st.dev",
+    container: false,
+    fields: [],
+    defaults: () => ({
+      type: "component-21st",
+      name: "21st.dev Component",
+      props: {
+        assetId: "",
+        componentProps: {},
+        variantName: "",
+        themeMode: "auto",
+        minHeight: 160,
+      },
+      styles: {
+        base: {
+          default: {
+            width: "100%",
+            position: "relative",
+          },
+        },
+      },
+    }),
+    render: (node) => {
+      const assetId = str(node.props.assetId);
+      const minH = Math.max(48, num(node.props.minHeight, 160));
+      return h(
+        "div",
+        {
+          ...baseAttrs(node),
+          "data-hs-21st-node": "1",
+          "data-hs-21st-asset": assetId,
+          style: `position: relative; width: 100%; min-height: ${minH}px;`,
+        },
+        [
+          h(
+            "div",
+            {
+              "data-hs-21st-fallback": "1",
+              style:
+                "display: flex; align-items: center; justify-content: center; min-height: inherit; padding: 16px; border-radius: 12px; border: 1px dashed rgba(90, 69, 242, 0.28); background: rgba(90, 69, 242, 0.03); color: #5c6478; font-size: 12.5px; font-weight: 500;",
+            },
+            [assetId ? `${node.name} (${assetId})` : "Select a component from the 21st.dev Library"],
+          ),
+        ],
+      );
+    },
   },
 ];
 
@@ -1276,13 +2620,397 @@ export const TEMPLATES: TemplateDef[] = [
       return spec;
     },
   },
+  // ---- expanded section & block templates ---------------------------------
+  {
+    id: "navbar-glass",
+    label: "Glass Navbar",
+    category: "interactive",
+    icon: "PanelTop",
+    description: "Floating frosted navigation header",
+    build: () => ({
+      type: "navigation",
+      name: "Glass Navbar",
+      props: {
+        brand: "OpenHarnex",
+        items: [{ a: "Studio", b: "#studio" }, { a: "Templates", b: "#templates" }, { a: "Pricing", b: "#pricing" }, { a: "Docs", b: "#docs" }],
+        cta: "Launch App",
+        ctaHref: "#",
+      },
+      styles: {
+        base: {
+          default: {
+            display: "flex",
+            "align-items": "center",
+            "justify-content": "space-between",
+            gap: "16px",
+            width: "100%",
+            "max-width": "1080px",
+            margin: "12px auto",
+            padding: "12px 22px",
+            "border-radius": "9999px",
+            "background-color": TOKENS.glass,
+            "backdrop-filter": "blur(18px) saturate(160%)",
+            border: "1px solid rgba(255,255,255,0.6)",
+            "box-shadow": "0 8px 32px rgba(20, 28, 60, 0.08)",
+            position: "sticky",
+            top: "12px",
+            "z-index": "20",
+          },
+        },
+      },
+    }),
+  },
+  {
+    id: "hero-split",
+    label: "Split Hero",
+    category: "advanced",
+    icon: "PanelsTopLeft",
+    description: "Two-column hero with visual card",
+    build: () =>
+      section(
+        [
+          grid(
+            [
+              {
+                type: "stack",
+                name: "Hero Copy",
+                styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "18px", "align-items": "flex-start" } } },
+                children: [
+                  { type: "badge", props: { text: "Studio 2.0 · Liquid Glass" } },
+                  heading("Design & ship pages with total freedom.", "46px"),
+                  para("Drag any component, resize on the canvas, style with glass presets, and export clean HTML/CSS/JS."),
+                  { type: "button-group" },
+                ],
+              },
+              {
+                type: "image",
+                props: { src: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=900&q=80", alt: "Abstract gradient glass" },
+                styles: { base: { default: { width: "100%", "aspect-ratio": "4 / 3", "object-fit": "cover", "border-radius": "20px", "box-shadow": TOKENS.shadow } } },
+              },
+            ],
+            2,
+            "Hero Grid",
+          ),
+        ],
+        { padding: "72px 24px" },
+        "Split Hero",
+      ),
+  },
+  {
+    id: "bento-grid",
+    label: "Bento Grid",
+    category: "layout",
+    icon: "LayoutGrid",
+    description: "Asymmetric showcase cards",
+    build: () =>
+      section(
+        [
+          heading("Everything in one place", "34px", { "text-align": "center" }),
+          grid(
+            [
+              card([{ type: "stat-card", props: { label: "Build Speed", value: "10× faster", delta: "+320%" } }, para("Visual layout without writing boilerplate CSS.")], {}, "Bento 1"),
+              card([{ type: "badge", props: { text: "Direct Manipulation" } }, heading("Move & Resize", "22px", {}, "3"), para("Drag edges, corners, and layers right on the canvas.")], {}, "Bento 2"),
+              card([{ type: "badge", props: { text: "Zero Lock-in" } }, heading("Clean Code", "22px", {}, "3"), para("Export semantic HTML, CSS, and interactive JS anytime.")], {}, "Bento 3"),
+            ],
+            3,
+            "Bento Cards",
+          ),
+        ],
+        { padding: "64px 24px" },
+        "Bento Grid",
+      ),
+  },
+  {
+    id: "faq-section",
+    label: "FAQ Section",
+    category: "advanced",
+    icon: "HelpCircle",
+    description: "Heading + expandable questions",
+    build: () =>
+      section(
+        [
+          heading("Frequently asked questions", "34px", { "text-align": "center" }),
+          para("Everything you need to know about building with Harnex Studio.", { "text-align": "center" }),
+          {
+            type: "accordion",
+            props: {
+              items: [
+                { a: "Can I resize and move elements directly?", b: "Yes — select any element to drag, resize from all 8 handles, rotate, or adjust radius." },
+                { a: "Is the exported code production-ready?", b: "Yes, Studio outputs responsive HTML5, scoped CSS variables, and lightweight vanilla JS." },
+                { a: "Can I customize colors, glass, and shadows?", b: "Every color, gradient, shadow, border, and font size can be tuned visually." },
+              ],
+            },
+          },
+        ],
+        { padding: "64px 24px", "align-items": "center" },
+        "FAQ Section",
+      ),
+  },
+  {
+    id: "cta-banner",
+    label: "CTA Banner",
+    category: "advanced",
+    icon: "Megaphone",
+    description: "Gradient call-to-action card",
+    build: () =>
+      section(
+        [
+          card(
+            [
+              heading("Ready to craft your next interface?", "32px", { color: "#ffffff", "text-align": "center" }),
+              para("Start from a blank page or drop in dozens of ready-to-edit sections.", { color: "rgba(255,255,255,0.85)", "text-align": "center" }),
+              { type: "button-group" },
+            ],
+            {
+              "background-image": "linear-gradient(135deg, #5a45f2, #0e9bab)",
+              "align-items": "center",
+              padding: "48px 32px",
+              "border-radius": "24px",
+            },
+            "CTA Card",
+          ),
+        ],
+        { padding: "48px 24px" },
+        "CTA Banner",
+      ),
+  },
+  {
+    id: "contact-form",
+    label: "Contact Form",
+    category: "forms",
+    icon: "Mail",
+    description: "Name, email & message form card",
+    build: () =>
+      card(
+        [
+          heading("Get in touch", "24px", {}, "3"),
+          para("Send us a note and our team will reply within one business day."),
+          {
+            type: "form",
+            props: { success: "Message sent! We'll get back to you soon." },
+            children: [
+              { type: "input", props: { label: "Full Name", inputType: "text", placeholder: "Alex Morgan", name: "name" } },
+              { type: "input", props: { label: "Email Address", inputType: "email", placeholder: "alex@company.com", name: "email" } },
+              { type: "textarea", props: { label: "Message", name: "message", placeholder: "How can we help?", rows: 4 } },
+              { type: "button", props: { text: "Send Message" } },
+            ],
+          },
+        ],
+        { "max-width": "480px", width: "100%" },
+        "Contact Form",
+      ),
+  },
+  {
+    id: "login-card",
+    label: "Login Card",
+    category: "forms",
+    icon: "LogIn",
+    description: "Sign-in card with remember me",
+    build: () =>
+      card(
+        [
+          heading("Welcome back", "24px", {}, "3"),
+          para("Sign in to continue to your workspace."),
+          {
+            type: "form",
+            props: { success: "Signed in!" },
+            children: [
+              { type: "input", props: { label: "Email", inputType: "email", placeholder: "you@domain.com", name: "email" } },
+              { type: "input", props: { label: "Password", inputType: "password", placeholder: "••••••••", name: "password" } },
+              { type: "checkbox", props: { label: "Remember me for 30 days", checked: true } },
+              { type: "button", props: { text: "Sign In" } },
+            ],
+          },
+        ],
+        { "max-width": "400px", width: "100%" },
+        "Login Card",
+      ),
+  },
+  {
+    id: "team-grid",
+    label: "Team Grid",
+    category: "advanced",
+    icon: "Users",
+    description: "3-column team member cards",
+    build: () =>
+      section(
+        [
+          heading("Meet the team", "34px", { "text-align": "center" }),
+          grid(
+            [
+              ["Aria Chen", "Design Lead", "1534528741775-53994a69daeb"],
+              ["David Park", "Founding Engineer", "1507003211169-0a1dd7228f2d"],
+              ["Nadia Patel", "Product Architect", "1517841905240-472988babdf9"],
+            ].map(([name, role, photo]) =>
+              card(
+                [
+                  { type: "avatar", props: { src: `https://images.unsplash.com/photo-${photo}?w=300&q=80`, name: name!, status: true } },
+                  heading(name!, "18px", {}, "3"),
+                  para(role!),
+                ],
+                { "align-items": "center", "text-align": "center" },
+                name!,
+              ),
+            ),
+            3,
+            "Team Members",
+          ),
+        ],
+        { padding: "64px 24px" },
+        "Team Grid",
+      ),
+  },
+  {
+    id: "comparison-table",
+    label: "Plan Matrix",
+    category: "data",
+    icon: "Table",
+    description: "Feature comparison table section",
+    build: () =>
+      section(
+        [
+          heading("Compare plans", "32px", { "text-align": "center" }),
+          { type: "table" },
+        ],
+        { padding: "56px 24px" },
+        "Plan Matrix",
+      ),
+  },
+  {
+    id: "newsletter",
+    label: "Newsletter Box",
+    category: "forms",
+    icon: "Mail",
+    description: "Compact email signup card",
+    build: () =>
+      card(
+        [
+          { type: "badge", props: { text: "Weekly Digest" } },
+          heading("Stay in the loop", "22px", {}, "3"),
+          para("Product updates, design tips, and release notes — zero spam."),
+          { type: "form" },
+        ],
+        { "max-width": "460px", width: "100%" },
+        "Newsletter",
+      ),
+  },
+  {
+    id: "social-proof",
+    label: "Metrics Strip",
+    category: "data",
+    icon: "Award",
+    description: "4-column KPI showcase",
+    build: () =>
+      grid(
+        [
+          ["Active Creators", "42,000+", "+24%"],
+          ["Pages Published", "180k", "+41%"],
+          ["Avg Lighthouse", "99 / 100", "Fast"],
+          ["Uptime SLA", "99.98%", "Verified"],
+        ].map(([label, value, delta]) => ({
+          type: "stat-card",
+          props: { label: label!, value: value!, delta: delta! },
+        })),
+        4,
+        "Metrics Strip",
+      ),
+  },
+  {
+    id: "kanban-preview",
+    label: "Board Columns",
+    category: "data",
+    icon: "Kanban",
+    description: "3-column task board layout",
+    build: () =>
+      grid(
+        [
+          ["To Do", "Wireframe hero", "Pick color palette"],
+          ["In Progress", "Responsive navbar", "Liquid glass cards"],
+          ["Done", "Export bundle", "Mobile preview"],
+        ].map(([col, t1, t2]) =>
+          card(
+            [
+              { type: "badge", props: { text: col! } },
+              card([heading(t1!, "15px", {}, "4"), para("Assigned · High priority")], { padding: "14px" }, t1!),
+              card([heading(t2!, "15px", {}, "4"), para("Updated today")], { padding: "14px" }, t2!),
+            ],
+            { "background-color": TOKENS.surface2 },
+            col!,
+          ),
+        ),
+        3,
+        "Kanban Board",
+      ),
+  },
+  {
+    id: "music-player",
+    label: "Media Card",
+    category: "media",
+    icon: "Music",
+    description: "Cover image + audio player",
+    build: () =>
+      card(
+        [
+          {
+            type: "image",
+            props: { src: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80", alt: "Studio session" },
+            styles: { base: { default: { width: "100%", "aspect-ratio": "16 / 9", "object-fit": "cover", "border-radius": "12px" } } },
+          },
+          heading("Ambient Focus Mix", "18px", {}, "3"),
+          { type: "audio" },
+        ],
+        { "max-width": "380px", width: "100%" },
+        "Media Card",
+      ),
+  },
+  {
+    id: "footer-full",
+    label: "Full Footer",
+    category: "advanced",
+    icon: "PanelBottom",
+    description: "Multi-column footer with links",
+    build: () =>
+      section(
+        [
+          grid(
+            [
+              {
+                type: "stack",
+                name: "Brand",
+                styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "10px" } } },
+                children: [heading("OpenHarnex", "20px", {}, "3"), para("Visual website & interface builder powered by clean web standards.")],
+              },
+              {
+                type: "stack",
+                name: "Product",
+                styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "8px" } } },
+                children: [heading("Product", "15px", {}, "4"), { type: "link", props: { text: "Studio", href: "#" } }, { type: "link", props: { text: "Templates", href: "#" } }],
+              },
+              {
+                type: "stack",
+                name: "Resources",
+                styles: { base: { default: { display: "flex", "flex-direction": "column", gap: "8px" } } },
+                children: [heading("Resources", "15px", {}, "4"), { type: "link", props: { text: "Documentation", href: "#" } }, { type: "link", props: { text: "Changelog", href: "#" } }],
+              },
+            ],
+            3,
+            "Footer Columns",
+          ),
+          { type: "footer-nav" },
+        ],
+        { padding: "56px 24px 32px", "border-top": `1px solid ${TOKENS.border}` },
+        "Full Footer",
+      ),
+  },
 ];
 
 export const LIBRARY_CATEGORIES: { id: ComponentCategory; label: string }[] = [
   { id: "layout", label: "Layout" },
   { id: "basic", label: "Basic" },
+  { id: "forms", label: "Forms" },
+  { id: "data", label: "Data" },
   { id: "interactive", label: "Interactive" },
-  { id: "advanced", label: "Advanced" },
+  { id: "advanced", label: "Sections" },
   { id: "media", label: "Media" },
   { id: "custom", label: "Custom" },
 ];

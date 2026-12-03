@@ -177,17 +177,17 @@ function LayerRow({
       onMouseEnter={() => store().setHover(id)}
       onMouseLeave={() => store().setHover(null)}
       className={cn(
-        "group relative flex h-7 cursor-default items-center gap-1 rounded-[7px] pr-1 text-[12px]",
+        "group relative flex h-7 cursor-default items-center gap-1 rounded-[7px] pe-1 text-[12px]",
         selected ? "bg-[var(--primary-soft)] text-[var(--primary)]" : hovered ? "bg-[var(--surface-2)]" : "hover:bg-[var(--surface-2)]",
         node.hidden && "opacity-50",
         dropZone === "inside" && "ring-2 ring-inset ring-[var(--primary)]",
       )}
-      style={{ paddingLeft: 4 + depth * 12 }}
+      style={{ paddingInlineStart: 4 + depth * 12 }}
     >
       {dropZone === "before" || dropZone === "after" ? (
         <span
-          className="pointer-events-none absolute right-1 h-0.5 rounded-full bg-[var(--primary)]"
-          style={{ left: 4 + depth * 12, [dropZone === "before" ? "top" : "bottom"]: -1 }}
+          className="pointer-events-none absolute h-0.5 rounded-full bg-[var(--primary)]"
+          style={{ insetInlineStart: 4 + depth * 12, insetInlineEnd: 4, [dropZone === "before" ? "top" : "bottom"]: -1 }}
         />
       ) : null}
       <button
@@ -200,7 +200,7 @@ function LayerRow({
         }}
         className={cn("grid size-4 place-items-center rounded text-[var(--muted-foreground)]", !hasChildren && "invisible")}
       >
-        <ChevronRight className={cn("size-3 transition-transform", !collapsed && "rotate-90")} />
+        <ChevronRight className={cn("size-3 transition-transform rtl:rotate-180", !collapsed && "rotate-90 rtl:rotate-90")} />
       </button>
       <LucideByName name={def?.icon ?? "Box"} className="size-3.5 shrink-0 opacity-70" />
       {renaming ? (

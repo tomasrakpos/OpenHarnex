@@ -6,6 +6,7 @@
 import { getDef, type RenderContext } from "./registry";
 import { escapeHtml, escapeInlineScript, sanitizeStylesheet } from "./sanitize";
 import type { Breakpoint, NodeAnimation, StudioDocument, StudioNode, StyleDecl, StyleState } from "./types";
+import { compileTwentyFirstSandboxHtml } from "../twentyfirst/sandboxCompiler";
 import { isRaw, isSlot, VOID_TAGS, type VChild, type VNode } from "./vnode";
 
 export const nodeClass = (id: string) => `hs-${id}`;
@@ -250,9 +251,62 @@ img, video { max-width: 100%; }
 .hs-nav-links a:hover { color: #0b1020; }
 .hs-nav-cta { padding: 9px 16px; border-radius: 9999px; background: #5a45f2; color: #fff; text-decoration: none; font-weight: 600; }
 @media (max-width: ${doc.settings.mobileMax}px) { .hs-nav-links { display: none; } }
-.hs-field input, .hs-field textarea { font: inherit; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(9,12,25,0.14); background: #fff; color: #0b1020; outline: none; transition: border-color 150ms ease, box-shadow 150ms ease; }
-.hs-field input:focus, .hs-field textarea:focus { border-color: #5a45f2; box-shadow: 0 0 0 3px rgba(90,69,242,0.18); }
+.hs-field input, .hs-field textarea, .hs-field select { font: inherit; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(9,12,25,0.14); background: #fff; color: #0b1020; outline: none; transition: border-color 150ms ease, box-shadow 150ms ease; }
+.hs-field input:focus, .hs-field textarea:focus, .hs-field select:focus { border-color: #5a45f2; box-shadow: 0 0 0 3px rgba(90,69,242,0.18); }
 .hs-form-success { padding: 12px 14px; border-radius: 12px; background: rgba(15,157,105,0.1); color: #0b6e4a; font-weight: 500; }
+.hs-list-item { display: flex; align-items: baseline; gap: 10px; }
+.hs-list-marker { color: #5a45f2; font-weight: 700; flex: none; }
+.hs-list-sub { color: #5c6478; font-weight: 400; }
+.hs-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 9999px; display: block; border: 2px solid #fff; box-shadow: 0 4px 12px rgba(20,28,60,0.12); }
+.hs-avatar-dot { position: absolute; right: 1px; bottom: 1px; width: 12px; height: 12px; border-radius: 9999px; background: #10b981; border: 2px solid #fff; }
+.hs-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.hs-check input { width: 16px; height: 16px; accent-color: #5a45f2; }
+.hs-switch input { position: absolute; opacity: 0; pointer-events: none; }
+.hs-switch-track { width: 42px; height: 24px; border-radius: 9999px; background: rgba(9,12,25,0.16); padding: 2px; display: inline-flex; align-items: center; transition: background 180ms ease; flex: none; }
+.hs-switch-thumb { width: 20px; height: 20px; border-radius: 9999px; background: #fff; box-shadow: 0 2px 5px rgba(9,12,25,0.2); transition: transform 180ms ease; }
+.hs-switch input:checked + .hs-switch-track { background: #5a45f2; }
+.hs-switch input:checked + .hs-switch-track .hs-switch-thumb { transform: translateX(18px); }
+.hs-radio-legend { font-weight: 600; color: #0b1020; margin-bottom: 4px; }
+.hs-search-bar input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 6px 12px; font: inherit; color: #0b1020; }
+.hs-search-btn { border: 0; padding: 8px 16px; border-radius: 9999px; background: #5a45f2; color: #fff; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
+.hs-upload { cursor: pointer; transition: border-color 150ms ease, background 150ms ease; }
+.hs-upload:hover { border-color: #5a45f2; }
+.hs-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+.hs-table th { padding: 12px 16px; font-weight: 600; color: #0b1020; background: rgba(9,12,25,0.03); border-bottom: 1px solid rgba(9,12,25,0.09); }
+.hs-table td { padding: 11px 16px; color: #2a3147; border-bottom: 1px solid rgba(9,12,25,0.06); }
+.hs-table-striped tbody tr:nth-child(even) { background: rgba(9,12,25,0.02); }
+.hs-stat-label { font-size: 13px; color: #5c6478; font-weight: 500; }
+.hs-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.hs-stat-value { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; color: #0b1020; }
+.hs-stat-delta { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 9999px; background: rgba(15,157,105,0.12); color: #0b6e4a; }
+.hs-progress-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: #2a3147; }
+.hs-progress-track { height: 8px; border-radius: 9999px; background: rgba(9,12,25,0.08); overflow: hidden; }
+.hs-progress-fill { height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #5a45f2, #0e9bab); }
+.hs-alert { padding: 14px 18px; border-radius: 14px; border: 1px solid; display: flex; flex-direction: column; gap: 4px; }
+.hs-alert p { margin: 0; font-size: 13.5px; opacity: 0.9; }
+.hs-alert-info { background: rgba(90,69,242,0.08); border-color: rgba(90,69,242,0.22); color: #2d2380; }
+.hs-alert-success { background: rgba(15,157,105,0.1); border-color: rgba(15,157,105,0.25); color: #0b6e4a; }
+.hs-alert-warning { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.3); color: #92400e; }
+.hs-alert-danger { background: rgba(239,68,68,0.1); border-color: rgba(239,68,68,0.26); color: #991b1b; }
+.hs-timeline-item { position: relative; padding-left: 24px; display: flex; flex-direction: column; gap: 2px; }
+.hs-timeline-item::before { content: ""; position: absolute; left: 5px; top: 18px; bottom: -18px; width: 2px; background: rgba(90,69,242,0.18); }
+.hs-timeline-item:last-child::before { display: none; }
+.hs-timeline-dot { position: absolute; left: 0; top: 5px; width: 12px; height: 12px; border-radius: 9999px; background: #5a45f2; box-shadow: 0 0 0 4px rgba(90,69,242,0.14); }
+.hs-timeline-content p { margin: 2px 0 0; font-size: 13.5px; color: #5c6478; }
+.hs-skeleton { background-size: 200% 100%; animation: hs-shimmer 1.6s infinite linear; }
+@keyframes hs-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.hs-sidenav-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #5c6478; padding: 4px 10px 6px; }
+.hs-sidenav a { padding: 8px 10px; border-radius: 9px; color: #2a3147; text-decoration: none; font-size: 14px; font-weight: 500; }
+.hs-sidenav a:hover { background: rgba(9,12,25,0.04); }
+.hs-sidenav a.is-active { background: rgba(90,69,242,0.1); color: #5a45f2; font-weight: 600; }
+.hs-page-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid rgba(9,12,25,0.12); background: #fff; color: #2a3147; text-decoration: none; font-size: 13px; font-weight: 600; }
+.hs-page-btn.is-active { background: #5a45f2; color: #fff; border-color: #5a45f2; }
+.hs-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(360px, 90vw); background: #fff; box-shadow: -12px 0 40px rgba(20,28,60,0.18); padding: 20px; z-index: 60; transform: translateX(100%); transition: transform 220ms ease; display: flex; flex-direction: column; gap: 14px; }
+.hs-drawer.is-open { transform: translateX(0); }
+.hs-drawer[data-hs-canvas] { position: relative; transform: none; width: 100%; max-width: 340px; margin-top: 12px; border-radius: 14px; border: 1px dashed rgba(90,69,242,0.45); box-shadow: 0 8px 24px rgba(20,28,60,0.1); }
+.hs-drawer-head { display: flex; align-items: center; justify-content: space-between; }
+.hs-drawer-close { border: 0; background: rgba(9,12,25,0.06); width: 28px; height: 28px; border-radius: 9999px; font-size: 16px; cursor: pointer; }
+.hs-marquee-pill { padding: 8px 16px; border-radius: 9999px; background: rgba(255,255,255,0.78); border: 1px solid rgba(9,12,25,0.1); font-size: 13px; font-weight: 600; color: #2a3147; }
 `.trim();
 }
 
@@ -293,12 +347,32 @@ function nodeToHtml(doc: StudioDocument, id: string, ctx: RenderContext, depth: 
   const vnode = def.render(node, ctx);
   const indent = "  ".repeat(depth);
   const childHtml = node.children.map((c) => nodeToHtml(doc, c, ctx, depth + 1)).filter(Boolean);
-  const slot = childHtml.length ? `\n${childHtml.map((h) => `${indent}  ${h}`).join("\n")}\n${indent}` : "";
+  let slot = childHtml.length ? `\n${childHtml.map((h) => `${indent}  ${h}`).join("\n")}\n${indent}` : "";
   const classes = [nodeClass(node.id), ...(typeof vnode.attrs.class === "string" ? [vnode.attrs.class] : []), ...(node.classes ?? [])];
   const extra: Record<string, string | boolean> = { ...(node.attributes ?? {}), class: classes.join(" ") };
   if (node.animation && node.animation.preset !== "none" && (node.animation.trigger === "inView" || node.animation.trigger === "click")) {
     extra["data-hs-trigger"] = node.animation.trigger;
   }
+  if (ctx.mode === "export" && node.type === "component-21st") {
+    const assetId = typeof node.props.assetId === "string" ? node.props.assetId : "";
+    const asset = assetId ? doc.externalComponents?.[assetId] : undefined;
+    if (asset) {
+      const minH = Math.max(48, Number(node.props.minHeight) || 160);
+      const srcDoc = compileTwentyFirstSandboxHtml({
+        asset,
+        instanceId: node.id,
+        componentProps: (node.props.componentProps as Record<string, unknown> | undefined) ?? {},
+        variantName: typeof node.props.variantName === "string" ? node.props.variantName : "",
+        themeMode: node.props.themeMode === "dark" || node.props.themeMode === "light" ? node.props.themeMode : "auto",
+        preferDemo: true,
+        interactive: true,
+      });
+      const frameHtml = `<iframe title="${escapeHtml(asset.name)}" sandbox="allow-scripts" data-hs-21st-frame="${escapeHtml(node.id)}" srcdoc="${escapeHtml(srcDoc)}" style="width:100%;min-height:${minH}px;height:${minH}px;border:0;display:block;background:transparent;"></iframe>`;
+      const open = `<${vnode.tag}${attrsToHtml({ ...vnode.attrs, ...extra })}>`;
+      return `${open}${frameHtml}</${vnode.tag}>`;
+    }
+  }
+  void slot;
   return vnodeToHtml(vnode, slot, indent, extra);
 }
 
@@ -335,6 +409,18 @@ export const RUNTIME_JS = `(function () {
   document.querySelectorAll("[data-hs-modal-close]").forEach(function (btn) {
     btn.addEventListener("click", function () { var d = btn.closest("dialog"); if (d) d.close(); });
   });
+  document.querySelectorAll("[data-hs-drawer-open]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var drawer = btn.parentElement && btn.parentElement.querySelector(".hs-drawer");
+      if (drawer) drawer.classList.add("is-open");
+    });
+  });
+  document.querySelectorAll("[data-hs-drawer-close]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var drawer = btn.closest(".hs-drawer");
+      if (drawer) drawer.classList.remove("is-open");
+    });
+  });
   document.querySelectorAll("[data-hs-tabs]").forEach(function (root) {
     root.querySelectorAll("[data-hs-tab]").forEach(function (tab) {
       tab.addEventListener("click", function () {
@@ -353,6 +439,13 @@ export const RUNTIME_JS = `(function () {
       msg.textContent = form.getAttribute("data-hs-success") || "Thanks!";
       form.replaceWith(msg);
     });
+  });
+  window.addEventListener("message", function (ev) {
+    if (!ev.data || ev.data.__hx21 !== true || ev.data.type !== "height") return;
+    var f = document.querySelector('[data-hs-21st-frame="' + String(ev.data.instanceId || "").replace(/"/g, "") + '"]');
+    if (f && typeof ev.data.height === "number" && ev.data.height >= 40) {
+      f.style.height = Math.round(ev.data.height) + "px";
+    }
   });
 })();`;
 
@@ -402,4 +495,49 @@ export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (
     nodes: Object.fromEntries(Object.entries(doc.nodes).filter(([k]) => ids.has(k))),
   };
   return { html: nodeToHtml(doc, id, ctx, 0), css: generateNodeCss(subDoc, { mode: "export" }) };
+}
+
+/** Exports imported 21st.dev component source files, dependencies, and license attribution for ZIP bundles. */
+export function exportTwentyFirstBundle(doc: StudioDocument): {
+  files: Array<{ path: string; content: string }>;
+  dependencies: Record<string, string>;
+  attribution: string;
+} {
+  const assets = Object.values(doc.externalComponents ?? {});
+  if (!assets.length) return { files: [], dependencies: {}, attribution: "" };
+
+  const files: Array<{ path: string; content: string }> = [];
+  const dependencies: Record<string, string> = {
+    react: "^18.3.1",
+    "react-dom": "^18.3.1",
+  };
+  const attributionLines = [
+    "# Third-Party Component Attribution (21st.dev Ecosystem)",
+    "",
+    "This project includes React/Tailwind components imported via Harnex Studio:",
+    "",
+  ];
+
+  for (const asset of assets) {
+    const folder = asset.id.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase();
+    for (const f of asset.files) {
+      const cleanRel = f.path.replace(/^\/+/, "");
+      files.push({
+        path: `components/21st/${folder}/${cleanRel}`,
+        content: f.content,
+      });
+    }
+    for (const [pkg, ver] of Object.entries(asset.dependencies ?? {})) {
+      if (!dependencies[pkg]) dependencies[pkg] = ver;
+    }
+    attributionLines.push(
+      `- **${asset.name}** (${asset.ref})${asset.author ? ` by ${asset.author}` : ""} — ${asset.license || "See 21st.dev listing"}${asset.url ? ` (${asset.url})` : ""}`,
+    );
+  }
+
+  return {
+    files,
+    dependencies,
+    attribution: attributionLines.join("\n") + "\n",
+  };
 }

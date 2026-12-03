@@ -21,7 +21,7 @@ export function MessageStatusSlot({ phase, status }: { phase: StatusPhase; statu
   const fade = reduce ? { duration: 0 } : { duration: 0.24, ease: EASE };
 
   return (
-    <div data-slot="message-status" data-status-phase={phase}>
+    <div data-slot="message-status" data-status-phase={phase} dir="ltr">
       <AnimatePresence initial={false}>
         {active ? (
           <motion.div
@@ -53,14 +53,17 @@ export function MessageStatusSlot({ phase, status }: { phase: StatusPhase; statu
                 <motion.span
                   key={status}
                   data-status-text=""
-                  className="absolute inset-0 flex min-w-0 items-center"
+                  dir="ltr"
+                  className="absolute inset-0 flex min-w-0 items-center justify-start"
                   initial={reduce ? false : { opacity: 0, y: 3, filter: "blur(3px)" }}
                   animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                   exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: -3, filter: "blur(3px)" }}
                   transition={fade}
-                  dir="auto"
                 >
-                  <span className="block min-w-0 truncate text-[12.5px] font-medium tracking-[0.01em]">
+                  <span
+                    dir="auto"
+                    className="block min-w-0 truncate text-[12.5px] font-medium tracking-[0.01em]"
+                  >
                     <TextShimmer>{status}</TextShimmer>
                   </span>
                 </motion.span>

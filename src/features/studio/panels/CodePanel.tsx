@@ -1,14 +1,14 @@
 import { ShieldCheck } from "lucide-react";
 import * as React from "react";
-import { setProps, setStyles, updateSettings } from "../engine/document";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { setProps, updateSettings } from "../engine/document";
 import { exportSite } from "../engine/render";
 import { parseDeclarations } from "../engine/sanitize";
 import { sanitizeCustomHtml } from "../canvas/Canvas";
 import { useStudioT } from "../i18n";
-import { useStudioStore } from "../state/store";
+import { applyStudioStyles, useStudioStore } from "../state/store";
 import { SmallButton } from "../ui/controls";
 import { CodeEditor } from "./CodeEditor";
-import { Segmented } from "@/components/ui/segmented";
 
 type Tab = "element" | "html" | "pageCss" | "pageJs" | "generated";
 
@@ -30,9 +30,15 @@ export function CodePanel() {
 
   return (
     <div className="space-y-3 p-3">
-      <div className="overflow-x-auto">
-        <Segmented size="sm" value={effective} onChange={setTab} options={tabs} aria-label="Code" />
-      </div>
+      <Tabs value={effective} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList aria-label="Code" className="w-full [&_[role=tab]]:min-h-7 [&_[role=tab]]:px-2.5 [&_[role=tab]]:py-1 [&_[role=tab]]:text-[11.5px]">
+          {tabs.map((item) => (
+            <TabsTrigger key={item.value} value={item.value}>
+              {item.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
       {effective === "element" && node ? <ElementCss key={`${node.id}`} nodeId={node.id} /> : null}
       {effective === "html" && node ? <HtmlEditor key={node.id} nodeId={node.id} /> : null}
       {effective === "pageCss" ? <PageCode kind="css" /> : null}
@@ -45,8 +51,10 @@ export function CodePanel() {
 function ElementCss({ nodeId }: { nodeId: string }) {
   const t = useStudioT();
   const bp = useStudioStore((s) => s.breakpoint);
+  const responsiveOverride = useStudioStore((s) => s.responsiveOverride);
+  const effectiveBp = responsiveOverride ? bp : "base";
   const state = useStudioStore((s) => s.editState);
-  const decl = useStudioStore((s) => s.doc.nodes[nodeId]?.styles[bp]?.[state]);
+  const decl = useStudioStore((s) => s.doc.nodes[nodeId]?.styles[effectiveBp]?.[state]);
   const source = React.useMemo(
     () => Object.entries(decl ?? {}).map(([k, v]) => `${k}: ${v};`).join("\n"),
     [decl],
@@ -58,12 +66,13 @@ function ElementCss({ nodeId }: { nodeId: string }) {
     const parsed = parseDeclarations(draft);
     setRejected(parsed.rejected);
     const clear = Object.fromEntries(Object.keys(decl ?? {}).map((k) => [k, null]));
-    useStudioStore.getState().commit((d) => setStyles(d, [nodeId], bp, state, { ...clear, ...parsed.styles }));
+    const sNow = useStudioStore.getState();
+    sNow.commit((d) => applyStudioStyles(d, [nodeId], bp, state, { ...clear, ...parsed.styles }, sNow.responsiveOverride));
   };
   return (
     <div className="space-y-2">
       <p className="text-[11.5px] text-[var(--muted-foreground)]">
-        {t("studio.code.elementHint", { bp: t(`studio.bp.${bp}`), state: t(`studio.state.${state}`) })}
+        {t("studio.code.elementHint", { bp: t(`studio.bp.${effectiveBp}`), state: t(`studio.state.${state}`) })}
       </p>
       <CodeEditor value={draft} onChange={setDraft} language="css" ariaLabel={t("studio.code.element")} height={240} />
       {rejected.length ? (
@@ -139,17 +148,13 @@ function Generated() {
   const bundle = React.useMemo(() => exportSite(doc, sanitizeCustomHtml), [doc]);
   return (
     <div className="space-y-2">
-      <Segmented
-        size="sm"
-        value={which}
-        onChange={setWhich}
-        options={[
-          { value: "html", label: "HTML" },
-          { value: "css", label: "CSS" },
-          { value: "js", label: "JS" },
-        ]}
-        aria-label={t("studio.code.generated")}
-      />
+      <Tabs value={which} onValueChange={(v) => setWhich(v as "html" | "css" | "js")}>
+        <TabsList aria-label={t("studio.code.generated")} className="[&_[role=tab]]:min-h-7 [&_[role=tab]]:px-3 [&_[role=tab]]:py-1 [&_[role=tab]]:text-[11.5px]">
+          <TabsTrigger value="html">HTML</TabsTrigger>
+          <TabsTrigger value="css">CSS</TabsTrigger>
+          <TabsTrigger value="js">JS</TabsTrigger>
+        </TabsList>
+      </Tabs>
       <p className="text-[11px] text-[var(--muted-foreground)]">{t("studio.code.readonly")}</p>
       <CodeEditor
         value={which === "html" ? bundle.html : which === "css" ? bundle.css : bundle.js}

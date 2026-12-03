@@ -1,4 +1,5 @@
-import { ArrowUpLeft, Bot, ClipboardPaste, Copy, CopyPlus, Eye, EyeOff, Group, Lock, Package, Scissors, Trash2, Unlock } from "lucide-react";
+import { motion } from "framer-motion";
+import { ArrowUpLeft, Bot, ClipboardPaste, Copy, CopyPlus, Eye, EyeOff, Group, Lock, Move, Package, Paintbrush, Scissors, Trash2, Unlock } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { toSpec, updateNode } from "../engine/document";
@@ -77,6 +78,9 @@ export function ContextMenu({ state, onClose, onExportComponent }: { state: Cont
     { icon: <Scissors />, label: t("studio.ctx.cut"), kbd: "⌘X", run: store.cutSelection, disabled: !hasSel || onlyRoot },
     { icon: <ClipboardPaste />, label: t("studio.ctx.paste"), kbd: "⌘V", run: store.paste, disabled: clipboard.length === 0 },
     { icon: <CopyPlus />, label: t("studio.ctx.duplicate"), kbd: "⌘D", run: store.duplicateSelection, disabled: !hasSel || onlyRoot },
+    { icon: <Paintbrush />, label: t("studio.tool.copyStyle"), run: store.copyStyle, disabled: !hasSel || onlyRoot },
+    { icon: <ClipboardPaste />, label: t("studio.tool.pasteStyle"), run: store.pasteStyle, disabled: !hasSel || onlyRoot || !useStudioStore.getState().copiedStyle },
+    { icon: <Move />, label: t("studio.tool.freePos"), run: store.toggleAbsolutePosition, disabled: !hasSel || onlyRoot },
     { icon: <Group />, label: t("studio.ctx.group"), kbd: "⌘G", run: store.groupSelection, disabled: !hasSel || onlyRoot },
     { icon: <ArrowUpLeft />, label: t("studio.ctx.selectParent"), kbd: "Esc", run: store.selectParent, disabled: !hasSel || onlyRoot },
     "sep",
@@ -91,10 +95,14 @@ export function ContextMenu({ state, onClose, onExportComponent }: { state: Cont
   ];
 
   return (
-    <div
+    <motion.div
       ref={ref}
       role="menu"
-      className="glass-card fixed z-[95] min-w-[210px] rounded-[14px] p-1 shadow-lg"
+      initial={{ opacity: 0, scale: 0.95, y: -4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.96, y: -3, transition: { duration: 0.1 } }}
+      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+      className="glass-card fixed z-[95] min-w-[210px] origin-top-left rounded-[14px] p-1 shadow-lg"
       style={{ left: pos.x, top: pos.y }}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
@@ -129,6 +137,6 @@ export function ContextMenu({ state, onClose, onExportComponent }: { state: Cont
           </button>
         ),
       )}
-    </div>
+    </motion.div>
   );
 }
