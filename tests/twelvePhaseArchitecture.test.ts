@@ -41,7 +41,10 @@ describe("12-Phase Cloud Architecture & AI Studio Upgrade", () => {
       expect(sql).toContain(`alter table ${table} enable row level security`);
     }
 
-    expect(sql).toContain("default 100");
+    // The retired 12-phase default (100) was reconciled to the product's
+    // ledger-backed 5-credit signup grant in 0014; MASTER must never regress.
+    expect(sql).toContain("default 5.00");
+    expect(sql).not.toContain("default 100");
     expect(sql).toContain("is_public boolean");
     expect(sql).toContain("is_active_for_router boolean");
     expect(sql).toContain("'interrupted'");

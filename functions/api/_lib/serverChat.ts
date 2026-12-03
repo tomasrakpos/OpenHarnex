@@ -1170,9 +1170,33 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
 
   // -------------------------------------------------------------------------
   // Path 1: Inline user-supplied BYOK provider — 0 credits deducted
+  //
+  // The inline provider may describe WHERE to send the request, but never which
+  // secret to use: a key supplied in the request body is rejected. Keys must
+  // live in the user's encrypted vault (`/api/user-providers`, AES-GCM at rest)
+  // so they can be rotated, audited and revoked, and so a logged request/body
+  // never contains a live credential.
   // -------------------------------------------------------------------------
   if (valid.customProvider) {
     const cp = valid.customProvider;
+    if (cp.apiKey) {
+      return jsonError(
+        request,
+        env,
+        400,
+        "Inline API keys are not accepted. Save the provider in your account so the key is stored in the encrypted vault, then send userProviderId/userModelId.",
+        "byok_requires_vault",
+      );
+    }
+    if (!valid.userProviderId && !valid.userModelId) {
+      return jsonError(
+        request,
+        env,
+        400,
+        "Add the provider to your account first so its key can be stored in the encrypted vault.",
+        "byok_requires_vault",
+      );
+    }
     const now = new Date().toISOString();
     const providerRow: ProviderRow = {
       id: "custom-byok",

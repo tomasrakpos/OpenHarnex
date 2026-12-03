@@ -1,0 +1,33 @@
+name: verify4
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  v:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://openharnex.pages.dev
+          OUT=/tmp/o.md
+          echo "| check | result |" > $OUT; echo "|---|---|" >> $OUT
+          curl -sS -o /tmp/i.html $B/
+          ENTRY=$(grep -oE 'assets/index-[A-Za-z0-9._-]+\.js' /tmp/i.html | head -1)
+          echo "| prod entry | $ENTRY |" >> $OUT
+          echo "| deploy 0baf3ac0 entry | $(curl -sS https://0baf3ac0.openharnex.pages.dev/ | grep -oE 'assets/index-[A-Za-z0-9._-]+\.js' | head -1) |" >> $OUT
+          echo "| prod entry sha256 | $(curl -sS $B/$ENTRY | sha256sum | cut -c1-16) |" >> $OUT
+          echo "| deploy 0baf3ac0 entry sha256 | $(curl -sS https://0baf3ac0.openharnex.pages.dev/$ENTRY | sha256sum | cut -c1-16) |" >> $OUT
+          echo "| /api/config | $(curl -sS -o /tmp/c -w '%{http_code}' $B/api/config) $(cat /tmp/c) |" >> $OUT
+          echo "| /api/session (no auth) | $(curl -sS -o /tmp/s -w '%{http_code}' $B/api/session) $(head -c 90 /tmp/s) |" >> $OUT
+          echo "| /api/health | $(curl -sS -o /tmp/h -w '%{http_code}' $B/api/health) |" >> $OUT
+          echo "| missing asset fallback | $(curl -sS -o /dev/null -w '%{http_code}' $B/assets/nope-zzz.js) |" >> $OUT
+          # does the live bundle carry the new loading state?
+          curl -sS -o /tmp/app.js $B/$ENTRY
+          echo "| bundle has profileLoading flag | $(grep -c 'profileLoading' /tmp/app.js || true) |" >> $OUT
+          echo "| bundle has data-credits-state | $(grep -c 'data-credits-state' /tmp/app.js || true) |" >> $OUT
+          echo "| bundle has data-auth-state | $(grep -c 'data-auth-state' /tmp/app.js || true) |" >> $OUT
+          sed -i 's/|/¦/g' $OUT; cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(sed -i 's/|/¦/g' $OUT; cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

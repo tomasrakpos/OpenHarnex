@@ -1935,6 +1935,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
           };
           await db.messages.put(finished);
+          void upsertCloudMessage(chat.id, finished, finished.status);
           void autoVersionIfCode(chat.id, assistantId, finished.content);
           if (finalContent) void useAuthStore.getState().refresh();
           set((state) => ({
@@ -2247,6 +2248,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
         };
         await db.messages.put(finished);
+        void upsertCloudMessage(chat.id, finished, finished.status);
         void autoVersionIfCode(chat.id, assistantId, finished.content);
         // Router traffic can charge the account server-side (site routers do,
         // BYOK members don't) — re-sync the gauge with the server either way.
@@ -2427,8 +2429,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         } else if (partial) {
           window.setTimeout(() => void useAuthStore.getState().refresh(), 300);
         }
-        const isMidStream = Boolean(partial.trim() || controller.signal.aborted);
-        const errMessage = isMidStream ? "error.interrupted" : (apiError.message ?? "error.serverBusy");
+        // An interruption is a stream that was cut while it was still producing
+        // text (Stop button, dropped network, refresh). A finished stream that
+        // simply produced nothing must say so instead of blaming the connection.
+        const aborted = controller.signal.aborted || apiError.message === "aborted";
+        const isMidStream = Boolean(partial.trim()) && aborted;
+        const errMessage = isMidStream
+          ? "error.interrupted"
+          : apiError.message && apiError.message !== "aborted"
+            ? apiError.message
+            : partial.trim()
+              ? "error.interrupted"
+              : "error.empty";
         const persisted = get().messages.find((m) => m.id === assistantId);
         if (persisted) {
           const failed: Message = {
@@ -2675,6 +2687,15 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
       };
       await db.messages.put(finished);
+      // Mirror the finished reply to PostgreSQL. Replies generated in the browser
+      // with the user's own key never touch the server, and this path used to
+      // skip the cloud write entirely: the row created when streaming started
+      // stayed `status:"streaming"` with 0 characters forever. On the next load
+      // `hydrateUserData` mapped that blank row over the finished local reply
+      // (empty content, then flagged `error.interrupted` + `error.empty`), so a
+      // reply the user had just read vanished and every follow-up failed the same
+      // way. One small row per reply is the price of reload surviving.
+      void upsertCloudMessage(chat.id, finished, finished.status);
       void autoVersionIfCode(chat.id, assistantId, finished.content);
       // Re-sync the credit gauge with the server. User-added providers never
       // drain credits server-side, so this heals any stale local drift.
@@ -2707,12 +2728,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       const partial = get().streaming?.content ?? "";
       const persisted = get().messages.find((m) => m.id === assistantId);
       if (persisted) {
+        const abortedHere = controller.signal.aborted || apiError.message === "aborted";
         const failed: Message = {
           ...persisted,
           content: partial,
+          status: abortedHere ? "interrupted" : "error",
           error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" },
         };
         await db.messages.put(failed);
+        // Same reason as the success path: a failed BYOK attempt must leave a
+        // finalised cloud row, never a `streaming` placeholder that a reload turns
+        // into a blank `error.interrupted` bubble.
+        void upsertCloudMessage(chat.id, failed, failed.status);
         set((state) => ({
           messages: state.messages.map((m) => (m.id === assistantId ? failed : m)),
           streaming: null,
@@ -2745,7 +2772,23 @@ function flushOnLeave(): void {
   const state = useChatsStore.getState();
   const streaming = state.streaming;
   if (!streaming) return;
+  // 1. Local: persist the newest partial text so a reload shows it immediately.
   void flushPartialToDexie(useChatsStore.getState, streaming.messageId);
+  // 2. Cloud: mark the row `interrupted` server-side with the same partial text.
+  //    Without this the server row kept `status="streaming"` and no content, so
+  //    a reload (or another device) hydrated an empty bubble and the reply that
+  //    had already been generated was lost. `sendBeacon`/keepalive keeps the
+  //    request alive after the page is gone.
+  const partial = state.messages.find((m) => m.id === streaming.messageId);
+  try {
+    sendCloudInterruptBeacon(streaming.chatId, {
+      messageId: streaming.messageId,
+      content: streaming.content || partial?.content,
+      accessToken: activeStreamAccessToken,
+    });
+  } catch {
+    // Unload-time transport failures are best effort.
+  }
 }
 
 if (typeof window !== "undefined") {

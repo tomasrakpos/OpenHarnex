@@ -52,6 +52,9 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
   const focusSignal = useUiStore((s) => s.focusComposer);
   const signedIn = useAuthStore((s) => s.signedIn);
   const authReady = useAuthStore((s) => s.ready);
+  // An account exists but its credits have not been confirmed by the server yet.
+  // Never show this visitor the signed-out lock: wait for /api/session instead.
+  const accountPending = useAuthStore((s) => s.profileLoading && !s.profile && (s.signedIn || Boolean(s.user)));
   const lang = useSettingsStore((s) => s.settings.lang);
   const systemPresets = useSettingsStore((s) => s.settings.systemPresets);
   const slashCommands = React.useMemo(
@@ -288,8 +291,12 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
         </p>
       </motion.div>
 
-      {!authReady && !signedIn ? (
-        <div className="chat-dock-hero mt-7 h-[180px] w-full max-w-[440px]" aria-hidden="true" />
+      {(!authReady && !signedIn) || accountPending ? (
+        <div
+          className="chat-dock-hero mt-7 h-[180px] w-full max-w-[440px]"
+          aria-hidden="true"
+          data-auth-state={accountPending ? "confirming-account" : "booting"}
+        />
       ) : !signedIn ? (
         <div className="chat-dock-hero mt-6 flex max-w-[440px] flex-col items-center gap-3.5 rounded-[20px] border border-[var(--border)] bg-[var(--surface-glass)] p-5 text-center shadow-sm backdrop-blur-xl sm:mt-7 sm:p-6">
           <span className="grid size-12 place-items-center rounded-[15px] border border-[var(--border)] bg-[var(--surface-2)]">

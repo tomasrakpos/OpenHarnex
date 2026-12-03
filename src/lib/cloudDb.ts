@@ -104,7 +104,22 @@ export function cloudDtoToChat(row: CloudConversationDto, existing?: Chat): Chat
  */
 export function cloudDtoToMessage(row: CloudMessageDto, existing?: Message): Message {
   const createdAt = Date.parse(row.created_at) || existing?.createdAt || Date.now();
-  const status: MessageStatus = row.status ?? existing?.status ?? "completed";
+  // A local reply that already finished must survive a hydration pass. The cloud
+  // row is written once, when the assistant bubble is created, and — for replies
+  // produced in the browser with the user's own API key — never updated
+  // afterwards, so it stays `streaming` with "" while the local copy holds the
+  // finished answer. Adopting that empty row deleted a reply the user had just
+  // read, wrote the blank back to Dexie, and made the caller flag it as
+  // `error.interrupted`. An empty cloud body never overwrites a finished local
+  // reply; a cloud row with real content still wins.
+  const remoteStatus = row.status ?? existing?.status ?? "completed";
+  const remoteContent = row.content ?? "";
+  const localIsFinal =
+    Boolean(existing) &&
+    (existing!.status === "completed" || existing!.status === "interrupted" || existing!.status === "error");
+  // Never let an empty cloud row overwrite a finished local reply.
+  const keepLocal = localIsFinal && remoteContent.trim() === "" && (existing!.content ?? "").trim() !== "";
+  const status: MessageStatus = keepLocal ? (existing!.status ?? "completed") : remoteStatus;
   const error =
     status === "interrupted"
       ? { kind: "unknown" as const, message: "error.interrupted" }
@@ -116,7 +131,7 @@ export function cloudDtoToMessage(row: CloudMessageDto, existing?: Message): Mes
     id: row.id,
     chatId: row.conversation_id,
     role: row.role,
-    content: row.content ?? "",
+    content: keepLocal ? existing!.content : remoteContent,
     reasoning: row.reasoning ?? existing?.reasoning,
     parentId: row.parent_id ?? existing?.parentId ?? null,
     attachments: existing?.attachments ?? [],

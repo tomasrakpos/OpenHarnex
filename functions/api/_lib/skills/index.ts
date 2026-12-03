@@ -31,9 +31,11 @@ import {
   type SkillRegistry,
 } from "./registry";
 import {
+  DEFAULT_MAX_TOKENS_PER_SKILL,
   detectGameEngine,
   resolveInjectionMode,
   resolveMaxSkillTokens,
+  resolveMaxTokensPerSkill,
   selectSkillsForCategory,
 } from "./selector";
 import type {
@@ -57,6 +59,7 @@ export {
   FOLLOW_UP_SUGGESTIONS_BLOCK,
   classifyRequestCategory,
   clearSkillContentCache,
+  DEFAULT_MAX_TOKENS_PER_SKILL,
   createAssetsSkillReader,
   createNodeSkillReader,
   createRuntimeSkillReader,
@@ -71,6 +74,7 @@ export {
   matchDesignMdBrand,
   resolveInjectionMode,
   resolveMaxSkillTokens,
+  resolveMaxTokensPerSkill,
   selectSkillsForCategory,
   SKILL_INJECTION_MARKER,
 };

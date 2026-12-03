@@ -26,7 +26,10 @@ export interface AdminAuthEnv extends SecurityEnv {
 }
 
 const TOKEN_VERSION = "v1";
-const DEFAULT_TTL_MS = 8 * 60 * 60 * 1000;
+// Admin tokens are powerful (provider keys, catalog edits, user blocks) and
+// stateless, so a stolen token stays valid until it expires. Two hours keeps a
+// working session comfortable while shrinking that window 4x from the old 8h.
+const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000;
 const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 

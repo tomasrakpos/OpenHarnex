@@ -56,9 +56,23 @@ migration را اجرا کنید، اولین ادمین را تعریف کنی�
 
 1. در داشبورد Supabase به **SQL Editor** بروید.
 2. محتوای فایل `supabase/migrations/0001_init.sql` را کامل کپی و اجرا کنید.
-   سپس بقیه‌ی فایل‌های پوشه‌ی `supabase/migrations/` را **به ترتیب شماره** (0002 تا 0013)
+   سپس بقیه‌ی فایل‌های پوشه‌ی `supabase/migrations/` را **به ترتیب شماره** (0002 تا 0015)
    اجرا کنید. `0013_security_hardening.sql` بعد از `0012` الزامی است (دسترسی مستقیم
    مرورگر به `profiles`/`user_providers` را می‌بندد و کردیت ثبت‌نام را به ledger برمی‌گرداند).
+   `0015_single_credit_path.sql` بعد از `0014` الزامی است: اورلود قدیمی
+   `consume_user_credit(uuid, integer)` را حذف می‌کند (فقط `profiles.credits` را کم
+   می‌کرد، بدون ledger — باعث ناهم‌خوانی عدد کردیت نمایش‌داده‌شده می‌شد)،
+   `settle_completed_stream_credit` را کامل غیرفعال می‌کند، توابع
+   `credit_mirror_drift()` و `resync_credit_mirrors()` را برای بازرسی/ترمیم اضافه
+   می‌کند و با تریگر `on_user_credits_changed` مطمئن می‌شود `profiles.credits` همیشه
+   با `user_credits.balance` یکی بماند. هیچ موجودی‌ای بالا نمی‌رود.
+
+   `0014_schema_reconciliation.sql` بعد از `0013` الزامی است: پیش‌فرض `profiles.credits`
+   را روی **۵٫۰۰** می‌گذارد، `app_settings` را seed می‌کند، `ensure_user_credits` و
+   جدول‌های `user_credits`/`credit_ledger`/`credit_reservations` و RLS آن‌ها را تضمین
+   می‌کند و حساب‌های قدیمیِ بدون ردیف اعتبار را با **یک‌بار** گرنت ۵ کردیت ترمیم می‌کند
+   (موجودی خرج‌شده‌ی بقیه دست‌نخورده می‌ماند). هیچ دستور `DROP`/`TRUNCATE` ندارد و
+   اجرای دوباره‌اش بی‌خطر است.
 3. این فایل می‌سازد:
    - `profiles` (نقش، وضعیت، سقف روزانه/ماهانه)
    - `app_settings` (ثبت‌نام باز/بسته، سقف پیش‌فرض)
@@ -130,6 +144,8 @@ npm run dev
 | `MASTER_ENCRYPTION_KEY` | سرور (Secret) | کلید AES-GCM |
 | `VITE_SUPABASE_URL` | Build | در زمان build داخل باندل می‌رود |
 | `VITE_SUPABASE_ANON_KEY` | Build | کلید عمومی anon |
+| `SKILL_MAX_TOKENS` | سرور | اختیاری؛ سقف کل توکن استخراج‌شده از اسکیل‌ها در هر درخواست (پیش‌فرض ۱۴۰۰۰) |
+| `SKILL_MAX_TOKENS_PER_SKILL` | سرور | اختیاری؛ سقف توکن هر اسکیل (پیش‌فرض ۴۰۰۰ تا یک اسکیل بزرگ بقیه را گرسنه نکند) |
 
 متغیرهای `VITE_*` باید در مرحله‌ی **Build** هم موجود باشند، چون Vite آن‌ها را در
 زمان build جایگزین می‌کند. در Cloudflare معمولاً همان متغیرهای محیطی برای build و

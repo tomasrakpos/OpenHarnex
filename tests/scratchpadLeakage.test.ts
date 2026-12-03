@@ -151,3 +151,44 @@ describe("Chain-of-Thought & Scratchpad Anti-Leakage", () => {
     expect(faSanitizer.push("پروژه آماده شد.")).toBe("ساختار پروژه آماده شد.");
   });
 });
+
+// Regression — a COMPLETED reply must never be sanitized away to nothing.
+//
+// Reported symptom: the model's answer appeared for a couple of seconds, then the
+// bubble was replaced by "response interrupted / unknown error" and the text was
+// gone. The server had in fact finished and billed the reply; the client threw it
+// away because the final sanitize pass returned "" when the whole reply happened
+// to look like an English scratchpad with no line it recognised as the answer.
+describe("a finished reply is never reduced to an empty message", () => {
+  it("keeps the raw text when the stripper finds no recognised answer line", () => {
+    const reply = "The user is asking for help. Here is a good answer: hello";
+    const visible = sanitizeScratchpadLeakage(reply, { isStreaming: false });
+    expect(visible.length).toBeGreaterThan(0);
+    expect(visible).toContain("Here is a good answer");
+  });
+
+  it("still hides that same preamble while the reply is streaming", () => {
+    const reply = "The user is asking for help. Here is a good answer: hello";
+    expect(sanitizeScratchpadLeakage(reply, { isStreaming: true })).toBe("");
+  });
+
+  it("a real scratchpad followed by an answer is still trimmed to the answer", () => {
+    const reply = "The user says: build a login form\n\nGiven the context, I should use HTML.\n\nSure, here is your login form.";
+    const visible = sanitizeScratchpadLeakage(reply, { isStreaming: false });
+    expect(visible).toContain("here is your login form");
+    expect(visible).not.toContain("The user says");
+  });
+
+  it("finalize() of the streaming sanitizer is non-empty for a completed mixed reply", () => {
+    const sanitizer = createStreamSafetySanitizer();
+    sanitizer.push("The user is asking for help. ");
+    sanitizer.push("Here is a good answer: hello");
+    expect(sanitizer.finalize().length).toBeGreaterThan(0);
+  });
+
+  it("an actually empty completion still stays empty (no invented text)", () => {
+    expect(sanitizeScratchpadLeakage("", { isStreaming: false })).toBe("");
+    // Whitespace-only output carries no answer: it must not become a message.
+    expect(sanitizeScratchpadLeakage("   \n  ", { isStreaming: false }).trim()).toBe("");
+  });
+});

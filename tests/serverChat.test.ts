@@ -114,6 +114,8 @@ describe("server chat validation", () => {
       expect(ok.customProvider?.authHeader).toBe("Authorization");
       expect(ok.customProvider?.authPrefix).toBe("Bearer ");
     }
+    // The parser still describes the provider (URL/format), but a key in the
+    // body is a credential and the handler rejects it (see below).
 
     const loopback = validateChatRequest({
       model: "gpt-4o-mini",
@@ -515,8 +517,8 @@ describe("credit deduction: site default models vs user-added providers", () => 
     expect(spy.upstreamCalls[0]?.auth).toBe("Bearer sk-user-stream-secret");
   });
 
-  it("deducts ZERO credits when using an inline customProvider BYOK request (even at 0 credits)", async () => {
-    const spy = installFetchMock({ credits: 0 });
+  it("rejects an inline customProvider API key so credentials only live in the encrypted vault", async () => {
+    const spy = installFetchMock({ credits: 5 });
 
     const res = await handleServerChat(
       chatRequest({
@@ -532,13 +534,35 @@ describe("credit deduction: site default models vs user-added providers", () => 
       ENV,
     );
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get("X-Billing-Source")).toBe("byok");
-    expect(res.headers.get("X-Credits-Charged")).toBe("0");
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("byok_requires_vault");
+    // Nothing was spent, nothing was called: the request never reaches upstream.
     expect(spy.creditCalls).toHaveLength(0);
     expect(spy.siteKeyLookupCount).toBe(0);
-    expect(spy.upstreamCalls[0]?.url).toBe("https://my-gateway.example.com/v1/chat/completions");
-    expect(spy.upstreamCalls[0]?.auth).toBe("Bearer sk-inline-user-key");
+    expect(spy.upstreamCalls).toHaveLength(0);
+  });
+
+  it("rejects an inline provider without a saved (vault-backed) provider id", async () => {
+    const spy = installFetchMock({ credits: 5 });
+
+    const res = await handleServerChat(
+      chatRequest({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: "No key at all" }],
+        customProvider: {
+          name: "Keyless",
+          baseUrl: "https://my-gateway.example.com/v1",
+          apiFormat: "openai",
+        },
+      }),
+      ENV,
+    );
+
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("byok_requires_vault");
+    expect(spy.upstreamCalls).toHaveLength(0);
   });
 
   it("never falls back to site catalog or skips credits when userProviderId is invalid or belongs to someone else", async () => {

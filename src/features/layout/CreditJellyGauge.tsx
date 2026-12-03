@@ -277,6 +277,7 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
   const signedIn = useAuthStore((s) => s.signedIn);
   const authReady = useAuthStore((s) => s.ready);
   const devMockSession = useAuthStore((s) => s.devMockSession);
+  const profileLoading = useAuthStore((s) => s.profileLoading);
   const profile = useAuthStore((s) => s.profile);
   const user = useAuthStore((s) => s.user);
   const tokens = useAuthStore((s) => s.tokens);
@@ -883,9 +884,15 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
                 ) : (
                   <Coins className="size-3" style={{ color: accentColor }} />
                 )}
-                <span dir="ltr">
-                  {isDraining ? clampedCredits.toFixed(2) : Math.round(clampedCredits)}
-                  <span className="opacity-55">/{maxCredits}</span>
+                <span dir="ltr" data-credits-state={profileLoading ? "loading" : "ready"}>
+                  {profileLoading ? (
+                    <span className="opacity-55">--</span>
+                  ) : (
+                    <>
+                      {isDraining ? clampedCredits.toFixed(2) : Math.round(clampedCredits)}
+                      <span className="opacity-55">/{maxCredits}</span>
+                    </>
+                  )}
                 </span>
                 <ChevronDown
                   className={cn(
@@ -939,8 +946,14 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
                   </div>
                   <div className="mt-1 flex items-baseline gap-2">
                     <span dir="ltr" className="text-[22px] font-bold tracking-tight tabular-nums leading-none">
-                      {isDraining ? clampedCredits.toFixed(2) : Number(baseCredits.toFixed(2))}
-                      <span className="text-[13px] font-medium opacity-55"> / {Number(maxCredits.toFixed(2))}</span>
+                      {profileLoading ? (
+                        <span className="opacity-55">--</span>
+                      ) : (
+                        <>
+                          {isDraining ? clampedCredits.toFixed(2) : Number(baseCredits.toFixed(2))}
+                          <span className="text-[13px] font-medium opacity-55"> / {Number(maxCredits.toFixed(2))}</span>
+                        </>
+                      )}
                     </span>
                     <span
                       dir="ltr"

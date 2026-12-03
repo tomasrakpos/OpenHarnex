@@ -60,7 +60,8 @@ import {
   SupabaseRequestError,
 } from "./supabase";
 import { validateProviderBaseUrl, normalizeProviderBaseUrl, type ProviderFormat } from "./urlGuard";
-import { apiHeaders, jsonError, readJsonBody, rejectedOrigin } from "../security";
+import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { sanitizeExtraHeaders } from "./extraHeaders";
 
 export type AdminEnv = AuthEnv &
   AdminAuthEnv &
@@ -268,7 +269,7 @@ async function createProvider(request: Request, env: AdminEnv): Promise<Response
     api_format: format,
     auth_header: authHeader,
     auth_prefix: authPrefix,
-    extra_headers: isObject(body.extraHeaders) ? body.extraHeaders : {},
+    extra_headers: sanitizeExtraHeaders(body.extraHeaders),
     icon: str(body.icon, 60) || null,
     color: str(body.color, 20) || null,
     notes: str(body.notes, 500) || null,
@@ -361,7 +362,7 @@ async function updateProvider(request: Request, env: AdminEnv, id: string): Prom
   }
   if (typeof body.authHeader === "string") patch.auth_header = str(body.authHeader, 80).trim();
   if (typeof body.authPrefix === "string") patch.auth_prefix = str(body.authPrefix, 40);
-  if (isObject(body.extraHeaders)) patch.extra_headers = body.extraHeaders;
+  if (isObject(body.extraHeaders)) patch.extra_headers = sanitizeExtraHeaders(body.extraHeaders);
   if (typeof body.icon === "string") patch.icon = str(body.icon, 60) || null;
   if (typeof body.color === "string") patch.color = str(body.color, 20) || null;
   if (typeof body.notes === "string") patch.notes = str(body.notes, 500) || null;
@@ -466,7 +467,21 @@ async function removeKey(request: Request, env: AdminEnv, providerId: string, ke
  * catalog. When `providerId` refers to an existing provider the health stamp
  * is persisted (best-effort) and an `admin_audit_logs` row is recorded.
  */
+const VERIFY_LIMIT = 20;
+const VERIFY_WINDOW_MS = 60_000;
+
 async function verifyProvider(request: Request, env: AdminEnv): Promise<Response> {
+  // Verification makes the server perform outbound requests with a caller-
+  // supplied URL and key, so it is the most abusable admin endpoint. Cap it per
+  // IP independently of the login limit (an already-authenticated panel could
+  // otherwise be driven into scanning or hammering upstreams for free).
+  const limit = rateLimit("admin-provider-verify", clientIp(request), VERIFY_LIMIT, VERIFY_WINDOW_MS);
+  if (!limit.ok) {
+    return jsonError(request, env, 429, `Too many verification attempts. Try again in ${limit.retryAfter}s.`, "rate_limited", {
+      "Retry-After": String(limit.retryAfter),
+    });
+  }
+
   const parsed = await readJsonBody(request);
   if (!parsed.ok || !isObject(parsed.value)) return jsonError(request, env, 400, "Invalid request body.");
   const body = parsed.value;
@@ -492,9 +507,11 @@ async function verifyProvider(request: Request, env: AdminEnv): Promise<Response
     body.authPrefix === undefined || body.authPrefix === null
       ? existing?.auth_prefix ?? (format === "anthropic" || format === "gemini" ? "" : "Bearer ")
       : str(body.authPrefix, 40);
+  // Custom headers are forwarded to the upstream provider during the probe, so
+  // they pass through the same block-list as saved provider headers.
   const extraHeaders = isObject(body.extraHeaders)
-    ? body.extraHeaders
-    : (existing?.extra_headers ?? {});
+    ? sanitizeExtraHeaders(body.extraHeaders)
+    : sanitizeExtraHeaders(existing?.extra_headers ?? {});
 
   // Inline (pre-save) keys win; otherwise probe the stored keys of the provider.
   const inlineKeys = Array.isArray(body.keys)

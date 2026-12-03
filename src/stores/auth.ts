@@ -167,6 +167,13 @@ function createDevAccountSnapshot(): DevAccountSnapshot {
 
 interface AuthState {
   ready: boolean;
+  /**
+   * True while the account and its credits are still being confirmed with the
+   * server. The chat composer stays locked until the server answers, so an
+   * account with credits can never be shown a "sign in to unlock" wall on the
+   * first paint.
+   */
+  profileLoading: boolean;
   accountsEnabled: boolean;
   signupOpen: boolean;
   signedIn: boolean;
@@ -273,6 +280,7 @@ const INITIAL_DEV_ACCOUNT = typeof window !== "undefined" ? readDevAccount() : n
 
 export const useAuthStore = create<AuthState>()((set, get) => ({
   ready: canUseDevInstantAuth(),
+  profileLoading: false,
   accountsEnabled: false,
   signupOpen: false,
   signedIn: Boolean(INITIAL_DEV_ACCOUNT),
@@ -445,9 +453,14 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     // logged-out visitors always got an HTTP 401 here, which browsers report as
     // a console error on every page load.
     if (!get().user && !get().devMockSession && !hasStoredSupabaseSessionOrCallback()) {
-      set({ profile: null, signedIn: false, error: null });
+      set({ profile: null, signedIn: false, profileLoading: false, error: null });
       return;
     }
+    // As long as the authoritative profile is in flight the composer must show a
+    // neutral "loading" state instead of the signed-out lock. This is what made
+    // an account with 5 credits look locked on the first paint after an OAuth
+    // redirect, where `user` is set but `profile` is still null.
+    set({ profileLoading: true });
     try {
       let profile = await loadProfile();
       if (!profile && get().user) {
@@ -464,7 +477,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
               typeof navigator !== "undefined" && navigator.onLine === false
                 ? "offline"
                 : "network_warning",
-            profile: get().profile,
+            profileLoading: false,
             signedIn: Boolean(get().user),
             error: null,
           });
@@ -482,6 +495,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           profile,
           signedIn: true,
           guest: false,
+          profileLoading: false,
           connectionStatus: "online",
           error: null,
         });
@@ -489,10 +503,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         return;
       }
 
-      // Transient offline / token refresh pending: preserve existing user & cached profile!
+      // Transient offline / token refresh pending. The signed-in session is kept,
+      // but the cached balance is dropped: a stale number must never be shown as
+      // if the server had just confirmed it.
       set({
-        profile: get().profile,
         signedIn: Boolean(get().user),
+        profileLoading: false,
         connectionStatus:
           typeof navigator !== "undefined" && navigator.onLine === false
             ? "offline"
@@ -511,7 +527,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           ? "network_warning"
           : get().connectionStatus;
       set({
-        profile: get().profile,
+        profileLoading: false,
         signedIn: Boolean(get().user),
         connectionStatus: nextStatus,
       });

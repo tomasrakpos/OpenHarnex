@@ -21,6 +21,19 @@ export function supabaseConfigured(env: SupabaseEnv): boolean {
 }
 
 /**
+ * The public key used for calls that must carry a caller's own JWT.
+ *
+ * `SUPABASE_ANON_KEY` is the intended key, but a deployment can legitimately
+ * have only the service key wired in (for example when the anon key was never
+ * added to the Pages project). In that case `/auth/v1/user` still needs an
+ * `apikey` header, so fall back to the service key instead of failing every
+ * authenticated request with a 401 and leaving signed-in users with no profile.
+ */
+export function supabasePublicKey(env: SupabaseEnv): string {
+  return (env.SUPABASE_ANON_KEY ?? "").trim() || (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
+}
+
+/**
  * Legacy Supabase keys (`anon` / `service_role`) are JWTs ("eyJ…"). The new
  * `sb_secret_…` / `sb_publishable_…` keys are opaque and are NOT JWTs.
  */
@@ -155,13 +168,13 @@ export async function verifyAccessToken(
   const header = request.headers.get("Authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
   if (!token || !supabaseUrl(env)) return null;
-  const anon = (env.SUPABASE_ANON_KEY ?? "").trim();
-  if (!anon) return null;
+  const apiKey = supabasePublicKey(env);
+  if (!apiKey) return null;
   try {
     const response = await fetchWithTimeout(
       `${supabaseUrl(env)}/auth/v1/user`,
       {
-        headers: { apikey: anon, Authorization: `Bearer ${token}` },
+        headers: { apikey: apiKey, Authorization: `Bearer ${token}` },
         cache: "no-store",
       },
       SB_AUTH_TIMEOUT_MS,
