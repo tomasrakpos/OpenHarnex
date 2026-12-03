@@ -239,11 +239,25 @@ export function ToggleGroup<T extends string>({
   onChange: (value: T | "") => void;
   ariaLabel: string;
 }) {
+  // Radix selects a trigger on mousedown (and on Enter/Space keydown), and
+  // React flushes that update before the browser fires the follow-up click —
+  // so inside `click` the `value` prop already reflects the fresh selection.
+  // Comparing against it there made every select-then-click look like
+  // "clicking the active option" and immediately toggled the selection back
+  // off (the control appeared dead). Remember whether the pressed option was
+  // active *at press time*; the click handler only clears in that case, which
+  // keeps the "click the active option to unset" behaviour working.
+  const pressedRef = React.useRef<{ option: T; wasActive: boolean } | null>(null);
+  const markPress = (option: T) => {
+    pressedRef.current = { option, wasActive: value === option };
+  };
   return (
     <Tabs
       value={value || "__none__"}
       onValueChange={(next) => {
         if (next === "__none__") return;
+        // Radix dedupes same-value changes, so this only fires for fresh
+        // selections; the guard keeps toggle-off semantics if that ever ends.
         onChange(next === value ? "" : (next as T));
       }}
       className="w-full"
@@ -257,11 +271,14 @@ export function ToggleGroup<T extends string>({
             key={o.value}
             value={o.value}
             title={o.label}
-            onClick={(e) => {
-              if (value === o.value) {
-                e.preventDefault();
-                onChange("");
-              }
+            onMouseDown={() => markPress(o.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") markPress(o.value);
+            }}
+            onClick={() => {
+              const press = pressedRef.current;
+              pressedRef.current = null;
+              if (press && press.option === o.value && press.wasActive && value !== "") onChange("");
             }}
           >
             {o.icon ?? <span className="truncate">{o.label}</span>}

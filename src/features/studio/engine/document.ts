@@ -600,17 +600,28 @@ export function setStyles(
     if (!node) continue;
     const styles: NodeStyles = structuredClone(node.styles);
     const target: StyleDecl = { ...(styles[bp]?.[state] ?? {}) };
+    // Only count properties that actually change, so no-op writes (same value,
+    // or removing something absent) return the identical document and the
+    // store's commit() short-circuits instead of churning history/renders.
+    let nodeChanged = false;
     for (const [rawProp, rawValue] of Object.entries(decl)) {
       const prop = sanitizeCssProperty(rawProp);
       if (!prop) continue;
       if (rawValue === null || rawValue === "") {
-        delete target[prop];
+        if (target[prop] !== undefined) {
+          delete target[prop];
+          nodeChanged = true;
+        }
       } else {
         const value = sanitizeCssValue(rawValue);
         if (value === null) continue;
-        target[prop] = value;
+        if (target[prop] !== value) {
+          target[prop] = value;
+          nodeChanged = true;
+        }
       }
     }
+    if (!nodeChanged) continue;
     styles[bp] = { ...(styles[bp] ?? {}), [state]: target };
     nodes[id] = { ...node, styles: cleanStyles(styles) };
     changed = true;
