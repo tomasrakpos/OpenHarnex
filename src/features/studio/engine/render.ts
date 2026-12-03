@@ -5,6 +5,7 @@
 
 import { getDef, type RenderContext } from "./registry";
 import { escapeHtml, escapeInlineScript, sanitizeStylesheet } from "./sanitize";
+import { STYLE_STATES } from "./types";
 import type { Breakpoint, NodeAnimation, StudioDocument, StudioNode, StyleDecl, StyleState } from "./types";
 import { isRaw, isSlot, VOID_TAGS, type VChild, type VNode } from "./vnode";
 
@@ -16,6 +17,14 @@ const STATE_SELECTOR: Record<Exclude<StyleState, "default">, (cls: string) => st
   focus: (c) => `.${c}:focus`,
   focusVisible: (c) => `.${c}:focus-visible`,
   disabled: (c) => `.${c}:disabled, .${c}[aria-disabled="true"]`,
+  // Semantic states have no CSS pseudo-class; they target ARIA/data-state
+  // conventions so authors can also trigger them from real markup.
+  selected: (c) => `.${c}[data-state="selected"], .${c}[aria-selected="true"], .${c}[aria-current]`,
+  expanded: (c) => `.${c}[data-state="expanded"], .${c}[aria-expanded="true"], .${c}[open]`,
+  collapsed: (c) => `.${c}[data-state="collapsed"], .${c}[aria-expanded="false"]`,
+  loading: (c) => `.${c}[data-state="loading"], .${c}[aria-busy="true"]`,
+  error: (c) => `.${c}[data-state="error"], .${c}[aria-invalid="true"]`,
+  success: (c) => `.${c}[data-state="success"]`,
 };
 
 const STATE_ATTR: Record<StyleState, string> = {
@@ -25,6 +34,12 @@ const STATE_ATTR: Record<StyleState, string> = {
   focus: "focus",
   focusVisible: "focus-visible",
   disabled: "disabled",
+  selected: "selected",
+  expanded: "expanded",
+  collapsed: "collapsed",
+  loading: "loading",
+  error: "error",
+  success: "success",
 };
 
 function declBlock(decl: StyleDecl, important = false): string {
@@ -177,7 +192,8 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
       if (!states) continue;
       const target = bp === "base" ? base : media[bp];
       if (states.default && Object.keys(states.default).length) target.push(`.${cls} { ${declBlock(states.default)} }`);
-      for (const state of ["hover", "active", "focus", "focusVisible", "disabled"] as const) {
+      for (const state of STYLE_STATES) {
+        if (state === "default") continue;
         const decl = states[state];
         if (!decl || !Object.keys(decl).length) continue;
         if (options.mode === "export") {
@@ -186,7 +202,9 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
           // Editor: site-interaction states never fire from the editor cursor;
           // they are previewed explicitly via data-hs-state (state editor).
           target.push(`.${cls}[data-hs-state="${STATE_ATTR[state]}"] { ${declBlock(decl)} }`);
-          if (state === "disabled") target.push(`.${cls}:disabled, .${cls}[aria-disabled="true"] { ${declBlock(decl)} }`);
+          if (state === "disabled") {
+            target.push(`.${cls}:disabled, .${cls}[aria-disabled="true"] { ${declBlock(decl)} }`);
+          }
         }
       }
     }

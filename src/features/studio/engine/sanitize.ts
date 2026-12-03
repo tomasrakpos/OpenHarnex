@@ -16,26 +16,32 @@ export const ALLOWED_CSS_PROPERTIES = new Set<string>([
   "position", "top", "right", "bottom", "left", "inset", "z-index",
   // typography
   "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align",
-  "text-decoration", "text-decoration-color", "text-underline-offset", "text-transform", "color",
-  "text-shadow", "white-space", "word-break", "text-wrap", "list-style", "vertical-align",
+  "text-decoration", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+  "text-decoration-thickness", "text-underline-offset", "text-transform", "color",
+  "text-shadow", "white-space", "word-break", "word-spacing", "text-wrap", "text-indent",
+  "text-overflow", "overflow-wrap", "list-style", "vertical-align",
+  "writing-mode", "direction", "font-variant-numeric", "font-feature-settings", "font-variation-settings",
   // background
   "background", "background-color", "background-image", "background-position", "background-size",
-  "background-repeat", "background-attachment", "background-clip", "-webkit-background-clip",
-  "-webkit-text-fill-color",
+  "background-repeat", "background-attachment", "background-clip", "background-origin",
+  "background-blend-mode", "-webkit-background-clip", "-webkit-text-fill-color",
   // borders
   "border", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom",
   "border-left", "border-radius", "border-top-left-radius", "border-top-right-radius",
   "border-bottom-right-radius", "border-bottom-left-radius", "outline", "outline-offset",
+  "outline-width", "outline-style", "outline-color",
   // effects
   "box-shadow", "opacity", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode",
   "cursor", "pointer-events", "user-select", "visibility",
   // transform
-  "transform", "transform-origin", "translate", "scale", "rotate",
+  "transform", "transform-origin", "translate", "scale", "rotate", "transform-box",
+  "backface-visibility", "perspective", "perspective-origin",
   // transition
   "transition", "transition-property", "transition-duration", "transition-delay",
   "transition-timing-function",
   // misc
-  "content", "isolation", "accent-color",
+  "content", "isolation", "accent-color", "caret-color", "resize", "place-self",
+  "scroll-behavior", "overscroll-behavior", "text-rendering",
 ]);
 
 const MAX_VALUE_LENGTH = 600;

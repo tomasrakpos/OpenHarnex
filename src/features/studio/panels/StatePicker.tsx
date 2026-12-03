@@ -27,13 +27,13 @@ export function StatePicker({ node }: { node?: StudioNode }) {
               if (state !== "default") store.setRightTab("design");
             }}
             className={cn(
-              "flex h-8 items-center justify-center gap-1 rounded-[9px] border text-[11.5px] font-medium transition-colors",
+              "flex h-8 min-w-0 items-center justify-center gap-1 rounded-[9px] border px-1 text-[11.5px] font-medium transition-colors",
               editState === state
                 ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
                 : "border-[var(--border)] bg-[var(--surface-1)] text-[var(--muted-foreground)] hover:bg-[var(--hx-hover)] hover:text-foreground",
             )}
           >
-            <span>{t(`studio.state.${state}`)}</span>
+            <span className="truncate">{t(`studio.state.${state}`)}</span>
             {count && state !== "default" ? <span className="rounded-full bg-[var(--primary)] px-1 text-[9.5px] text-white">{count}</span> : null}
           </button>
         );

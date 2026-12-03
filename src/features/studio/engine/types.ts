@@ -7,7 +7,20 @@
 export const BREAKPOINTS = ["base", "tablet", "mobile"] as const;
 export type Breakpoint = (typeof BREAKPOINTS)[number];
 
-export const STYLE_STATES = ["default", "hover", "active", "focus", "focusVisible", "disabled"] as const;
+export const STYLE_STATES = [
+  "default",
+  "hover",
+  "active",
+  "focus",
+  "focusVisible",
+  "disabled",
+  "selected",
+  "expanded",
+  "collapsed",
+  "loading",
+  "error",
+  "success",
+] as const;
 export type StyleState = (typeof STYLE_STATES)[number];
 
 /** CSS declarations keyed by kebab-case property name. */

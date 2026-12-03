@@ -4,11 +4,15 @@ import { describe, expect, it } from "vitest";
 import {
   createDocument,
   insertSpec,
+  parseDocument,
   resetToDefaultStyles,
+  serializeDocument,
   setStyles,
   updateNode,
   withDefaults,
 } from "../src/features/studio/engine/document";
+import { generateNodeCss, nodeClass } from "../src/features/studio/engine/render";
+import { STYLE_STATES } from "../src/features/studio/engine/types";
 import { a11yIssues, accessibleName, breadcrumbPath } from "../src/features/studio/panels/inspectorHelpers";
 import { matchesQuery } from "../src/features/studio/ui/propSearch";
 import type { StudioDocument, StudioNode } from "../src/features/studio/engine/types";
@@ -136,5 +140,79 @@ describe("matchesQuery (property search)", () => {
     expect(matchesQuery("LETTER SPACING", "Tracking", ["letter spacing", "kerning"])).toBe(true);
     expect(matchesQuery("z-index", "Z-index", ["stacking order"])).toBe(true);
     expect(matchesQuery("nonexistent", "Radius", ["corner"])).toBe(false);
+  });
+});
+
+describe("extended component states", () => {
+  it("STYLE_STATES covers the full interaction/semantic set", () => {
+    for (const state of [
+      "default", "hover", "active", "focus", "focusVisible", "disabled",
+      "selected", "expanded", "collapsed", "loading", "error", "success",
+    ] as const) {
+      expect(STYLE_STATES).toContain(state);
+    }
+  });
+
+  function docWithState() {
+    let doc = createDocument("States");
+    const { doc: d2, id } = insertSpec(doc, withDefaults({ type: "button" }), doc.rootId);
+    doc = d2;
+    doc = setStyles(doc, [id], "base", "loading", { opacity: "0.6", cursor: "wait" });
+    doc = setStyles(doc, [id], "base", "error", { color: "#dc2626" });
+    doc = setStyles(doc, [id], "mobile", "selected", { outline: "2px solid blue" });
+    return { doc, id };
+  }
+
+  it("export emits semantic attribute selectors for non-pseudo states", () => {
+    const { doc, id } = docWithState();
+    const css = generateNodeCss(doc, { mode: "export" });
+    const cls = nodeClass(id);
+    expect(css).toContain(`.${cls}[data-state="loading"], .${cls}[aria-busy="true"] { opacity: 0.6; cursor: wait; }`);
+    expect(css).toContain(`.${cls}[data-state="error"], .${cls}[aria-invalid="true"] { color: #dc2626; }`);
+    expect(css).toMatch(new RegExp(`@media[\\s\\S]*\\.${cls}\\[data-state="selected"\\][^{]*\\{ outline: 2px solid blue; \\}`));
+  });
+
+  it("canvas previews every state via data-hs-state and hides pseudos except disabled", () => {
+    const { doc, id } = docWithState();
+    const css = generateNodeCss(doc, { mode: "canvas" });
+    const cls = nodeClass(id);
+    expect(css).toContain(`.${cls}[data-hs-state="loading"]`);
+    expect(css).toContain(`.${cls}[data-hs-state="error"]`);
+    expect(css).toContain(`.${cls}[data-hs-state="selected"]`);
+    expect(css).not.toContain(`.${cls}[aria-busy="true"]`);
+    expect(css).not.toContain(`.${cls}[aria-invalid="true"]`);
+  });
+
+  it("serializes and reparses new states losslessly", () => {
+    const { doc, id } = docWithState();
+    const reloaded = parseDocument(JSON.parse(serializeDocument(doc)));
+    const styles = reloaded.nodes[id]?.styles;
+    expect(styles?.base?.loading).toEqual({ opacity: "0.6", cursor: "wait" });
+    expect(styles?.base?.error).toEqual({ color: "#dc2626" });
+    expect(styles?.mobile?.selected).toEqual({ outline: "2px solid blue" });
+  });
+
+  it("keeps legacy 6-state documents loadable and resettable", () => {
+    let doc = createDocument("Legacy");
+    const { doc: d2, id } = insertSpec(doc, withDefaults({ type: "button" }), doc.rootId);
+    doc = d2;
+    doc = setStyles(doc, [id], "base", "hover", { color: "#ff00ff" });
+    doc = setStyles(doc, [id], "base", "disabled", { opacity: "0.137" });
+    // Simulate a document saved by the old build: strip unknown states.
+    const legacy = JSON.parse(serializeDocument(doc));
+    for (const bp of Object.keys(legacy.nodes[id].styles)) {
+      for (const key of Object.keys(legacy.nodes[id].styles[bp])) {
+        if (!["default", "hover", "active", "focus", "focusVisible", "disabled"].includes(key)) {
+          delete legacy.nodes[id].styles[bp][key];
+        }
+      }
+    }
+    const reloaded = parseDocument(legacy);
+    expect(reloaded.nodes[id].styles.base?.hover?.color).toBe("#ff00ff");
+    expect(reloaded.nodes[id].styles.base?.disabled?.opacity).toBe("0.137");
+    const reset = resetToDefaultStyles(reloaded, [id]);
+    // The button def ships its own hover/disabled defaults; user overrides are gone.
+    expect(reset.nodes[id].styles.base?.hover?.color).not.toBe("#ff00ff");
+    expect(reset.nodes[id].styles.base?.disabled?.opacity).not.toBe("0.137");
   });
 });
