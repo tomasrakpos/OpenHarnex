@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushBackground } from "../functions/api/_lib/background";
 import { encryptSecret } from "../functions/api/_lib/crypto";
 import { handleServerChat, type ChatEnv } from "../functions/api/_lib/serverChat";
+import { createBillingState, pricingRow } from "./helpers/billing";
 
 const MASTER_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const ENV: ChatEnv = {
@@ -46,6 +47,10 @@ function json(payload: unknown, status = 200): Response {
 
 function installFetchMock(siteCiphertext: string, lastSeenAt: string) {
   const calls: RestCall[] = [];
+  const billing = createBillingState({
+    balance: 5,
+    pricing: [pricingRow({ providerId: "site-prov-1", modelId: "site-model-1", upstreamId: "gpt-4o-mini" })],
+  });
   const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method ?? "GET").toUpperCase();
@@ -87,12 +92,9 @@ function installFetchMock(siteCiphertext: string, lastSeenAt: string) {
           },
         ]);
       }
+      const billingResponse = billing.handle(restPath, init);
+      if (billingResponse) return billingResponse;
       if (restPath.startsWith("rpc/user_usage_totals")) return json([{ input_tokens: 0, output_tokens: 0 }]);
-      if (restPath.startsWith("rpc/reserve_user_credits")) {
-        return json({ ok: true, reservation_id: "res-test-1", reserved_amount: 1, available_balance: 4, balance: 5 });
-      }
-      if (restPath.startsWith("rpc/release_credit_reservation")) return json(5);
-      if (restPath.startsWith("usage_events")) return new Response("", { status: 201 });
       if (restPath.startsWith("catalog_models?")) {
         return json([
           {
@@ -185,10 +187,13 @@ describe("background writes survive the response", () => {
     expect(keyPatches[0]!.body).toMatchObject({ fail_count: 1 });
     expect(typeof (keyPatches[0]!.body as { cooldown_until?: string }).cooldown_until).toBe("string");
 
-    // The failed attempt is in the usage ledger.
+    // The failed attempt is in the usage ledger: the upstream never answered,
+    // so the hold was released and nothing was charged.
     const usage = find(calls, "POST", "usage_events");
     expect(usage.length).toBeGreaterThanOrEqual(1);
-    expect(usage.at(-1)!.body).toMatchObject([{ status: "error", credits_charged: 0 }]);
+    expect(usage.at(-1)!.body).toMatchObject([
+      { status: "error", credits_charged: "0.000000", usage_source: "none", settlement_status: "released" },
+    ]);
 
     // The stale activity touch ran in the background.
     const profilePatches = find(calls, "PATCH", "profiles?");

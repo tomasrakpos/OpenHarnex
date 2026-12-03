@@ -1,21 +1,37 @@
 // Shared server logic serverChat; update API callers when changing its contract.
-import { getSettings, resolveAuth, type AppSettingsRow, type AuthEnv, type ProfileRow } from "./auth";
+import { getSettings, resolveAuth, type AppSettingsRow, type AuthContext, type AuthEnv, type ProfileRow } from "./auth";
+import { resolveApiTokenAuth } from "./tokenAuth";
 import {
-  calculateTokenCredits,
-  capReservationToBalance,
-  commitCreditReservation,
+  CreditEngineUnavailableError,
   creditsExhaustedResponse,
-  estimateReservationCredits,
   estimateTokensFromLength,
-  extractCreditPolicy,
-  formatCreditNumber,
-  hasImagesInMessages,
+  formatCredits,
   releaseCreditReservation,
   reserveUserCredits,
-  resolveModelWeight,
-  resolveTaskWeight,
+  retryReleaseInBackground,
   type CreditReservationHandle,
 } from "./credits";
+import {
+  loadBillingContext,
+  policyFor,
+  pricingKey,
+  PricingUnavailableError,
+  requirePricing,
+  settleBillableRequest,
+  type AuxiliaryCall,
+  type BillableRequest,
+  type BillingContext,
+  type RequestOutcome,
+  type SettlementSummary,
+} from "./billing";
+import { Decimal } from "./decimal";
+import {
+  conservativeTokenEstimate,
+  estimateReservationHold,
+  IMAGE_TOKEN_ALLOWANCE,
+  type ModelPricing,
+} from "./pricing";
+import { emptyUsage, type NormalizedUsage } from "./usageAdapters";
 import { decryptSecret } from "./crypto";
 import {
   createRuntimeSkillReader,
@@ -27,6 +43,8 @@ import {
   type ClassifierCaller,
   type SkillMode,
   type SkillRuntimeEnv,
+  CLASSIFIER_MAX_OUTPUT_TOKENS,
+  type ClassifierCall,
 } from "./skills";
 import { listProviderKeys, callWithRotation, type ApiFormat, type ProviderRow, type RotationEnv } from "./providerKeys";
 import { resolveRouterForChat, type ResolvedRouterMember } from "./routersHandler";
@@ -37,7 +55,7 @@ import {
   type ChatBody,
   type NormalizedJson,
 } from "./upstream";
-import { checkQuota, estimateMessageTokens, estimateTokens, recordUsage } from "./usage";
+import { checkQuota, estimateMessageTokens, estimateTokens, recordUsage, UsageUnavailableError } from "./usage";
 import {
   defaultAuthForFormat,
   getUserModelForProvider,
@@ -49,7 +67,7 @@ import {
 import { sbJson } from "./supabase";
 import { safeFetch, validateProviderBaseUrl, type ProviderFormat } from "./urlGuard";
 import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from "../security";
-import { enforceRateLimit } from "./rateLimit";
+import { enforceRateLimit, type RateLimitEnv } from "./rateLimit";
 import { runInBackground, type HandlerContext } from "./background";
 import {
   executeWithRouterFailover,
@@ -60,6 +78,7 @@ import {
 const serverRouterScheduler = new RouterScheduler();
 
 export type ChatEnv = AuthEnv &
+  RateLimitEnv &
   RotationEnv &
   SkillRuntimeEnv & {
     MASTER_ENCRYPTION_KEY?: string;
@@ -85,16 +104,19 @@ export function shouldChargeCredits(source: BillingSource): boolean {
 // Phase 6.3: Sub-5s router upstream timeout so stalled/429 providers fail over rapidly (< 5s)
 const ROUTER_UPSTREAM_TIMEOUT_MS = 4_500;
 
-const REQUEST_ID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
 /**
- * Optional idempotency key from the client. Returns null for anything that is
- * not a uuid — the reservation then behaves exactly as before.
+ * Billing identity of one attempt: minted by the server, never taken from the
+ * client.
+ *
+ * `reserve_user_credits` is idempotent per `(user_id, request_id)` and answers
+ * with the existing reservation whatever its status, and `settle` answers a
+ * finalized reservation as a replay without charging. A client-supplied id
+ * (an `x-request-id` header) could therefore be sent again to reuse a settled
+ * reservation and get an upstream call for free. A fresh id per attempt means
+ * every upstream call has its own hold and its own charge.
  */
-export function parseRequestId(headers: Headers): string | null {
-  const raw = headers.get("x-request-id")?.trim() ?? "";
-  return REQUEST_ID_RE.test(raw) ? raw.toLowerCase() : null;
+function newBillingRequestId(): string {
+  return crypto.randomUUID();
 }
 
 /** Best-effort admin audit trail entry; never throws. */
@@ -129,6 +151,130 @@ async function logAdminAudit(
   } catch {
     // The audit log table lands with migration 0011; stay silent pre-migration.
   }
+}
+
+const billingUnavailableResponse = (request: Request, env: ChatEnv): Response =>
+  jsonError(
+    request,
+    env,
+    503,
+    "Billing is temporarily unavailable. Please try again shortly.",
+    "billing_unavailable",
+    { "Retry-After": "30" },
+  );
+
+const usageUnavailableResponse = (request: Request, env: ChatEnv): Response =>
+  jsonError(
+    request,
+    env,
+    503,
+    "Usage limits are temporarily unavailable. Please try again shortly.",
+    "usage_unavailable",
+    { "Retry-After": "30" },
+  );
+
+/**
+ * Pricing is missing (registry not installed, or this model has no enabled
+ * entry). The request is refused: a charge is never invented.
+ */
+const pricingUnavailableResponse = (request: Request, env: ChatEnv, error: PricingUnavailableError): Response =>
+  jsonError(
+    request,
+    env,
+    503,
+    error.registryMissing
+      ? "Billing is not configured: the model pricing registry is not installed (migration 0018)."
+      : `Billing is not configured for this model. ${error.message}`,
+    "pricing_unavailable",
+  );
+
+/**
+ * The skill classifier is a paid upstream call made on the site's account, so
+ * its tokens are part of the request's bill and of its hold.
+ */
+interface ClassifierAccounting {
+  calls: AuxiliaryCall[];
+  inputChars: number;
+  outputTokens: number;
+  record(providerId: string, upstreamId: string, usage: NormalizedUsage, inputChars: number, maxOutputTokens: number): void;
+}
+
+function createClassifierAccounting(): ClassifierAccounting {
+  const accounting: ClassifierAccounting = {
+    calls: [],
+    inputChars: 0,
+    outputTokens: 0,
+    record(providerId, upstreamId, usage, inputChars, maxOutputTokens) {
+      accounting.calls.push({ providerId, upstreamId, usage });
+      accounting.inputChars += Math.max(0, inputChars);
+      accounting.outputTokens += Math.max(0, maxOutputTokens);
+    },
+  };
+  return accounting;
+}
+
+/** Provider key used for a dedicated `SKILL_CLASSIFIER_*` endpoint in the audit record. */
+const DEDICATED_CLASSIFIER_PROVIDER = "skill-classifier";
+
+/** Characters of text and number of images a request sends upstream. */
+function requestPayloadSize(messages: unknown, tools?: unknown): { chars: number; images: number } {
+  let chars = 0;
+  let images = 0;
+  if (Array.isArray(messages)) {
+    for (const message of messages) {
+      if (!message || typeof message !== "object") continue;
+      const record = message as {
+        role?: unknown;
+        name?: unknown;
+        tool_call_id?: unknown;
+        content?: unknown;
+        tool_calls?: unknown;
+      };
+      if (typeof record.role === "string") chars += record.role.length;
+      if (typeof record.name === "string") chars += record.name.length;
+      if (typeof record.tool_call_id === "string") chars += record.tool_call_id.length;
+      if (typeof record.content === "string") {
+        chars += record.content.length;
+      } else if (Array.isArray(record.content)) {
+        for (const part of record.content) {
+          if (!part || typeof part !== "object") continue;
+          const type = (part as { type?: unknown }).type;
+          // An image is not text: its tokens are estimated per image instead.
+          if (type === "image_url" || type === "image" || type === "input_image") {
+            images += 1;
+            continue;
+          }
+          const text = (part as { text?: unknown }).text;
+          if (typeof text === "string") chars += text.length;
+        }
+      }
+      if (record.tool_calls !== undefined) chars += JSON.stringify(record.tool_calls).length;
+    }
+  }
+  if (tools !== undefined && tools !== null) chars += JSON.stringify(tools).length;
+  return { chars, images };
+}
+
+/**
+ * Conservative input-token estimate of the request as it will be sent
+ * (system prompt and tool schema included). It sizes the hold and is the
+ * documented fallback when the provider reports no usage; it is never
+ * recorded as actual usage.
+ */
+function estimateRequestInputTokens(messages: unknown, tools: unknown, settings: BillingContext["settings"]): number {
+  const { chars, images } = requestPayloadSize(messages, tools);
+  return conservativeTokenEstimate(chars, settings.estimateCharsPerToken) + images * IMAGE_TOKEN_ALLOWANCE;
+}
+
+/** Response headers describing a settled request. No cost or margin is exposed. */
+function billingHeaders(summary: SettlementSummary): Record<string, string> {
+  return {
+    "X-Billing-Source": "site",
+    "X-Credits-Charged": summary.pending ? "pending" : formatCredits(summary.charged),
+    ...(summary.balance ? { "X-Credits-Remaining": formatCredits(summary.balance) } : {}),
+    "X-Billing-Usage-Source": summary.usageSource,
+    "X-Billing-Settlement": summary.settlementStatus,
+  };
 }
 
 export interface InlineUserProvider {
@@ -413,6 +559,7 @@ function normalizedJsonToSse(normalized: NormalizedJson): ReadableStream<Uint8Ar
 function makeDirectClassifierCaller(
   provider: ProviderRow,
   apiKey: string,
+  sink?: AuxiliaryCall[],
 ): ClassifierCaller {
   return async ({ systemPrompt, transcript, model, timeoutMs }) => {
     const req = buildUpstreamRequest(
@@ -432,7 +579,10 @@ function makeDirectClassifierCaller(
     const res = await safeFetch(new URL(req.url), req.init, { timeoutMs });
     if (!res.ok) throw new Error(`classifier_http_${res.status}`);
     const json = await res.json();
-    const normalized = normalizeJson(provider.api_format, json);
+    const normalized = normalizeJson(provider.api_format, json, { baseUrl: provider.base_url });
+    // The classifier is a real upstream call paid for by the site, so its
+    // tokens are billed with the request that triggered it.
+    sink?.push({ providerId: provider.id, upstreamId: model, usage: normalized.usageDetail ?? emptyUsage() });
     return normalized.choices[0]?.message.content ?? "";
   };
 }
@@ -691,28 +841,6 @@ async function executeByokChat(
 }
 
 
-/**
- * Billing token resolution. A provider that reports `0` (or nothing) while the
- * reply clearly contains text must never bill zero: the usage number is only
- * trusted when it is a positive integer, otherwise the server-side estimate is
- * used. This keeps a buggy/greedy upstream from making replies free.
- */
-function resolveBilledPromptTokens(usageValue: number | undefined, fallback: number): number {
-  if (typeof usageValue === "number" && Number.isFinite(usageValue) && usageValue > 0) {
-    return Math.floor(usageValue);
-  }
-  return Math.max(0, Math.floor(Number(fallback) || 0));
-}
-
-function resolveBilledOutputTokens(usageValue: number | undefined, textOrChars: string | number): number {
-  if (typeof usageValue === "number" && Number.isFinite(usageValue) && usageValue > 0) {
-    return Math.floor(usageValue);
-  }
-  return typeof textOrChars === "number"
-    ? estimateTokensFromLength("x".repeat(Math.max(0, textOrChars)))
-    : estimateTokensFromLength(textOrChars);
-}
-
 async function decryptUserProviderKey(
   env: ChatEnv,
   ciphertext: string | null,
@@ -734,7 +862,7 @@ async function executeRouterChat(
   routerId: string,
   ctx: HandlerContext = {},
 ): Promise<Response> {
-  const requestId = parseRequestId(request.headers);
+  const requestId = newBillingRequestId();
   const resolved = await resolveRouterForChat(env, routerId, profile.id);
   if (!resolved) {
     return jsonError(request, env, 404, "This router is not available.", "router_unavailable");
@@ -750,26 +878,28 @@ async function executeRouterChat(
   }
 
   const billingSource: BillingSource = resolved.billingSource;
-  let routerPolicy = extractCreditPolicy(null);
+  let routerSettings: AppSettingsRow | null = null;
 
   // Enforce the exact same credit and usage-limit rules as regular models.
   if (billingSource === "site") {
-    const settings = await getSettings(env).catch((): AppSettingsRow => ({
+    routerSettings = await getSettings(env).catch((): AppSettingsRow => ({
       id: true,
       signup_open: true,
       default_daily_token_limit: null,
       default_monthly_token_limit: null,
       updated_at: new Date().toISOString(),
     }));
-    routerPolicy = extractCreditPolicy(settings);
-    if (
-      shouldChargeCredits(billingSource) &&
-      typeof profile.credits === "number" &&
-      profile.credits < routerPolicy.minCreditsPerRequest
-    ) {
+    if (typeof profile.credits === "number" && profile.credits <= 0) {
       return creditsExhaustedResponse(request, env, profile.credits);
     }
-    const quota = await checkQuota(env, profile, settings);
+    let quota: Awaited<ReturnType<typeof checkQuota>>;
+    try {
+      quota = await checkQuota(env, profile, routerSettings);
+    } catch (error) {
+      // A configured token limit cannot be enforced without usage totals.
+      if (error instanceof UsageUnavailableError) return usageUnavailableResponse(request, env);
+      throw error;
+    }
     if (!quota.allowed && quota.reason) {
       const info = quotaMessage(quota.reason);
       return jsonError(request, env, quota.reason === "blocked" ? 403 : 429, info.message, info.code);
@@ -779,10 +909,20 @@ async function executeRouterChat(
   const started = Date.now();
   const skillReader = createRuntimeSkillReader({ env, requestUrl: request.url });
   const firstMember = resolved.members[0];
+  // Extra upstream calls (the skill classifier) are billed with the request.
+  const routerClassifier = createClassifierAccounting();
+  const routerAuxiliary = routerClassifier.calls;
   let routerClassifierCaller: ClassifierCaller | undefined;
+  // The classifier may run on another model of the first site member's
+  // provider; that model needs its own registry row to be billed.
+  const routerClassifierModel = env.SKILL_CLASSIFIER_MODEL || firstMember?.upstreamId || "";
+  let routerClassifierTarget: { providerId: string; upstreamId: string } | null = null;
   if (!(env.SKILL_CLASSIFIER_BASE_URL && env.SKILL_CLASSIFIER_API_KEY) && firstMember) {
     if (firstMember.billingSource === "site" && firstMember.providerRow) {
       const p = firstMember.providerRow;
+      if (routerClassifierModel) {
+        routerClassifierTarget = { providerId: p.id, upstreamId: routerClassifierModel };
+      }
       routerClassifierCaller = async ({ systemPrompt, transcript, model }) => {
         const keys = await listProviderKeys(env, p.id).catch(() => []);
         const outcome = await callWithRotation(env, p, keys, (apiKey) =>
@@ -791,13 +931,13 @@ async function executeRouterChat(
               p,
               apiKey,
               {
-                model: env.SKILL_CLASSIFIER_MODEL || firstMember.upstreamId || model,
+                model: routerClassifierModel || model,
                 messages: [
                   { role: "system", content: systemPrompt },
                   { role: "user", content: transcript },
                 ],
                 temperature: 0,
-                max_tokens: 64,
+                max_tokens: CLASSIFIER_MAX_OUTPUT_TOKENS,
               },
               false,
             ),
@@ -807,7 +947,15 @@ async function executeRouterChat(
         );
         if (!outcome.response) throw new Error("router_classifier_failed");
         const json = await outcome.response.json();
-        return normalizeJson(p.api_format, json).choices[0]?.message.content ?? "";
+        const normalized = normalizeJson(p.api_format, json, { baseUrl: p.base_url });
+        routerClassifier.record(
+          p.id,
+          routerClassifierModel || model,
+          normalized.usageDetail ?? emptyUsage(),
+          systemPrompt.length + transcript.length,
+          CLASSIFIER_MAX_OUTPUT_TOKENS,
+        );
+        return normalized.choices[0]?.message.content ?? "";
       };
     } else if (firstMember.billingSource === "byok" && firstMember.userProviderRow) {
       const p = userProviderToProviderRow(firstMember.userProviderRow);
@@ -830,42 +978,182 @@ async function executeRouterChat(
     model: firstMember?.upstreamId ?? valid.body.model,
     reader: skillReader,
     callClassifier: routerClassifierCaller,
+    // Only the built-in transport (dedicated SKILL_CLASSIFIER_* endpoint) needs
+    // the hook; the caller above records its own usage.
+    ...(routerClassifierCaller
+      ? {}
+      : {
+          onClassifierCall: (call: ClassifierCall) =>
+            routerClassifier.record(
+              DEDICATED_CLASSIFIER_PROVIDER,
+              call.model,
+              call.usage ?? emptyUsage(),
+              call.inputChars,
+              call.maxOutputTokens,
+            ),
+        }),
   });
   const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
   const previewHeaders = skillResponseHeaders(skillCtx, "direct");
-  const routerTaskWeight = resolveTaskWeight(skillCtx.classification.category, {
-    hasImages: hasImagesInMessages(valid.body.messages),
-  });
-  // Bill the model that actually answers: the reservation uses the first member's
-  // multiplier, and settlement below uses the member that produced the reply.
-  const routerModelWeight = resolveModelWeight(firstMember?.modelWeight ?? null);
-
+  // ---- Dynamic billing: every site member must have its own price ---------
+  // A router alias has no price of its own: the hold is the worst case across
+  // the members, and settlement uses the price of the member that answered.
+  const siteMembers = resolved.members.filter((member) => member.billingSource === "site" && member.providerRow);
+  let routerBilling: BillingContext | null = null;
+  let routerHold: { credits: Decimal; costUsd: Decimal } | null = null;
+  let routerInputEstimate = 0;
+  const memberPricing = new Map<string, ModelPricing>();
   let routerReservation: CreditReservationHandle | null = null;
-  if (shouldChargeCredits(billingSource)) {
-    const estimatedReserve = estimateReservationCredits({
-      promptTokens: valid.promptEstimate,
-      maxTokens: valid.body.max_tokens,
-      modelWeight: routerModelWeight,
-      taskWeight: routerTaskWeight,
-      policy: routerPolicy,
-    });
-    // The hold never exceeds what the user actually has: a generous estimate must
-    // not turn a small balance into a false "out of credits". Settlement below
-    // charges the real cost and releases the remainder.
-    const res = await reserveUserCredits(
-      env,
-      profile.id,
-      capReservationToBalance(estimatedReserve, profile.credits ?? 0),
-      routerPolicy.minCreditsPerRequest,
-      profile.credits,
-      requestId,
-    );
+
+  if (shouldChargeCredits(billingSource) && routerSettings) {
+    if (siteMembers.length === 0) {
+      return jsonError(request, env, 503, "This router has no billable model.", "router_empty");
+    }
+    try {
+      const classifierTarget =
+        routerClassifierTarget &&
+        !siteMembers.some(
+          (member) =>
+            member.providerId === routerClassifierTarget!.providerId &&
+            member.upstreamId === routerClassifierTarget!.upstreamId,
+        )
+          ? [routerClassifierTarget]
+          : [];
+      routerBilling = await loadBillingContext(
+        env,
+        [
+          ...siteMembers.map((member) => ({
+            providerId: member.providerId,
+            upstreamId: member.upstreamId,
+            modelId: member.modelId,
+          })),
+          ...classifierTarget,
+        ],
+        routerSettings,
+      );
+      const routerChatInputEstimate = estimateRequestInputTokens(
+        effectiveMessages,
+        skillCtx.readSkillTool,
+        routerBilling.settings,
+      );
+      const routerClassifierInputEstimate = conservativeTokenEstimate(
+        routerClassifier.inputChars,
+        routerBilling.settings.estimateCharsPerToken,
+      );
+      routerInputEstimate = routerChatInputEstimate + routerClassifierInputEstimate;
+      // A classifier on another model is held at that model's own price.
+      const routerClassifierPricing = routerClassifierTarget
+        ? routerBilling.pricing.get(pricingKey(routerClassifierTarget.providerId, routerClassifierTarget.upstreamId))
+        : undefined;
+      // Priced at its own model's price the classifier also follows that
+      // provider's policy; without a price it is only an estimate at the
+      // member's own price and policy.
+      const routerClassifierPolicy = routerClassifierTarget
+        ? policyFor(routerBilling, routerClassifierTarget.providerId)
+        : null;
+      let worst = Decimal.zero();
+      let worstCost = Decimal.zero();
+      for (const member of siteMembers) {
+        const pricing = requirePricing(routerBilling, {
+          providerId: member.providerId,
+          upstreamId: member.upstreamId,
+          modelId: member.modelId,
+        });
+        memberPricing.set(member.memberId, pricing);
+        const memberPolicy = policyFor(routerBilling, member.providerId);
+        const chatHold = estimateReservationHold(pricing, routerBilling.settings, memberPolicy, {
+          inputTokens: routerChatInputEstimate,
+          maxOutputTokens: valid.body.max_tokens ?? 0,
+        });
+        const classifierHold = estimateReservationHold(
+          routerClassifierPricing ?? pricing,
+          routerBilling.settings,
+          routerClassifierPricing ? routerClassifierPolicy : memberPolicy,
+          { inputTokens: routerClassifierInputEstimate, maxOutputTokens: routerClassifier.outputTokens },
+        );
+        const credits = chatHold.credits.add(classifierHold.credits);
+        if (credits.gt(worst)) {
+          worst = credits;
+          worstCost = chatHold.costUsd.add(classifierHold.costUsd);
+        }
+      }
+      routerHold = { credits: worst, costUsd: worstCost };
+    } catch (error) {
+      if (error instanceof PricingUnavailableError) return pricingUnavailableResponse(request, env, error);
+      return billingUnavailableResponse(request, env);
+    }
+
+    // The hold is required in full, so a failover to a premium member can
+    // never charge more than the balance the user actually has.
+    let res: CreditReservationHandle;
+    try {
+      res = await reserveUserCredits(env, profile.id, routerHold.credits, routerHold.credits, profile.credits, requestId);
+    } catch (error) {
+      if (error instanceof CreditEngineUnavailableError) return billingUnavailableResponse(request, env);
+      throw error;
+    }
     if (!res.ok) {
-      return creditsExhaustedResponse(request, env, res.availableBalance);
+      return creditsExhaustedResponse(request, env, res.availableBalance, routerHold.credits.toNumber());
     }
     routerReservation = res;
   }
+
+  const billableFor = (member: ResolvedRouterMember): BillableRequest | null => {
+    if (!routerReservation || !routerBilling || !routerHold) return null;
+    const pricing = memberPricing.get(member.memberId);
+    if (!pricing) return null;
+    return {
+      userId: profile.id,
+      reservation: routerReservation,
+      pricing,
+      context: routerBilling,
+      providerPolicy: policyFor(routerBilling, member.providerId),
+      providerId: member.providerId,
+      providerName: member.providerName,
+      modelId: member.modelId,
+      modelName: member.displayName,
+      requestId,
+      hold: routerHold,
+      inputEstimateTokens: routerInputEstimate,
+      startedAt: started,
+    };
+  };
+
+  /**
+   * Settles the request against the member that answered. A member without a
+   * site price (the user's own key) is never charged: the hold is returned.
+   */
+  const settleRouterOutcome = async (
+    member: ResolvedRouterMember,
+    outcome: RequestOutcome,
+  ): Promise<SettlementSummary | null> => {
+    const billable = billableFor(member);
+    if (billable) {
+      return settleBillableRequest(env, ctx, billable, { ...outcome, auxiliary: [...routerAuxiliary, ...(outcome.auxiliary ?? [])] });
+    }
+    if (routerReservation) {
+      const balance = await releaseCreditReservation(env, routerReservation);
+      if (balance === null) runInBackground(ctx, retryReleaseInBackground(env, routerReservation));
+    }
+    await recordUsage(env, {
+      user_id: profile.id,
+      provider_id: null,
+      model_id: null,
+      model_name: member.displayName,
+      provider_name: member.providerName,
+      prompt_tokens: valid.promptEstimate,
+      completion_tokens: 0,
+      status: outcome.status,
+      latency_ms: Date.now() - started,
+      billing_source: "byok",
+      credits_charged: "0.000000",
+      request_id: requestId,
+      usage_source: "none",
+      settlement_status: "not_billed",
+    });
+    return null;
+  };
 
   type SuccessPayload = {
     response: Response;
@@ -986,8 +1274,18 @@ async function executeRouterChat(
   const isPublicAdminRouter = resolved.router.owner_user_id === null;
 
   if (!failover.ok || !failover.value) {
-    if (routerReservation) {
-      await releaseCreditReservation(env, routerReservation);
+    // No member answered: nothing was consumed, so the hold is released in the
+    // background (the request fails immediately).
+    const fallbackMember = siteMembers[0] ?? firstMember;
+    if (fallbackMember) {
+      runInBackground(ctx, settleRouterOutcome(fallbackMember, {
+        reported: emptyUsage(),
+        outputChars: 0,
+        interrupted: false,
+        streamError: null,
+        upstreamResponded: false,
+        status: (failover.status ?? 502) >= 500 ? "error" : "rejected",
+      }));
     }
     runInBackground(ctx, logAdminAudit(env, {
       scope: "router.failover_exhausted",
@@ -1004,20 +1302,6 @@ async function executeRouterChat(
         })),
       },
     }));
-    const firstMember = resolved.members[0];
-    runInBackground(ctx, recordUsage(env, {
-      user_id: profile.id,
-      provider_id: billingSource === "site" ? (firstMember?.providerId ?? null) : null,
-      model_id: billingSource === "site" ? (firstMember?.modelId ?? null) : null,
-      model_name: resolved.router.name,
-      provider_name: firstMember?.providerName ?? "Router",
-      prompt_tokens: valid.promptEstimate,
-      completion_tokens: 0,
-      credits_charged: 0,
-      billing_source: billingSource,
-      status: (failover.status ?? 502) >= 500 ? "error" : "rejected",
-      latency_ms: Date.now() - started,
-    }));
     const exhaustedStatus = failover.status ?? 503;
     return jsonError(
       request,
@@ -1033,15 +1317,6 @@ async function executeRouterChat(
 
   const { response: upstream, member, apiFormat } = failover.value;
   const contentType = upstream.headers.get("content-type") ?? "";
-  const baseRecord = {
-    user_id: profile.id,
-    provider_id: billingSource === "site" ? member.providerId : null,
-    model_id: billingSource === "site" ? member.modelId : null,
-    model_name: member.displayName,
-    provider_name: member.providerName,
-    prompt_tokens: valid.promptEstimate,
-    billing_source: billingSource,
-  };
   // Admin public routers present as native OpenHarnex models: never expose
   // router metadata or underlying provider/model names in response headers.
   const routerHeaders: Record<string, string> = isPublicAdminRouter
@@ -1053,49 +1328,28 @@ async function executeRouterChat(
       };
 
   if (valid.stream && contentType.includes("event-stream") && upstream.body) {
-    const stream = pipeNormalizedStream(apiFormat, upstream.body, async (stats) => {
-      const tokensIn = resolveBilledPromptTokens(stats.promptTokens, valid.promptEstimate);
-      const tokensOut = resolveBilledOutputTokens(stats.completionTokens, "x".repeat(stats.textChars));
-      let charged = 0;
-      let balance: number | null = null;
-      if (routerReservation && shouldChargeCredits(billingSource)) {
-        // Zero-loss guarantee: a stream that is aborted (Stop button, client
-        // disconnect) or dies with an upstream error BEFORE the final byte is
-        // never charged. Only a clean, complete stream is settled.
-        if (stats.interrupted || stats.streamError || (tokensOut <= 0 && stats.textChars <= 0)) {
-          balance = await releaseCreditReservation(env, routerReservation);
-        } else {
-          const actualCredits = calculateTokenCredits({
-            tokensIn,
-            tokensOut,
-            tokensCached: stats.cachedTokens,
-            modelWeight: resolveModelWeight(member.modelWeight ?? routerModelWeight),
-            taskWeight: routerTaskWeight,
-            policy: routerPolicy,
-          });
-          const committed = await commitCreditReservation(env, profile.id, routerReservation, {
-            actualAmount: actualCredits,
-            reason: "chat_usage",
-            modelId: member.modelId,
-            tokensIn,
-            tokensOut,
-          });
-          charged = committed.charged;
-          balance = committed.balance;
-        }
-      }
-      await recordUsage(env, {
-        ...baseRecord,
-        prompt_tokens: tokensIn,
-        completion_tokens: tokensOut,
-        credits_charged: charged,
-        status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
-        latency_ms: Date.now() - started,
-      });
-      // Reported to the client as a terminal SSE frame so the UI can show the
-      // exact amount and refresh the gauge without guessing.
-      return { charged, balance, billingSource };
-    });
+    const stream = pipeNormalizedStream(
+      apiFormat,
+      upstream.body,
+      async (stats) => {
+        const summary = await settleRouterOutcome(member, {
+          reported: stats.usage ?? emptyUsage(),
+          outputChars: stats.textChars,
+          interrupted: Boolean(stats.interrupted),
+          streamError: stats.streamError ?? null,
+          upstreamResponded: true,
+          status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
+        });
+        return {
+          charged: summary ? summary.charged.toNumber() : 0,
+          balance: summary && summary.balance ? summary.balance.toNumber() : null,
+          billingSource,
+          usageSource: summary?.usageSource ?? "none",
+          settlementStatus: summary?.settlementStatus ?? "not_billed",
+        };
+      },
+      { baseUrl: member.providerRow?.base_url ?? member.userProviderRow?.base_url ?? null },
+    );
     return new Response(stream, {
       status: 200,
       headers: apiHeaders(request, env, {
@@ -1111,56 +1365,39 @@ async function executeRouterChat(
   }
 
   const payload = await upstream.json().catch(() => null);
-  const normalized = normalizeJson(apiFormat, payload);
-  const text = normalized.choices[0]?.message.content ?? "";
-  const tokensIn = resolveBilledPromptTokens(normalized.usage?.prompt_tokens, valid.promptEstimate);
-  const tokensOut = resolveBilledOutputTokens(normalized.usage?.completion_tokens, text);
-  let charged = 0;
-  let remainingBalance: number | null = null;
-  if (routerReservation && shouldChargeCredits(billingSource)) {
-    if (!text && tokensOut <= 0) {
-      remainingBalance = await releaseCreditReservation(env, routerReservation);
-    } else {
-      const actualCredits = calculateTokenCredits({
-        tokensIn,
-        tokensOut,
-        tokensCached: normalized.usage?.cached_tokens,
-        modelWeight: resolveModelWeight(member.modelWeight ?? routerModelWeight),
-        taskWeight: routerTaskWeight,
-        policy: routerPolicy,
-      });
-      const committed = await commitCreditReservation(env, profile.id, routerReservation, {
-        actualAmount: actualCredits,
-        reason: "chat_usage",
-        modelId: member.modelId,
-        tokensIn,
-        tokensOut,
-      });
-      charged = committed.charged;
-      remainingBalance = committed.balance;
-    }
-  }
-  await recordUsage(env, {
-    ...baseRecord,
-    prompt_tokens: tokensIn,
-    completion_tokens: tokensOut,
-    credits_charged: charged,
-    status: text ? "ok" : "empty",
-    latency_ms: Date.now() - started,
+  const normalized = normalizeJson(apiFormat, payload, {
+    baseUrl: member.providerRow?.base_url ?? member.userProviderRow?.base_url ?? null,
   });
+  const text = normalized.choices[0]?.message.content ?? "";
+  const summary = await settleRouterOutcome(member, {
+    reported: normalized.usageDetail ?? emptyUsage(),
+    outputChars: text.length,
+    interrupted: false,
+    streamError: null,
+    upstreamResponded: true,
+    status: text ? "ok" : "empty",
+  });
+  const charged = summary ? summary.charged.toNumber() : 0;
+  const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
 
   const responsePayload = {
     ...(isPublicAdminRouter ? { ...normalized, model: resolved.router.name } : normalized),
     // The UI renders the exact charge under the message from this value.
-    billing: { charged, balance: remainingBalance, source: billingSource },
+    billing: {
+      charged,
+      balance: remainingBalance,
+      source: billingSource,
+      usageSource: summary?.usageSource ?? "none",
+      settlementStatus: summary?.settlementStatus ?? "not_billed",
+    },
   };
 
   return new Response(JSON.stringify(responsePayload), {
     status: 200,
     headers: apiHeaders(request, env, {
-      "X-Billing-Source": billingSource,
-      "X-Credits-Charged": formatCreditNumber(charged),
-      ...(remainingBalance !== null ? { "X-Credits-Remaining": formatCreditNumber(remainingBalance) } : {}),
+      ...(summary
+        ? billingHeaders(summary)
+        : { "X-Billing-Source": billingSource, "X-Credits-Charged": "0" }),
       ...routerHeaders,
       ...previewHeaders,
       "Content-Type": "application/json; charset=utf-8",
@@ -1179,7 +1416,7 @@ export async function handleServerChat(
   }
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
   if (request.method !== "POST") return jsonError(request, env, 405, "Method not allowed.");
-  const requestId = parseRequestId(request.headers);
+  const requestId = newBillingRequestId();
 
   const limited = await enforceRateLimit(
     request,
@@ -1192,7 +1429,14 @@ export async function handleServerChat(
   );
   if (limited) return limited;
 
-  const auth = await resolveAuth(request, env, ctx);
+  // Two ways in: a browser session (Supabase Auth JWT) or a personal API token
+  // (`Authorization: Bearer oh_…`). `resolveApiTokenAuth` returns `none` when no
+  // token is presented, so session traffic is unaffected; a presented token is
+  // either verified or refused — it is never silently downgraded to anonymous.
+  const tokenAuth = await resolveApiTokenAuth(request, env, ctx);
+  if (tokenAuth.status === "rejected") return tokenAuth.response;
+  const auth: AuthContext | null =
+    tokenAuth.status === "ok" ? tokenAuth.context : await resolveAuth(request, env, ctx);
   if (!auth) return jsonError(request, env, 401, "Sign in to use this model.");
   if (auth.profile.status !== "active") {
     const info = quotaMessage("blocked");
@@ -1410,12 +1654,7 @@ export async function handleServerChat(
   // Site default model — enforce quota & atomic token-based credit reservation
   // -------------------------------------------------------------------------
   const billingSource: BillingSource = "site";
-  const creditPolicy = extractCreditPolicy(settings);
-  if (
-    shouldChargeCredits(billingSource) &&
-    typeof auth.profile.credits === "number" &&
-    auth.profile.credits < creditPolicy.minCreditsPerRequest
-  ) {
+  if (typeof auth.profile.credits === "number" && auth.profile.credits <= 0) {
     return creditsExhaustedResponse(request, env, auth.profile.credits);
   }
 
@@ -1429,13 +1668,22 @@ export async function handleServerChat(
 
   // Quota check and provider key lookup are independent: run them in parallel
   // so first-token latency does not pay for two sequential DB round trips.
-  const [quota, keysResult] = await Promise.all([
-    checkQuota(env, auth.profile, settings),
+  const [quotaResult, keysResult] = await Promise.all([
+    checkQuota(env, auth.profile, settings).then(
+      (quota) => ({ ok: true as const, quota }),
+      (error: unknown) => ({ ok: false as const, error }),
+    ),
     listProviderKeys(env, provider.id).then(
       (list) => ({ ok: true as const, keys: list }),
       () => ({ ok: false as const, keys: [] }),
     ),
   ]);
+  if (!quotaResult.ok) {
+    // A configured token limit cannot be enforced without usage totals.
+    if (quotaResult.error instanceof UsageUnavailableError) return usageUnavailableResponse(request, env);
+    throw quotaResult.error;
+  }
+  const quota = quotaResult.quota;
   if (!quota.allowed && quota.reason) {
     const info = quotaMessage(quota.reason);
     return jsonError(request, env, quota.reason === "blocked" ? 403 : 429, info.message, info.code);
@@ -1447,7 +1695,15 @@ export async function handleServerChat(
 
   const started = Date.now();
   const skillReader = createRuntimeSkillReader({ env, requestUrl: request.url });
+  // Every extra upstream call the site pays for (skill classifier, Mode B
+  // rounds) is billed with the request that triggered it.
+  const classifier = createClassifierAccounting();
+  const auxiliary = classifier.calls;
   const hasDedicatedClassifier = Boolean(env.SKILL_CLASSIFIER_BASE_URL && env.SKILL_CLASSIFIER_API_KEY);
+  // On the site's provider key the classifier may run on another model than the
+  // chat (`SKILL_CLASSIFIER_MODEL`). That model needs its own registry row to
+  // be billed: a missing row is flagged, never priced at the chat model's rate.
+  const siteClassifierModel = env.SKILL_CLASSIFIER_MODEL || catalog.upstream_id;
   const catalogClassifierCaller: ClassifierCaller | undefined = hasDedicatedClassifier
     ? undefined
     : async ({ systemPrompt, transcript, model }) => {
@@ -1461,13 +1717,13 @@ export async function handleServerChat(
                 provider,
                 apiKey,
                 {
-                  model: env.SKILL_CLASSIFIER_MODEL || catalog.upstream_id || model,
+                  model: siteClassifierModel || model,
                   messages: [
                     { role: "system", content: systemPrompt },
                     { role: "user", content: transcript },
                   ],
                   temperature: 0,
-                  max_tokens: 64,
+                  max_tokens: CLASSIFIER_MAX_OUTPUT_TOKENS,
                 },
                 false,
               ),
@@ -1477,7 +1733,14 @@ export async function handleServerChat(
         );
         if (!judgeOutcome.response) throw new Error("catalog_classifier_failed");
         const json = await judgeOutcome.response.json();
-        const normalized = normalizeJson(provider.api_format, json);
+        const normalized = normalizeJson(provider.api_format, json, { baseUrl: provider.base_url });
+        classifier.record(
+          provider.id,
+          siteClassifierModel || model,
+          normalized.usageDetail ?? emptyUsage(),
+          systemPrompt.length + transcript.length,
+          CLASSIFIER_MAX_OUTPUT_TOKENS,
+        );
         return normalized.choices[0]?.message.content ?? "";
       };
 
@@ -1490,45 +1753,117 @@ export async function handleServerChat(
     model: catalog.upstream_id,
     reader: skillReader,
     callClassifier: catalogClassifierCaller,
+    // Only the built-in transport (dedicated SKILL_CLASSIFIER_* endpoint) needs
+    // the hook; the caller above records its own usage.
+    ...(catalogClassifierCaller
+      ? {}
+      : {
+          onClassifierCall: (call: ClassifierCall) =>
+            classifier.record(
+              DEDICATED_CLASSIFIER_PROVIDER,
+              call.model,
+              call.usage ?? emptyUsage(),
+              call.inputChars,
+              call.maxOutputTokens,
+            ),
+        }),
   });
 
-  const modelWeight = resolveModelWeight(catalog.model_weight);
-  const taskWeight = resolveTaskWeight(skillCtx.classification.category, {
-    hasImages: hasImagesInMessages(valid.body.messages),
-  });
-  const estimatedReserve = estimateReservationCredits({
-    promptTokens: valid.promptEstimate,
-    maxTokens: valid.body.max_tokens,
-    modelWeight,
-    taskWeight,
-    policy: creditPolicy,
-  });
-
-  let reservation: CreditReservationHandle | null = null;
+  // ---- Dynamic billing: price, safe-max hold, atomic reservation ----------
+  let billable: BillableRequest | null = null;
   if (shouldChargeCredits(billingSource)) {
-    const reserved = await reserveUserCredits(
-      env,
-      auth.profile.id,
-      capReservationToBalance(estimatedReserve, auth.profile.credits ?? 0),
-      creditPolicy.minCreditsPerRequest,
-      auth.profile.credits,
-      requestId,
-    );
-    if (!reserved.ok) {
-      return creditsExhaustedResponse(request, env, reserved.availableBalance);
+    let billing: BillingContext;
+    let pricing: ModelPricing;
+    let hold: { credits: Decimal; costUsd: Decimal };
+    let inputEstimate: number;
+    try {
+      billing = await loadBillingContext(
+        env,
+        [
+          { providerId: provider.id, upstreamId: catalog.upstream_id, modelId: catalog.id },
+          ...(siteClassifierModel && siteClassifierModel !== catalog.upstream_id
+            ? [{ providerId: provider.id, upstreamId: siteClassifierModel }]
+            : []),
+        ],
+        settings,
+      );
+      pricing = requirePricing(billing, {
+        providerId: provider.id,
+        upstreamId: catalog.upstream_id,
+        modelId: catalog.id,
+      });
+      const chatInputEstimate =
+        estimateRequestInputTokens(valid.body.messages, skillCtx.readSkillTool, billing.settings) +
+        conservativeTokenEstimate(skillCtx.modeASystemPrompt.length, billing.settings.estimateCharsPerToken);
+      const classifierInputEstimate = conservativeTokenEstimate(
+        classifier.inputChars,
+        billing.settings.estimateCharsPerToken,
+      );
+      inputEstimate = chatInputEstimate + classifierInputEstimate;
+      // The classifier may run on another model: its worst case is held at that
+      // model's own price, so the hold can never be smaller than the bill. With
+      // no price for it yet the chat model's price is the fallback estimate.
+      const providerPolicy = policyFor(billing, provider.id);
+      const chatHold = estimateReservationHold(pricing, billing.settings, providerPolicy, {
+        inputTokens: chatInputEstimate,
+        maxOutputTokens: valid.body.max_tokens ?? 0,
+      });
+      const classifierHold = estimateReservationHold(
+        billing.pricing.get(pricingKey(provider.id, siteClassifierModel)) ?? pricing,
+        billing.settings,
+        providerPolicy,
+        { inputTokens: classifierInputEstimate, maxOutputTokens: classifier.outputTokens },
+      );
+      hold = {
+        credits: chatHold.credits.add(classifierHold.credits),
+        costUsd: chatHold.costUsd.add(classifierHold.costUsd),
+      };
+    } catch (error) {
+      if (error instanceof PricingUnavailableError) return pricingUnavailableResponse(request, env, error);
+      return billingUnavailableResponse(request, env);
     }
-    reservation = reserved;
+
+    let reserved: CreditReservationHandle;
+    try {
+      // The hold is required in full: the request is refused unless the whole
+      // worst-case amount is available.
+      reserved = await reserveUserCredits(env, auth.profile.id, hold.credits, hold.credits, auth.profile.credits, requestId);
+    } catch (error) {
+      // The credit engine is unreachable: refuse instead of billing non-atomically.
+      if (error instanceof CreditEngineUnavailableError) return billingUnavailableResponse(request, env);
+      throw error;
+    }
+    if (!reserved.ok) {
+      return creditsExhaustedResponse(request, env, reserved.availableBalance, hold.credits.toNumber());
+    }
+    billable = {
+      userId: auth.profile.id,
+      reservation: reserved,
+      pricing,
+      context: billing,
+      providerPolicy: policyFor(billing, provider.id),
+      providerId: provider.id,
+      providerName: provider.name,
+      modelId: catalog.id,
+      modelName: catalog.display_name,
+      requestId,
+      hold,
+      inputEstimateTokens: inputEstimate,
+      startedAt: started,
+    };
   }
 
-  const baseRecord = {
-    user_id: auth.profile.id,
-    provider_id: provider.id,
-    model_id: catalog.id,
-    model_name: catalog.display_name,
-    provider_name: provider.name,
-    prompt_tokens: valid.promptEstimate,
-    billing_source: billingSource,
-  };
+  const settle = (outcome: RequestOutcome): Promise<SettlementSummary | null> =>
+    billable
+      ? settleBillableRequest(env, ctx, billable, {
+          ...outcome,
+          auxiliary: [...auxiliary, ...(outcome.auxiliary ?? [])],
+        })
+      : Promise.resolve(null);
+
+  // Rounds of the Mode B tool loop, kept even when it falls back to Mode A:
+  // those upstream calls happened and are billed.
+  let modeBUsages: NormalizedUsage[] = [];
 
   // Mode B (optional `read_skill` tool loop) with automatic fallback to Mode A
   if (skillCtx.selection.mode === "tool" && skillCtx.readSkillTool && keys.length > 0) {
@@ -1550,46 +1885,29 @@ export async function handleServerChat(
         reader: skillReader,
         fetcher: (url, init) => safeFetch(new URL(String(url)), init ?? {}, { timeoutMs: 45_000 }),
       });
+      modeBUsages = modeB.usages;
       if (modeB.usedMode === "tool" && modeB.normalized) {
         const text = modeB.normalized.choices[0]?.message.content ?? "";
-        const tokensIn = resolveBilledPromptTokens(modeB.normalized.usage?.prompt_tokens, valid.promptEstimate);
-        const tokensOut = resolveBilledOutputTokens(modeB.normalized.usage?.completion_tokens, text);
-        let charged = 0;
-        let remainingBalance: number | null = null;
-        if (reservation && shouldChargeCredits(billingSource)) {
-          if (!text && tokensOut <= 0) {
-            remainingBalance = await releaseCreditReservation(env, reservation);
-          } else {
-            const actualCredits = calculateTokenCredits({
-              tokensIn,
-              tokensOut,
-              modelWeight,
-              taskWeight,
-              policy: creditPolicy,
-            });
-            const committed = await commitCreditReservation(env, auth.profile.id, reservation, {
-              actualAmount: actualCredits,
-              reason: "chat_usage",
-              modelId: catalog.id,
-              tokensIn,
-              tokensOut,
-            });
-            charged = committed.charged;
-            remainingBalance = committed.balance;
-          }
-        }
-        await recordUsage(env, {
-          ...baseRecord,
-          prompt_tokens: tokensIn,
-          completion_tokens: tokensOut,
-          credits_charged: charged,
+        // The final round's usage travels in `reported`; earlier rounds are
+        // auxiliary calls on the same model.
+        const earlierRounds: AuxiliaryCall[] = modeBUsages
+          .slice(0, -1)
+          .map((usage) => ({ providerId: provider.id, upstreamId: catalog.upstream_id, usage }));
+        const summary = await settle({
+          reported: modeB.normalized.usageDetail ?? emptyUsage(),
+          outputChars: text.length,
+          interrupted: false,
+          streamError: null,
+          upstreamResponded: true,
           status: text ? "ok" : "empty",
-          latency_ms: Date.now() - started,
+          auxiliary: earlierRounds,
         });
+        const charged = summary ? summary.charged.toNumber() : 0;
+        const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
         const hdrs = {
-          "X-Billing-Source": billingSource,
-          "X-Credits-Charged": formatCreditNumber(charged),
-          ...(remainingBalance !== null ? { "X-Credits-Remaining": formatCreditNumber(remainingBalance) } : {}),
+          ...(summary
+            ? billingHeaders(summary)
+            : { "X-Billing-Source": billingSource, "X-Credits-Charged": "0" }),
           ...skillResponseHeaders(skillCtx, "tool"),
         };
         if (valid.stream) {
@@ -1603,13 +1921,25 @@ export async function handleServerChat(
             }),
           });
         }
-        return new Response(JSON.stringify(modeB.normalized), {
-          status: 200,
-          headers: apiHeaders(request, env, {
-            ...hdrs,
-            "Content-Type": "application/json; charset=utf-8",
+        return new Response(
+          JSON.stringify({
+            ...modeB.normalized,
+            billing: {
+              charged,
+              balance: remainingBalance,
+              source: billingSource,
+              usageSource: summary?.usageSource ?? "none",
+              settlementStatus: summary?.settlementStatus ?? "not_billed",
+            },
           }),
-        });
+          {
+            status: 200,
+            headers: apiHeaders(request, env, {
+              ...hdrs,
+              "Content-Type": "application/json; charset=utf-8",
+            }),
+          },
+        );
       }
     }
   }
@@ -1617,6 +1947,11 @@ export async function handleServerChat(
   // Mode A (default direct system-prompt injection, and automatic fallback from Mode B)
   const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
+  const modeBRounds: AuxiliaryCall[] = modeBUsages.map((usage) => ({
+    providerId: provider.id,
+    upstreamId: catalog.upstream_id,
+    usage,
+  }));
 
   const build = (apiKey: string) => {
     const upstreamRequest = buildUpstreamRequest(
@@ -1633,16 +1968,17 @@ export async function handleServerChat(
   }, { ctx });
 
   if (!outcome.response) {
-    if (reservation) {
-      await releaseCreditReservation(env, reservation);
-    }
+    // Nothing answered: no tokens were consumed, so the hold is released in
+    // the background while the error is returned immediately.
     const failure = outcome.failure ?? { status: 503, message: "This model is temporarily unavailable." };
-    runInBackground(ctx, recordUsage(env, {
-      ...baseRecord,
-      completion_tokens: 0,
-      credits_charged: 0,
+    runInBackground(ctx, settle({
+      reported: emptyUsage(),
+      outputChars: 0,
+      interrupted: false,
+      streamError: null,
+      upstreamResponded: false,
       status: failure.status >= 500 ? "error" : "rejected",
-      latency_ms: Date.now() - started,
+      auxiliary: modeBRounds,
     }));
     return jsonError(request, env, failure.status, failure.message, "model_unavailable");
   }
@@ -1652,47 +1988,29 @@ export async function handleServerChat(
   const previewHeaders = skillResponseHeaders(skillCtx, "direct");
 
   if (valid.stream && contentType.includes("event-stream") && upstream.body) {
-    const stream = pipeNormalizedStream(provider.api_format, upstream.body, async (stats) => {
-      const tokensIn = resolveBilledPromptTokens(stats.promptTokens, valid.promptEstimate);
-      const tokensOut = resolveBilledOutputTokens(stats.completionTokens, "x".repeat(stats.textChars));
-      let charged = 0;
-      let remainingBalance: number | null = null;
-      if (reservation && shouldChargeCredits(billingSource)) {
-        // Zero-loss guarantee: a stream that is aborted or dies with an
-        // upstream error BEFORE the final byte is never charged. Only a
-        // clean, complete stream is settled.
-        if (stats.interrupted || stats.streamError || (tokensOut <= 0 && stats.textChars <= 0)) {
-          remainingBalance = await releaseCreditReservation(env, reservation);
-        } else {
-          const actualCredits = calculateTokenCredits({
-            tokensIn,
-            tokensOut,
-            tokensCached: stats.cachedTokens,
-            modelWeight,
-            taskWeight,
-            policy: creditPolicy,
-          });
-          const committed = await commitCreditReservation(env, auth.profile.id, reservation, {
-            actualAmount: actualCredits,
-            reason: "chat_usage",
-            modelId: catalog.id,
-            tokensIn,
-            tokensOut,
-          });
-          charged = committed.charged;
-          remainingBalance = committed.balance;
-        }
-      }
-      await recordUsage(env, {
-        ...baseRecord,
-        prompt_tokens: tokensIn,
-        completion_tokens: tokensOut,
-        credits_charged: charged,
-        status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
-        latency_ms: Date.now() - started,
-      });
-      return { charged, balance: remainingBalance, billingSource };
-    });
+    const stream = pipeNormalizedStream(
+      provider.api_format,
+      upstream.body,
+      async (stats) => {
+        const summary = await settle({
+          reported: stats.usage ?? emptyUsage(),
+          outputChars: stats.textChars,
+          interrupted: Boolean(stats.interrupted),
+          streamError: stats.streamError ?? null,
+          upstreamResponded: true,
+          status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
+          auxiliary: modeBRounds,
+        });
+        return {
+          charged: summary ? summary.charged.toNumber() : 0,
+          balance: summary && summary.balance ? summary.balance.toNumber() : null,
+          billingSource,
+          usageSource: summary?.usageSource ?? "none",
+          settlementStatus: summary?.settlementStatus ?? "not_billed",
+        };
+      },
+      { baseUrl: provider.base_url },
+    );
     return new Response(stream, {
       status: 200,
       headers: apiHeaders(request, env, {
@@ -1707,52 +2025,37 @@ export async function handleServerChat(
   }
 
   const payload = await upstream.json().catch(() => null);
-  const normalized = normalizeJson(provider.api_format, payload);
+  const normalized = normalizeJson(provider.api_format, payload, { baseUrl: provider.base_url });
   const text = normalized.choices[0]?.message.content ?? "";
-  const tokensIn = resolveBilledPromptTokens(normalized.usage?.prompt_tokens, valid.promptEstimate);
-  const tokensOut = resolveBilledOutputTokens(normalized.usage?.completion_tokens, text);
-  let charged = 0;
-  let remainingBalance: number | null = null;
-  if (reservation && shouldChargeCredits(billingSource)) {
-    if (!text && tokensOut <= 0) {
-      remainingBalance = await releaseCreditReservation(env, reservation);
-    } else {
-      const actualCredits = calculateTokenCredits({
-        tokensIn,
-        tokensOut,
-        tokensCached: normalized.usage?.cached_tokens,
-        modelWeight,
-        taskWeight,
-        policy: creditPolicy,
-      });
-      const committed = await commitCreditReservation(env, auth.profile.id, reservation, {
-        actualAmount: actualCredits,
-        reason: "chat_usage",
-        modelId: catalog.id,
-        tokensIn,
-        tokensOut,
-      });
-      charged = committed.charged;
-      remainingBalance = committed.balance;
-    }
-  }
-  await recordUsage(env, {
-    ...baseRecord,
-    prompt_tokens: tokensIn,
-    completion_tokens: tokensOut,
-    credits_charged: charged,
+  const summary = await settle({
+    reported: normalized.usageDetail ?? emptyUsage(),
+    outputChars: text.length,
+    interrupted: false,
+    streamError: null,
+    upstreamResponded: true,
     status: text ? "ok" : "empty",
-    latency_ms: Date.now() - started,
+    auxiliary: modeBRounds,
   });
+  const charged = summary ? summary.charged.toNumber() : 0;
+  const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
 
   return new Response(
-    JSON.stringify({ ...normalized, billing: { charged, balance: remainingBalance, source: billingSource } }),
+    JSON.stringify({
+      ...normalized,
+      billing: {
+        charged,
+        balance: remainingBalance,
+        source: billingSource,
+        usageSource: summary?.usageSource ?? "none",
+        settlementStatus: summary?.settlementStatus ?? "not_billed",
+      },
+    }),
     {
       status: 200,
       headers: apiHeaders(request, env, {
-        "X-Billing-Source": billingSource,
-        "X-Credits-Charged": formatCreditNumber(charged),
-        ...(remainingBalance !== null ? { "X-Credits-Remaining": formatCreditNumber(remainingBalance) } : {}),
+        ...(summary
+          ? billingHeaders(summary)
+          : { "X-Billing-Source": billingSource, "X-Credits-Charged": "0" }),
         ...previewHeaders,
         "Content-Type": "application/json; charset=utf-8",
       }),

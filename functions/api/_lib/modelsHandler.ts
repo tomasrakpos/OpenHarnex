@@ -2,8 +2,14 @@
 import { sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
 import { apiHeaders, jsonError, clientIp, rejectedOrigin, type SecurityEnv } from "../security";
 import { enforceRateLimit } from "./rateLimit";
+import type { HandlerContext } from "./background";
+import { resolveApiTokenAuth } from "./tokenAuth";
 
-export type ModelsEnv = SupabaseEnv & SecurityEnv;
+export type ModelsEnv = SupabaseEnv &
+  SecurityEnv & {
+    ADMIN_EMAILS?: string;
+    RATE_LIMIT_BACKEND?: string;
+  };
 
 interface CatalogRow {
   id: string;
@@ -30,15 +36,23 @@ export interface PublicModel {
   consumesCredits: true;
 }
 
-export async function handleModels(request: Request, env: ModelsEnv = {}): Promise<Response> {
+export async function handleModels(request: Request, env: ModelsEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
   }
   if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
+  if (request.method !== "GET") return jsonError(request, env, 405, "Method not allowed.");
 
   const limited = await enforceRateLimit(request, env, "models", clientIp(request, env), 120, 60_000, "Too many requests.");
   if (limited) return limited;
+
+  // The catalog itself is public. When a personal API token is presented it must
+  // be valid — a wrong or revoked token gets 401 instead of an anonymous 200, so
+  // a client can tell a bad credential from an empty catalog, and the token's
+  // usage is recorded. Requests without a token cost nothing extra.
+  const tokenAuth = await resolveApiTokenAuth(request, env, ctx);
+  if (tokenAuth.status === "rejected") return tokenAuth.response;
 
   let rows: CatalogRow[] = [];
   if (!supabaseConfigured(env)) {

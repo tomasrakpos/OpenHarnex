@@ -28,7 +28,7 @@ function skillBody(tokens: number): string {
 
 function makeRegistry(docs: Record<string, { tokens: number; core: boolean; priority: number }>): {
   registry: SkillRegistry;
-  reader: { read: (path: string) => Promise<string | null> };
+  reader: { readRelative: (relativePath: string) => Promise<string | null> };
 } {
   const files = new Map<string, string>();
   const skills: Record<string, unknown> = {};

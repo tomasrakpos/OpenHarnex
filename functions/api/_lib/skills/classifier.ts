@@ -4,6 +4,7 @@
 
 import type { ApiFormat, ProviderRow } from "../providerKeys";
 import { buildUpstreamRequest, normalizeJson } from "../upstream";
+import { emptyUsage, type NormalizedUsage } from "../usageAdapters";
 import { getSkillRegistry } from "./registry";
 import {
   extractPlainText,
@@ -15,6 +16,9 @@ import {
   type SkillMode,
   type SkillRuntimeEnv,
 } from "./types";
+
+/** Output allowance of one classifier call (`max_tokens` sent upstream). */
+export const CLASSIFIER_MAX_OUTPUT_TOKENS = 64;
 
 export const CLASSIFIER_SYSTEM_PROMPT = [
   "You are a fast request category classifier.",
@@ -47,6 +51,17 @@ export type ClassifierCaller = (args: {
   timeoutMs: number;
 }) => Promise<string>;
 
+/** One upstream classifier call, reported so the caller can bill it. */
+export interface ClassifierCall {
+  model: string;
+  /** Characters of system prompt + transcript sent upstream. */
+  inputChars: number;
+  /** The `max_tokens` the classifier was allowed to produce. */
+  maxOutputTokens: number;
+  /** Usage the transport reported; null when the transport does not expose it. */
+  usage: NormalizedUsage | null;
+}
+
 export interface ClassifyRequestOptions {
   messages: SkillChatMessage[];
   skillMode?: SkillMode | string;
@@ -57,6 +72,12 @@ export interface ClassifyRequestOptions {
   callClassifier?: ClassifierCaller;
   /** Optional custom logger (defaults to console.info). */
   logger?: (message: string) => void;
+  /**
+   * Called once for every classifier request that was actually sent upstream
+   * (whether or not the answer was usable). The classifier is a paid upstream
+   * call, so it must be part of the request's bill.
+   */
+  onClassifierCall?: (call: ClassifierCall) => void;
 }
 
 /**
@@ -211,7 +232,8 @@ export function resolveClassifierSettings(
  */
 async function callClassifierOverHttp(
   credentials: ClassifierTransportCredentials,
-  args: { systemPrompt: string; transcript: string; model: string; timeoutMs: number }
+  args: { systemPrompt: string; transcript: string; model: string; timeoutMs: number },
+  onUsage?: (usage: NormalizedUsage) => void
 ): Promise<string> {
   const defaultAuthHeader =
     credentials.apiFormat === "anthropic"
@@ -250,7 +272,7 @@ async function callClassifierOverHttp(
       model: args.model,
       stream: false,
       temperature: 0,
-      max_tokens: 64,
+      max_tokens: CLASSIFIER_MAX_OUTPUT_TOKENS,
       messages: [
         { role: "system", content: args.systemPrompt },
         { role: "user", content: args.transcript },
@@ -270,7 +292,8 @@ async function callClassifierOverHttp(
       throw new Error(`classifier_http_${res.status}`);
     }
     const raw = await res.json();
-    const normalized = normalizeJson(credentials.apiFormat, raw);
+    const normalized = normalizeJson(credentials.apiFormat, raw, { baseUrl: credentials.baseUrl });
+    onUsage?.(normalized.usageDetail ?? emptyUsage());
     return normalized.choices[0]?.message?.content || "";
   } finally {
     clearTimeout(timer);
@@ -329,11 +352,32 @@ export async function classifyRequestCategory(
     return result;
   }
 
-  const runner: ClassifierCaller | null = options.callClassifier
+  let transportUsage: NormalizedUsage | null = null;
+  const baseRunner: ClassifierCaller | null = options.callClassifier
     ? options.callClassifier
     : settings.credentials
-      ? (args) => callClassifierOverHttp(settings.credentials!, args)
+      ? (args) =>
+          callClassifierOverHttp(settings.credentials!, args, (usage) => {
+            transportUsage = usage;
+          })
       : null;
+
+  // Every request that leaves the process is reported, including one whose
+  // answer is unusable or that times out: the upstream tokens were spent.
+  const runner: ClassifierCaller | null = baseRunner
+    ? async (args) => {
+        try {
+          return await baseRunner(args);
+        } finally {
+          options.onClassifierCall?.({
+            model: args.model,
+            inputChars: args.systemPrompt.length + args.transcript.length,
+            maxOutputTokens: CLASSIFIER_MAX_OUTPUT_TOKENS,
+            usage: transportUsage,
+          });
+        }
+      }
+    : null;
 
   if (!runner) {
     const result: ClassificationResult = {

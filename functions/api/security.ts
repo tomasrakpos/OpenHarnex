@@ -232,6 +232,24 @@ export function rateLimit(scope: string, ip: string, limit: number, windowMs: nu
   return { ok: true, retryAfter: 0 };
 }
 
+/**
+ * The decision `rateLimit` would give for this key *without* recording the
+ * call. Use it to lock a caller out once a failure budget is spent (for example
+ * after too many wrong shared secrets), so the next attempt is refused even if
+ * it happens to be correct.
+ */
+export function rateLimitPeek(scope: string, ip: string, limit: number, windowMs: number): { ok: boolean; retryAfter: number } {
+  const bucket = buckets.get(`${scope}:${ip}`);
+  if (!bucket) return { ok: true, retryAfter: 0 };
+  const now = Date.now();
+  const stamps = bucket.stamps.filter((stamp) => now - stamp < windowMs);
+  if (stamps.length >= limit) {
+    const oldest = stamps[0] ?? now;
+    return { ok: false, retryAfter: Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000)) };
+  }
+  return { ok: true, retryAfter: 0 };
+}
+
 /** Cap request bodies before parsing fresh JSON into memory. */
 export const MAX_BODY_BYTES = 512 * 1024;
 

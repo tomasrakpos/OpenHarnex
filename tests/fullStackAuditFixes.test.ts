@@ -94,6 +94,7 @@ describe("auth header formatting & secret hygiene", () => {
       favorite: false,
       order: 1,
       paths: {},
+      hasKey: false,
       createdAt: 0,
       updatedAt: 0,
     } satisfies Provider;
@@ -539,6 +540,7 @@ describe("frontend URL normalization, custom provider fallback, and SSE mid-stre
       favorite: false,
       order: 1,
       paths: {},
+      hasKey: false,
       createdAt: 0,
       updatedAt: 0,
     };

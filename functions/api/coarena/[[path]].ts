@@ -1,6 +1,5 @@
 // API route [[path]]; change request/response handling here; shared auth/validation is in _lib.
 import { handleCoarena, type CoarenaProxyEnv } from "../coarenaHandler";
-import { cloudflareContext } from "../_lib/background";
 
 /** Cloudflare Pages Function: /api/coarena/* (chat, models, status). */
 export async function onRequest(context: {
@@ -9,7 +8,8 @@ export async function onRequest(context: {
   waitUntil?: (task: Promise<unknown>) => void;
 }): Promise<Response> {
   try {
-    return await handleCoarena(context.request, context.env ?? {}, cloudflareContext(context));
+    // handleCoarena performs no background writes, so it needs no waitUntil hook.
+    return await handleCoarena(context.request, context.env ?? {});
   } catch {
     return new Response(
       JSON.stringify({ error: { message: "The Coarena pool failed unexpectedly.", status: 500 } }),

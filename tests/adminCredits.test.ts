@@ -465,12 +465,12 @@ describe("settings + model multiplier validation", () => {
 describe("suggest-multiplier never changes a multiplier on its own", () => {
   it("returns a suggestion and performs no write", async () => {
     const token = await adminToken();
-    const calls: { method: string }[] = [];
+    const calls: { method: string; path: string }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        calls.push({ method: (init?.method ?? "GET").toUpperCase() });
+        calls.push({ method: (init?.method ?? "GET").toUpperCase(), path: url });
         if (url.includes("openrouter.ai") || url.includes("/models")) {
           return new Response(
             JSON.stringify({
@@ -518,8 +518,11 @@ describe("suggest-multiplier never changes a multiplier on its own", () => {
     expect(payload.data.suggestedMultiplier).toBe(1);
     expect(payload.data.priceSource).toBe("openrouter");
     expect(payload.data.note).toMatch(/suggestion/i);
-    // No PATCH/POST to catalog_models: the admin must confirm.
-    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
+    // No PATCH/POST to catalog_models: the admin must confirm. The only write is
+    // the admin audit row, which records the request and changes nothing else.
+    expect(
+      calls.filter((call) => call.method !== "GET" && !call.path.includes("admin_audit_logs")),
+    ).toHaveLength(0);
   });
 
   it("falls back to the existing multiplier when no price list is reachable", async () => {

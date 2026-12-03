@@ -5,12 +5,18 @@
 -- Safe & Idempotent: Can be executed cleanly in Supabase SQL Editor.
 --
 -- SECURITY: this file is identical to migrations/0012. Always run
--- migrations/0013_security_hardening.sql and
--- migrations/0014_schema_reconciliation.sql afterwards — 0013 closes the
--- profiles / user_providers / platform_providers RLS gaps introduced here, and
--- 0014 restores the ledger-backed one-time 5-credit signup grant shared by
--- /api/session and public.ensure_user_credits(). Fresh databases should apply
--- migrations 0001 → 0014 in order rather than this file alone.
+-- migrations/0013_security_hardening.sql, 0014_schema_reconciliation.sql,
+-- 0015_single_credit_path.sql, 0016_credit_precision_and_admin.sql,
+-- 0017_backend_integrity.sql and 0018_dynamic_token_billing.sql afterwards —
+-- 0013 closes the profiles / user_providers / platform_providers RLS gaps
+-- introduced here, 0014 restores the ledger-backed one-time 5-credit signup
+-- grant shared by /api/session and public.ensure_user_credits(), 0015–0016 make
+-- the credit engine ledger-only, 0017 fixes the admin credit RPCs and adds the
+-- artifact uniqueness constraints and atomic append/activate functions, and
+-- 0018 installs the per-model pricing registry, the provider billing policies
+-- and the atomic settlement RPC the site bills every request with. Fresh
+-- databases should apply migrations 0001 → 0018 in order rather than this file
+-- alone.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";

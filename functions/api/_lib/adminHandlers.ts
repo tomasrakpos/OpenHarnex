@@ -24,6 +24,13 @@
  *   GET    /api/admin/usage
  *   GET    /api/admin/settings
  *   PATCH  /api/admin/settings
+ *   GET    /api/admin/pricing
+ *   POST   /api/admin/pricing
+ *   PATCH  /api/admin/pricing/:id
+ *   DELETE /api/admin/pricing/:id
+ *   PATCH  /api/admin/pricing/policies/:providerId
+ *   PATCH  /api/admin/pricing/settings
+ *   GET    /api/admin/pricing/usage
  */
 
 import { decryptSecret, encryptSecret } from "./crypto";
@@ -65,6 +72,15 @@ import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from ".
 import { checkRateLimit } from "./rateLimit";
 import { runInBackground, type HandlerContext } from "./background";
 import { sanitizeExtraHeaders } from "./extraHeaders";
+import {
+  createPricing,
+  deletePricing,
+  listPricing,
+  pricingUsage,
+  updateBillingSettings,
+  updatePricing,
+  upsertProviderPolicy,
+} from "./adminPricing";
 
 export type AdminEnv = AuthEnv &
   AdminAuthEnv &
@@ -76,6 +92,88 @@ export type AdminEnv = AuthEnv &
 function mentionsMissingPoolColumn(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   return /is_public_selectable|is_active_for_router|last_health_|admin_audit_logs|schema cache|PGRST20[34]/i.test(text);
+}
+
+/** Who performed an admin action. Derived from the session, never from the body. */
+interface AdminActor {
+  mode: "session" | "password";
+  id: string | null;
+  email: string | null;
+}
+
+const AUDIT_SECRET_KEY_RE = /key|secret|token|password|cipher|authorization|credential/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Request bodies can carry provider API keys, so only a redacted, bounded
+ * summary is ever written to the audit trail.
+ */
+function sanitizeForAudit(value: unknown, depth = 0): unknown {
+  if (depth > 4) return "[truncated]";
+  if (typeof value === "string") return value.length > 200 ? `${value.slice(0, 200)}…` : value;
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => sanitizeForAudit(item, depth + 1));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+      out[key] = AUDIT_SECRET_KEY_RE.test(key) ? "[redacted]" : sanitizeForAudit(item, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+
+/**
+ * A stable, low-cardinality name for an admin action (no ids, so rows group by
+ * scope): `admin.providers.create`, `admin.providers.keys.add`,
+ * `admin.credits.adjust`, `admin.users.update`, and so on.
+ */
+function adminAuditScope(method: string, parts: string[]): string {
+  const [first, id, third, fourth] = parts;
+  if (first === "providers" && (id === "verify" || id === "test")) return `admin.providers.${id}`;
+  if (first === "providers" && third === "models" && fourth === "bulk") return "admin.providers.models.bulk";
+  if (first === "credits" && id) return `admin.credits.${id}`;
+  if (first === "settings") return "admin.settings.write";
+  const verb =
+    method === "POST" ? "create" : method === "PATCH" || method === "PUT" ? "update" : method === "DELETE" ? "delete" : method.toLowerCase();
+  if (first === "providers" && third === "keys") return `admin.providers.keys.${fourth ? "remove" : "add"}`;
+  return `admin.${first ?? "root"}.${verb}`.slice(0, 120);
+}
+
+/**
+ * One audit row for every mutating admin request: who, what, the outcome, and a
+ * redacted summary of the body. Written in the background so it never delays or
+ * fails the response.
+ */
+async function writeAdminRequestAudit(
+  env: AdminEnv,
+  actor: AdminActor,
+  method: string,
+  parts: string[],
+  status: number,
+  rawBody: string,
+): Promise<void> {
+  let parsed: unknown = null;
+  if (rawBody && rawBody.length <= 200_000) {
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      parsed = null;
+    }
+  }
+  const route = parts.join("/");
+  await logAdminAudit(env, {
+    scope: adminAuditScope(method, parts),
+    level: status >= 500 ? "error" : status >= 400 ? "warn" : "info",
+    providerId: parts[0] === "providers" && parts[1] && UUID_RE.test(parts[1]) ? parts[1] : null,
+    userId: parts[0] === "users" && parts[1] && UUID_RE.test(parts[1]) ? parts[1] : null,
+    message: `${method} /api/admin/${route} -> ${status}`,
+    metadata: {
+      actor: { mode: actor.mode, id: actor.id, email: actor.email },
+      status,
+      body: sanitizeForAudit(parsed),
+    },
+  });
 }
 
 /** Best-effort admin audit trail; never throws. */
@@ -1461,7 +1559,7 @@ async function creditsOverview(request: Request, env: AdminEnv): Promise<Respons
  * body: { userId | email, mode: "add" | "deduct" | "set", amount, reason, requestId? }
  * A reason is mandatory: every row in the ledger has to explain itself.
  */
-async function adjustUserCredits(request: Request, env: AdminEnv): Promise<Response> {
+async function adjustUserCredits(request: Request, env: AdminEnv, actor: AdminActor): Promise<Response> {
   const parsed = await readJsonBody(request);
   if (!parsed.ok || !isObject(parsed.value)) {
     return creditsError(request, env, 400, "Invalid request body.", "invalid_body");
@@ -1504,7 +1602,9 @@ async function adjustUserCredits(request: Request, env: AdminEnv): Promise<Respo
     p_mode: mode,
     p_amount: amount,
     p_reason: reason,
-    p_admin: str(body.adminId, 60).trim() || null,
+    // The acting admin comes from the verified session. A body-supplied id was
+    // forgeable, so it is ignored.
+    p_admin: actor.id,
     p_request_id: requestId || null,
   });
   const row = results[0];
@@ -1536,7 +1636,7 @@ function parseCreditAmountOrZero(raw: unknown): number | null {
  * (all rows or none), idempotent per `batchId`, and never leave a negative
  * balance: a reservation in flight is respected by the ledger-backed path.
  */
-async function bulkAdjustCredits(request: Request, env: AdminEnv): Promise<Response> {
+async function bulkAdjustCredits(request: Request, env: AdminEnv, actor: AdminActor): Promise<Response> {
   const parsed = await readJsonBody(request);
   if (!parsed.ok || !isObject(parsed.value)) {
     return creditsError(request, env, 400, "Invalid request body.", "invalid_body");
@@ -1588,7 +1688,7 @@ async function bulkAdjustCredits(request: Request, env: AdminEnv): Promise<Respo
     p_mode: mode,
     p_amount: amount,
     p_reason: reason,
-    p_admin: str(body.adminId, 60).trim() || null,
+    p_admin: actor.id,
     p_batch_id: batchId,
     p_dry_run: dryRun,
   });
@@ -1907,10 +2007,13 @@ async function adminGate(
   request: Request,
   env: AdminEnv,
   ctx: HandlerContext = {},
-): Promise<{ authMode: string } | { response: Response }> {
+): Promise<{ authMode: string; actor: AdminActor } | { response: Response }> {
   const token = request.headers.get("x-admin-key");
   if (token) {
-    if (await verifyAdminToken(env, token)) return { authMode: "password" };
+    if (await verifyAdminToken(env, token)) {
+      // The shared password identifies no individual; the audit row says so.
+      return { authMode: "password", actor: { mode: "password", id: null, email: null } };
+    }
     return { response: jsonError(request, env, 401, "The admin session expired. Sign in again.", "admin_token_invalid") };
   }
 
@@ -1924,7 +2027,10 @@ async function adminGate(
     }
     return { response: gate.response };
   }
-  return { authMode: "session" };
+  return {
+    authMode: "session",
+    actor: { mode: "session", id: gate.context.profile.id, email: gate.context.profile.email },
+  };
 }
 
 export async function handleAdmin(request: Request, env: AdminEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
@@ -1950,7 +2056,43 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}, ctx: Han
   const gate = await adminGate(request, env, ctx);
   if ("response" in gate) return gate.response;
 
+  // Snapshot the body for the audit trail before a handler consumes it.
+  const readOnly = method === "GET" || method === "HEAD";
+  const auditBody = readOnly ? Promise.resolve("") : request.clone().text().catch(() => "");
+
+  let response: Response;
   try {
+    response = await routeAdmin(request, env, ctx, gate);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The admin request failed.";
+    console.error(`[admin] ${message.slice(0, 300)}`);
+    const described = describeSupabaseFailure(error);
+    response = described
+      ? jsonError(request, env, described.status, described.message, described.code)
+      : jsonError(request, env, 500, "The admin request failed. Check the server logs.");
+  }
+
+  if (!readOnly) {
+    runInBackground(ctx, auditBody.then((raw) => writeAdminRequestAudit(env, gate.actor, method, parts, response.status, raw)));
+  }
+  return response;
+}
+
+async function routeAdmin(
+  request: Request,
+  env: AdminEnv,
+  ctx: HandlerContext,
+  gate: { authMode: string; actor: AdminActor },
+): Promise<Response> {
+  const url = new URL(request.url);
+  const parts = url.pathname
+    .replace(/^\/api\/admin\/?/, "")
+    .replace(/\/+$/, "")
+    .split("/")
+    .filter(Boolean);
+  const method = request.method;
+
+  {
     const [first, id, third, fourth] = parts;
 
     if (first === "providers" && id === "verify" && !third && method === "POST") {
@@ -1972,6 +2114,7 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}, ctx: Han
       first === "users" ||
       first === "usage" ||
       first === "credits" ||
+      first === "pricing" ||
       first === "settings";
     if (databaseRoute && !supabaseConfigured(env)) {
       return jsonError(
@@ -2034,9 +2177,30 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}, ctx: Han
       if (!id && method === "GET") return await creditsOverview(request, env);
       if (id === "overview" && method === "GET") return await creditsOverview(request, env);
       if (id === "ledger" && method === "GET") return await creditsLedger(request, env);
-      if (id === "adjust" && method === "POST") return await adjustUserCredits(request, env);
-      if (id === "bulk" && method === "POST") return await bulkAdjustCredits(request, env);
+      if (id === "adjust" && method === "POST") return await adjustUserCredits(request, env, gate.actor);
+      if (id === "bulk" && method === "POST") return await bulkAdjustCredits(request, env, gate.actor);
       if (id === "suggest-multiplier" && method === "POST") return await suggestMultiplier(request, env);
+    }
+
+    // Dynamic billing registry (migration 0018). Every mutation is audited.
+    if (first === "pricing") {
+      if (!id && method === "GET") return await listPricing(request, env);
+      if (!id && method === "POST") return await createPricing(request, env, gate.actor);
+      if (id === "usage" && !third && method === "GET") return await pricingUsage(request, env);
+      if (id === "settings" && !third && (method === "PATCH" || method === "POST")) {
+        return await updateBillingSettings(request, env, gate.actor);
+      }
+      if (id === "policies" && third && !fourth && (method === "PATCH" || method === "PUT" || method === "POST")) {
+        return await upsertProviderPolicy(request, env, gate.actor, third);
+      }
+      // A malformed id is a bad request (400), not an unknown route: the
+      // handlers validate it themselves.
+      if (id && !third && method === "PATCH") {
+        return await updatePricing(request, env, gate.actor, id);
+      }
+      if (id && !third && method === "DELETE") {
+        return await deletePricing(request, env, gate.actor, id);
+      }
     }
 
     if (first === "usage" && method === "GET") return await usageStats(request, env);
@@ -2046,12 +2210,6 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}, ctx: Han
     }
 
     return jsonError(request, env, 404, "Not found.");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The admin request failed.";
-    console.error(`[admin] ${message.slice(0, 300)}`);
-    const described = describeSupabaseFailure(error);
-    if (described) return jsonError(request, env, described.status, described.message, described.code);
-    return jsonError(request, env, 500, "The admin request failed. Check the server logs.");
   }
 }
 

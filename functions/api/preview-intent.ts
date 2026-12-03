@@ -12,6 +12,7 @@ import {
 } from "./_lib/skills";
 import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin, type SecurityEnv } from "./security";
 import { enforceRateLimit } from "./_lib/rateLimit";
+import { bearerCredential, looksLikeApiToken } from "./_lib/apiTokens";
 import { supabaseConfigured, verifyAccessToken, type SupabaseEnv } from "./_lib/supabase";
 
 export type PreviewIntentEnv = SecurityEnv & SkillRuntimeEnv & SupabaseEnv;
@@ -25,6 +26,9 @@ export type PreviewIntentEnv = SecurityEnv & SkillRuntimeEnv & SupabaseEnv;
 async function classifierEnvFor(request: Request, env: PreviewIntentEnv): Promise<PreviewIntentEnv> {
   if (!supabaseConfigured(env)) return env;
   if (!env.SKILL_CLASSIFIER_API_KEY) return env;
+  // A personal API token is not a session and is not accepted here; it is also
+  // never forwarded to Supabase Auth.
+  if (looksLikeApiToken(bearerCredential(request))) return { ...env, SKILL_CLASSIFIER_API_KEY: undefined, SKILL_CLASSIFIER_BASE_URL: undefined };
   const user = await verifyAccessToken(request, env);
   if (user) return env;
   return { ...env, SKILL_CLASSIFIER_API_KEY: undefined, SKILL_CLASSIFIER_BASE_URL: undefined };

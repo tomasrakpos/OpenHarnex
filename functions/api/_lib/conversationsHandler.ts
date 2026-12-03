@@ -583,36 +583,31 @@ export async function handleConversations(
         const messageId = typeof b.messageId === "string" && UUID_RE.test(b.messageId) ? b.messageId : null;
         const files = Array.isArray(b.files) ? b.files : [];
 
-        // Compute version = max(version) + 1
-        const existing = await sbJson<Array<{ version: number }>>(
-          env,
-          `project_artifacts?select=version&conversation_id=${eq(conversationId)}&order=version.desc&limit=1`,
-        );
-        const nextVersion = (existing[0]?.version ?? 0) + 1;
-
-        // Mark prior artifacts as non-current
-        await sbFetch(
-          env,
-          `project_artifacts?conversation_id=${eq(conversationId)}&is_current=eq.true`,
-          { method: "PATCH", body: JSON.stringify({ is_current: false }) },
-        );
-
-        const inserted = await sbJson<CloudProjectArtifactRow[]>(env, "project_artifacts", {
-          method: "POST",
-          headers: { Prefer: "return=representation" },
-          body: JSON.stringify([
-            {
-              conversation_id: conversationId,
-              message_id: messageId,
-              version: nextVersion,
-              file_path: filePath,
-              code_content: codeContent,
-              files,
-              preview_type: previewType,
-              is_current: true,
-            },
-          ]),
-        });
+        // One transaction: lock the conversation, compute version = max + 1, clear
+        // the previous current row and insert the new one. Reading the max and
+        // inserting in separate requests let two concurrent saves create the same
+        // version and leave two `is_current` rows (migration 0017 adds the unique
+        // indexes that make this impossible; this RPC is the normal path).
+        let inserted: CloudProjectArtifactRow[];
+        try {
+          inserted = await sbJson<CloudProjectArtifactRow[]>(env, "rpc/append_project_artifact", {
+            method: "POST",
+            body: JSON.stringify({
+              p_conversation_id: conversationId,
+              p_message_id: messageId,
+              p_file_path: filePath,
+              p_code_content: codeContent,
+              p_files: files,
+              p_preview_type: previewType,
+            }),
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/not found/i.test(message)) {
+            return jsonError(request, env, 404, "Conversation not found.");
+          }
+          throw error;
+        }
         return jsonOk(request, env, { artifact: inserted[0] ?? null }, 201);
       }
 
@@ -621,20 +616,21 @@ export async function handleConversations(
         if (!UUID_RE.test(artifactId)) {
           return jsonError(request, env, 400, "Artifact ID must be a valid UUID.");
         }
-        await sbFetch(
-          env,
-          `project_artifacts?conversation_id=${eq(conversationId)}&is_current=eq.true`,
-          { method: "PATCH", body: JSON.stringify({ is_current: false }) },
-        );
-        const updated = await sbJson<CloudProjectArtifactRow[]>(
-          env,
-          `project_artifacts?id=${eq(artifactId)}&conversation_id=${eq(conversationId)}`,
-          {
-            method: "PATCH",
-            headers: { Prefer: "return=representation" },
-            body: JSON.stringify({ is_current: true }),
-          },
-        );
+        // Atomic rollback: the previous current row is cleared and the target is
+        // promoted in one transaction, scoped to this conversation.
+        let updated: CloudProjectArtifactRow[];
+        try {
+          updated = await sbJson<CloudProjectArtifactRow[]>(env, "rpc/activate_project_artifact", {
+            method: "POST",
+            body: JSON.stringify({ p_conversation_id: conversationId, p_artifact_id: artifactId }),
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/does not belong|not found/i.test(message)) {
+            return jsonError(request, env, 404, "Artifact not found.");
+          }
+          throw error;
+        }
         return jsonOk(request, env, { artifact: updated[0] ?? null });
       }
     }

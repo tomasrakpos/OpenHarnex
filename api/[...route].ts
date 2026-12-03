@@ -40,11 +40,11 @@ function route(pathname: string, request: Request, env: EdgeEnv, ctx: HandlerCon
   if (pathname === "/api/proxy") return handleProxy(request, env);
   if (pathname === "/api/provider-inspect") return handleProviderInspect(request, env);
   if (pathname === "/api/preview-intent") return handlePreviewIntent(request, env);
-  if (pathname === "/api/coarena" || pathname.startsWith("/api/coarena/")) return handleCoarena(request, env, ctx);
+  if (pathname === "/api/coarena" || pathname.startsWith("/api/coarena/")) return handleCoarena(request, env);
   if (pathname === "/api/auth" || pathname.startsWith("/api/auth/")) return handleAuth(request, env);
   if (pathname === "/api/session") return handleSession(request, env, ctx);
   if (pathname === "/api/config") return handleConfig(request, env, ctx);
-  if (pathname === "/api/models") return handleModels(request, env);
+  if (pathname === "/api/models") return handleModels(request, env, ctx);
   if (pathname === "/api/chat") return handleServerChat(request, env, ctx);
   if (pathname === "/api/tokens" || pathname.startsWith("/api/tokens/")) return handleTokens(request, env, ctx);
   if (pathname === "/api/user-providers" || pathname.startsWith("/api/user-providers/")) {

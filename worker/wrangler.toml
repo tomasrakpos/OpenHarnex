@@ -10,3 +10,13 @@ workers_dev = true
 # ALLOWED_HOSTS = "api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,openrouter.ai"
 # ALLOWED_ORIGIN = "https://your-project.pages.dev"
 # PROXY_TOKEN = "change-me"
+#
+# Notes:
+# - PROXY_TOKEN is required for every non-local request and is compared in constant time.
+#   Without it the worker answers 503. It is never forwarded to the upstream provider.
+# - With ALLOWED_ORIGIN set, any other browser origin is refused with 403; a request
+#   without an Origin header (server-side caller) is allowed and gets no CORS header.
+# - Leaving ALLOWED_HOSTS unset lets the worker reach any public host: it logs a warning
+#   once per isolate, but always set it in production.
+# - Built-in limits: 120 requests/min per address, a lockout after 20 wrong tokens,
+#   12 MB request bodies, 30 s to receive upstream response headers.

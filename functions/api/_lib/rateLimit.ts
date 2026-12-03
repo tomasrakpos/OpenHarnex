@@ -32,6 +32,8 @@ export interface RateLimitEnv extends SupabaseEnv, SecurityEnv {
 export const CRITICAL_SCOPES = new Set([
   "server-chat",
   "server-chat-user",
+  "api-token",
+  "api-token-invalid",
   "coarena-chat",
   "coarena-models",
   "coarena-status",

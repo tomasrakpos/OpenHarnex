@@ -210,6 +210,74 @@ describe("credit deduction: site default models vs user-added providers", () => 
           );
         }
 
+        // Dynamic billing (0018): the pricing registry and the two RPCs.
+        if (restPath.startsWith("model_pricing?")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: "pricing-1",
+                provider_id: "site-prov-1",
+                model_id: "site-model-1",
+                upstream_id: "gpt-4o-mini",
+                input_price_per_mtok: "0.150000",
+                output_price_per_mtok: "0.600000",
+                cached_input_price_per_mtok: "0.030000",
+                cache_write_price_per_mtok: null,
+                reasoning_price_per_mtok: null,
+                other_prices: {},
+                currency: "USD",
+                pricing_source: "provider_pricing_page",
+                last_verified_at: "2026-12-01T00:00:00.000Z",
+                enabled: true,
+                use_provider_reported_cost: false,
+                notes: null,
+              },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        if (restPath.startsWith("rpc/reserve_user_credits")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { p_amount: string; p_min_required: string };
+          const amount = Number(parsed.p_amount);
+          const available = opts.credits;
+          if (available < Number(parsed.p_min_required)) {
+            return new Response(
+              JSON.stringify({ ok: false, reservation_id: null, reserved_amount: 0, available_balance: available, balance: opts.credits }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              reservation_id: "res-1",
+              reserved_amount: amount,
+              available_balance: available - amount,
+              balance: opts.credits,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        if (restPath.startsWith("rpc/settle_credit_reservation")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+            p_actual_amount: string;
+            p_usage?: Record<string, unknown>;
+          };
+          const amount = Math.min(opts.credits, Number(parsed.p_actual_amount));
+          creditCalls.push({ user: "user-1", amount });
+          if (parsed.p_usage) usageRecords.push(parsed.p_usage);
+          return new Response(
+            JSON.stringify({
+              charged: amount,
+              balance: opts.credits - amount,
+              settlement_status: "settled",
+              replayed: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
         if (restPath.startsWith("rpc/consume_user_credit")) {
           const parsed = JSON.parse(String(init?.body ?? "{}")) as { p_user: string; p_amount: number };
           creditCalls.push({ user: parsed.p_user, amount: parsed.p_amount });
@@ -361,6 +429,23 @@ describe("credit deduction: site default models vs user-added providers", () => 
       // Upstream AI provider requests
       const hdrs = new Headers(init?.headers);
       upstreamCalls.push({ url, auth: hdrs.get("Authorization") });
+      const upstreamBody = (() => {
+        try {
+          return JSON.parse(String(init?.body ?? "{}")) as { max_tokens?: number };
+        } catch {
+          return {};
+        }
+      })();
+      // The skill classifier is a separate, small upstream call (max_tokens 64).
+      if (upstreamBody.max_tokens === 64) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"category":"chat","confidence":0.9}' }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 120, completion_tokens: 8 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (opts.streamUpstream) {
         const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: "Hello!" } }] })}\n\ndata: [DONE]\n\n`;
         return new Response(sse, {
@@ -403,12 +488,25 @@ describe("credit deduction: site default models vs user-added providers", () => 
 
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Billing-Source")).toBe("site");
-    // 10 input + 5 output tokens = 0.0001 + 0.001 -> floored at the 0.01 minimum.
-    expect(res.headers.get("X-Credits-Charged")).toBe("0.01");
-    expect(spy.creditCalls).toEqual([{ user: "user-1", amount: 0.01 }]);
+    // Priced from the provider's usage at the model's own rates, for BOTH
+    // upstream calls the request made (answer 10 in / 5 out, skill classifier
+    // 120 in / 8 out):
+    //   (130 x $0.15 + 13 x $0.60) / 1,000,000 = $0.0000273
+    //   x 100 credits per USD = 0.00273 credits (no fixed per-request charge).
+    expect(res.headers.get("X-Credits-Charged")).toBe("0.00273");
+    expect(res.headers.get("X-Billing-Usage-Source")).toBe("actual");
+    expect(spy.creditCalls).toEqual([{ user: "user-1", amount: 0.00273 }]);
     expect(spy.upstreamCalls[0]?.url).toBe("https://site-upstream.example.com/v1/chat/completions");
     expect(spy.upstreamCalls[0]?.auth).toBe("Bearer sk-site-secret");
-    expect(spy.usageRecords[0]).toMatchObject({ billing_source: "site", credits_charged: 0.01 });
+    expect(spy.usageRecords[0]).toMatchObject({
+      billing_source: "site",
+      credits_charged: "0.002730",
+      prompt_tokens: 130,
+      completion_tokens: 13,
+      usage_source: "actual",
+      settlement_status: "settled",
+      upstream_model_id: "gpt-4o-mini",
+    });
   });
 
   it("rejects default website models with 402 credits_exhausted and remaining balance when user has 0 credits", async () => {

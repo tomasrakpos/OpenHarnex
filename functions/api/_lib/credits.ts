@@ -7,7 +7,8 @@
 //   * No API keys, tokens, or secrets are ever logged or returned.
 
 import { apiHeaders, type SecurityEnv } from "../security";
-import { eq, sbJson, type SupabaseEnv } from "./supabase";
+import { Decimal } from "./decimal";
+import { eq, sbJson, SupabaseRequestError, type SupabaseEnv } from "./supabase";
 
 export const DEFAULT_SIGNUP_CREDITS = 5;
 export const DEFAULT_MODEL_WEIGHT = 1;
@@ -104,6 +105,21 @@ export function formatCreditDisplay(value: number): string {
   const two = Math.round(safe * 100) / 100;
   if (Number.isInteger(two)) return String(two);
   return two.toFixed(2).replace(/0$/, "");
+}
+
+/**
+ * Display form of a dynamic-billing credit amount (up to 6 decimals, trailing
+ * zeros trimmed): 0.027 -> "0.027", 3 -> "3", 0.000001 -> "0.000001".
+ */
+export function formatCredits(value: number | string | Decimal): string {
+  let decimal: Decimal;
+  try {
+    decimal = value instanceof Decimal ? value : Decimal.from(value);
+  } catch {
+    return "0";
+  }
+  const text = decimal.round(6, "half_up").toFixed(6);
+  return text.replace(/0+$/, "").replace(/\.$/, "") || "0";
 }
 
 function parseNonNegativeNumber(value: unknown): number | null {
@@ -370,21 +386,28 @@ export function capReservationToBalance(estimated: number, availableBalance: num
   return roundCredits(Math.min(estimate, available));
 }
 
-export function creditsExhaustedMessage(remaining: number): string {
+export function creditsExhaustedMessage(remaining: number, required?: number): string {
   const formatted = formatCreditNumber(remaining);
+  const needed =
+    typeof required === "number" && Number.isFinite(required) && required > 0
+      ? ` This request can cost up to ${formatCredits(required)} credits.`
+      : "";
   if (roundCredits(remaining) <= 0) {
-    return `You have used all your credits (${formatted} credits remaining). Add your own provider key or contact the administrator to continue.`;
+    return `You have used all your credits (${formatted} credits remaining).${needed} Add your own provider key or contact the administrator to continue.`;
   }
-  return `You don't have enough credits for this request (${formatted} credits remaining). Add your own provider key or contact the administrator to continue.`;
+  return `You don't have enough credits for this request (${formatted} credits remaining).${needed} Add your own provider key or contact the administrator to continue.`;
 }
 
 export function creditsExhaustedResponse(
   request: Request,
   env: SecurityEnv,
   remaining: number,
+  required?: number,
 ): Response {
   const safeRemaining = roundCredits(Math.max(0, remaining));
-  const message = creditsExhaustedMessage(safeRemaining);
+  const message = creditsExhaustedMessage(safeRemaining, required);
+  const safeRequired =
+    typeof required === "number" && Number.isFinite(required) && required > 0 ? required : undefined;
   return new Response(
     JSON.stringify({
       error: {
@@ -392,6 +415,7 @@ export function creditsExhaustedResponse(
         code: "credits_exhausted",
         status: 402,
         remaining: safeRemaining,
+        ...(safeRequired !== undefined ? { required: safeRequired } : {}),
       },
     }),
     {
@@ -434,12 +458,77 @@ export interface CommitCreditsInput {
 export interface CommitCreditsResult {
   charged: number;
   balance: number | null;
+  /**
+   * True when the charge could not be confirmed. The reservation is still open
+   * and `retryCommitInBackground` will settle it; the caller must not report a
+   * confirmed amount, and must never fall back to a second, non-atomic charge.
+   */
+  pending?: boolean;
 }
 
 function firstRow<T>(value: T | T[] | null | undefined): T | null {
   if (Array.isArray(value)) return value[0] ?? null;
   return value ?? null;
 }
+
+/**
+ * The credit RPCs exist but could not be used (network error, timeout, 5xx,
+ * permission problem). Billing fails closed on this: silently dropping to the
+ * non-atomic legacy path would let concurrent requests overdraw a balance, and
+ * falling back after a lost commit response would charge the user twice.
+ */
+export class CreditEngineUnavailableError extends Error {
+  readonly cause: unknown;
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = "CreditEngineUnavailableError";
+    this.cause = cause;
+  }
+}
+
+/** PostgREST "function not found" (PGRST202 / 404): the deployment predates the RPC. */
+export function isMissingRpcError(error: unknown): boolean {
+  if (error instanceof SupabaseRequestError) {
+    if (error.status === 404 || error.code === "PGRST202") return true;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /PGRST202|could not find the function|schema cache|function .* does not exist/i.test(message);
+}
+
+/** Worth retrying: timeouts, network failures, 408, 429 and 5xx. */
+export function isRetryableError(error: unknown): boolean {
+  if (error instanceof SupabaseRequestError) {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  // fetch/abort/parse failures are not SupabaseRequestError and are transient.
+  return true;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Runs `fn`, retrying transient failures after each delay in `backoffMs`. */
+export async function withRetries<T>(fn: () => Promise<T>, backoffMs: readonly number[]): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (isMissingRpcError(error) || !isRetryableError(error)) break;
+      const wait = backoffMs[attempt];
+      if (wait !== undefined) await delay(wait);
+    }
+  }
+  throw lastError;
+}
+
+/** The commit and release RPCs are idempotent in SQL, so a retry is always safe. */
+const COMMIT_BACKOFF_MS = [250, 750] as const;
+const RELEASE_BACKOFF_MS = [250, 750] as const;
+/** Late retries after the response was already sent (kept under 30 s of waitUntil budget). */
+const LATE_COMMIT_BACKOFF_MS = [2_000, 5_000, 10_000] as const;
 
 /**
  * Ensures the user has an authoritative row in `user_credits` (one-time signup grant
@@ -553,16 +642,35 @@ export async function ensureUserCredits(
  * Atomically reserves up to `estimatedAmount` credits in `credit_reservations`
  * using the Postgres `reserve_user_credits` RPC (`FOR UPDATE` row lock).
  */
+/** A credit amount may be given exactly (Decimal/string) or as a JS number. */
+export type CreditAmount = number | string | Decimal;
+
+/**
+ * Normalizes an amount to the database precision (6 decimals since 0018)
+ * without ever going negative. Authoritative amounts are passed as strings so
+ * Postgres stores exactly what was computed.
+ */
+function toCreditDecimal(value: CreditAmount): Decimal {
+  const parsed = value instanceof Decimal ? value : Decimal.from(value);
+  const rounded = parsed.round(6, "half_up");
+  return rounded.isNegative() ? Decimal.zero() : rounded;
+}
+
+function decimalToNumber(value: unknown, fallback = 0): number {
+  const parsed = Decimal.fromDb(value);
+  return parsed === null ? fallback : parsed.toNumber();
+}
+
 export async function reserveUserCredits(
   env: SupabaseEnv,
   userId: string,
-  estimatedAmount: number,
-  minRequired = DEFAULT_MIN_CREDITS_PER_REQUEST,
+  estimatedAmount: CreditAmount,
+  minRequired: CreditAmount = DEFAULT_MIN_CREDITS_PER_REQUEST,
   fallbackProfileCredits?: number | null,
   requestId?: string | null,
 ): Promise<CreditReservationHandle> {
-  const safeEstimated = roundCredits(Math.max(minRequired, estimatedAmount));
-  const safeMin = roundCredits(Math.max(0, minRequired));
+  const safeMin = toCreditDecimal(minRequired);
+  const safeEstimated = Decimal.max(safeMin, toCreditDecimal(estimatedAmount));
 
   type ReserveRow =
     | Array<{
@@ -584,17 +692,18 @@ export async function reserveUserCredits(
       method: "POST",
       body: JSON.stringify({
         p_user: userId,
-        p_amount: safeEstimated,
-        p_min_required: safeMin,
+        p_amount: safeEstimated.toFixed(6),
+        p_min_required: safeMin.toFixed(6),
         ...(withRequestId && requestId ? { p_request_id: requestId } : {}),
       }),
     });
   const unwrap = (raw: ReserveRow): CreditReservationHandle | null => {
     const row = firstRow(raw);
     if (row && typeof row.ok === "boolean") {
-      const balance = roundCredits(parseNonNegativeNumber(row.balance) ?? 0);
-      const availableBalance = roundCredits(parseNonNegativeNumber(row.available_balance) ?? 0);
-      const reservedAmount = roundCredits(parseNonNegativeNumber(row.reserved_amount) ?? 0);
+      // Display mirrors: the authoritative amounts stay in Postgres.
+      const balance = decimalToNumber(row.balance);
+      const availableBalance = decimalToNumber(row.available_balance);
+      const reservedAmount = decimalToNumber(row.reserved_amount);
       return {
         ok: row.ok,
         reservationId: typeof row.reservation_id === "string" ? row.reservation_id : null,
@@ -610,29 +719,30 @@ export async function reserveUserCredits(
     const handle = unwrap(raw);
     if (handle) return handle;
   } catch (err) {
-    if (requestId) {
+    if (requestId && isMissingRpcError(err)) {
       // Pre-0011 deployments only mount the 3-arg reserve RPC; the 4-arg call
       // fails with PGRST202. Retry without p_request_id so idempotency is lost
       // but billing keeps working, instead of silently dropping to legacy mode.
-      const detail = err instanceof Error ? err.message : String(err);
-      const looksLikeMissingRpc = /PGRST202|function|schema cache|find the|404|not found|could not find/i.test(
-        detail,
-      );
-      if (looksLikeMissingRpc) {
-        try {
-          const raw = await callReserveRpc(false);
-          const handle = unwrap(raw);
-          if (handle) return handle;
-        } catch {
-          // Fall back for deployments or unit tests that haven't mounted the 0007 RPCs yet.
+      try {
+        const raw = await callReserveRpc(false);
+        const handle = unwrap(raw);
+        if (handle) return handle;
+      } catch (retryErr) {
+        if (!isMissingRpcError(retryErr)) {
+          throw new CreditEngineUnavailableError("The credit service is temporarily unavailable.", retryErr);
         }
+        // The RPC is not mounted at all: fall back for pre-0007 deployments.
       }
+    } else if (!isMissingRpcError(err)) {
+      // The RPC exists but failed. Refuse the request instead of switching to
+      // the non-atomic legacy path, which cannot hold credits concurrently.
+      throw new CreditEngineUnavailableError("The credit service is temporarily unavailable.", err);
     }
-    // Any other RPC failure also lands on the legacy path below.
   }
 
   const legacyBalance = roundCredits(parseNonNegativeNumber(fallbackProfileCredits) ?? 0);
-  if (legacyBalance < safeMin) {
+  const legacyMin = safeMin.toNumber();
+  if (legacyBalance < legacyMin) {
     return {
       ok: false,
       reservationId: null,
@@ -642,7 +752,7 @@ export async function reserveUserCredits(
       legacy: true,
     };
   }
-  const held = roundCredits(Math.min(safeEstimated, legacyBalance));
+  const held = roundCredits(Math.min(safeEstimated.toNumber(), legacyBalance));
   return {
     ok: true,
     reservationId: null,
@@ -668,10 +778,11 @@ export async function commitCreditReservation(
   const tokensOut = Math.max(0, Math.floor(Number(input.tokensOut) || 0));
 
   if (reservation.reservationId && !reservation.legacy) {
-    try {
-      const raw = await sbJson<
-        Array<{ charged?: number | string; balance?: number | string }> | { charged?: number | string; balance?: number | string }
-      >(env, "rpc/commit_credit_reservation", {
+    type CommitRow =
+      | Array<{ charged?: number | string; balance?: number | string }>
+      | { charged?: number | string; balance?: number | string };
+    const callCommit = () =>
+      sbJson<CommitRow>(env, "rpc/commit_credit_reservation", {
         method: "POST",
         body: JSON.stringify({
           p_reservation_id: reservation.reservationId,
@@ -682,6 +793,9 @@ export async function commitCreditReservation(
           p_tokens_out: tokensOut,
         }),
       });
+    let lastError: unknown = null;
+    try {
+      const raw = await withRetries(callCommit, COMMIT_BACKOFF_MS);
       const row = firstRow(raw);
       const charged = parseNonNegativeNumber(row?.charged);
       const balance = parseNonNegativeNumber(row?.balance);
@@ -691,9 +805,20 @@ export async function commitCreditReservation(
           balance: balance !== null ? roundCredits(balance) : null,
         };
       }
-    } catch {
-      // Fall through to legacy fallback if RPC failed unexpectedly.
+      // Unreadable row: nothing was confirmed. Treat it like a failed call.
+      lastError = new Error("commit_credit_reservation returned no row");
+    } catch (error) {
+      lastError = error;
     }
+
+    if (!isMissingRpcError(lastError)) {
+      // The reservation may or may not have been charged. Never fall through to
+      // `consume_user_credit`: that would charge a second time if the first
+      // commit succeeded and lost only its response. The RPC is idempotent, so
+      // the caller can retry later; until then the hold stays open.
+      return { charged: 0, balance: null, pending: true };
+    }
+    // RPC not mounted (pre-0007 deployment): use the legacy path below.
   }
 
   // Legacy fallback (deployments before 0007_token_credits.sql)
@@ -726,12 +851,85 @@ export async function releaseCreditReservation(
     return reservation.balance;
   }
   try {
-    const balance = await sbJson<number | string | null>(env, "rpc/release_credit_reservation", {
+    const balance = await withRetries(
+      () =>
+        sbJson<number | string | null>(env, "rpc/release_credit_reservation", {
+          method: "POST",
+          body: JSON.stringify({ p_reservation_id: reservation.reservationId }),
+        }),
+      RELEASE_BACKOFF_MS,
+    );
+    const parsed = Decimal.fromDb(balance);
+    return parsed === null ? null : parsed.toNumber();
+  } catch {
+    // The hold stays open until `release_stale_credit_reservations` sweeps it
+    // (30 minutes), which only reduces the user's available balance.
+    return null;
+  }
+}
+
+/**
+ * Settles a reservation whose commit could not be confirmed while the response
+ * was being produced. Safe to run after the response: the RPC is idempotent.
+ * Returns true once the charge is confirmed.
+ */
+export async function retryCommitInBackground(
+  env: SupabaseEnv,
+  userId: string,
+  reservation: CreditReservationHandle,
+  input: CommitCreditsInput,
+): Promise<boolean> {
+  if (!reservation.reservationId || reservation.legacy) return false;
+  for (const wait of LATE_COMMIT_BACKOFF_MS) {
+    await delay(wait);
+    try {
+      const result = await commitCreditReservation(env, userId, reservation, input);
+      if (!result.pending) return true;
+    } catch {
+      // Keep trying with the next delay.
+    }
+  }
+  console.error(
+    `[credits] reservation ${reservation.reservationId} could not be settled after retries; ` +
+      "it will be released by the stale-reservation sweeper",
+  );
+  return false;
+}
+
+/**
+ * Retries a release whose first attempt failed. The RPC only touches a hold
+ * that is still `reserved`, so a late call can never undo a commit.
+ */
+export async function retryReleaseInBackground(
+  env: SupabaseEnv,
+  reservation: CreditReservationHandle,
+): Promise<boolean> {
+  if (!reservation.reservationId || reservation.legacy) return false;
+  for (const wait of LATE_COMMIT_BACKOFF_MS) {
+    await delay(wait);
+    const balance = await releaseCreditReservation(env, reservation);
+    if (balance !== null) return true;
+  }
+  console.error(
+    `[credits] reservation ${reservation.reservationId} could not be released after retries; ` +
+      "the stale-reservation sweeper will free it",
+  );
+  return false;
+}
+
+/**
+ * Releases holds abandoned by clients that never settled (crash, lost response).
+ * Meant for a cron or an opportunistic background call; returns null when the
+ * RPC is unavailable so callers can ignore it.
+ */
+export async function releaseStaleReservations(env: SupabaseEnv): Promise<number | null> {
+  try {
+    const released = await sbJson<number | string | null>(env, "rpc/release_stale_credit_reservations", {
       method: "POST",
-      body: JSON.stringify({ p_reservation_id: reservation.reservationId }),
+      body: JSON.stringify({}),
     });
-    const parsed = parseNonNegativeNumber(balance);
-    return parsed !== null ? roundCredits(parsed) : null;
+    const parsed = Number(released);
+    return Number.isFinite(parsed) ? parsed : null;
   } catch {
     return null;
   }

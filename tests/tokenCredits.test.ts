@@ -1,9 +1,15 @@
-// Comprehensive Vitest suite for the token-based credit system:
-//   - Formula (short chat, medium/long message, project build, vision, deep research, model weights, caps)
+// Comprehensive Vitest suite for the credit system:
+//   - Dynamic token billing (0018): every charge is the provider's reported
+//     usage at the answering model's configured price; missing usage follows an
+//     explicit policy and is flagged; no fixed per-request charge exists.
 //   - Atomic reservation under concurrent requests (no overspend)
-//   - Mid-stream interruption (client abort ⇒ reservation released in full, 0 credits charged)
+//   - Mid-stream interruption (never assumed free: settled from the documented
+//     estimate and marked uncertain)
 //   - One-time 5-credit signup grant (`reason = 'signup_grant'`, idempotent across logins)
 //   - Migration SQL invariants (tables, RLS, FOR UPDATE, unique user_id)
+//
+// The "token credit formula" block below covers the pre-0018 helpers, which
+// remain in `credits.ts` for the legacy path and for existing history.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -30,7 +36,10 @@ import {
   roundCredits,
 } from "../functions/api/_lib/credits";
 import { encryptSecret } from "../functions/api/_lib/crypto";
+import { flushBackground } from "../functions/api/_lib/background";
+import { Decimal } from "../functions/api/_lib/decimal";
 import { handleServerChat, validateChatRequest, type ChatEnv } from "../functions/api/_lib/serverChat";
+import { policyRow, pricingRow, type PricingRowOptions } from "./helpers/billing";
 
 const MASTER_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -76,7 +85,26 @@ interface ReservationRow {
   id: string;
   user_id: string;
   amount: number;
-  status: "reserved" | "committed" | "released";
+  status: "reserved" | "committed" | "released" | "uncertain";
+  settled_amount?: number;
+}
+
+/** Mirrors the 6-decimal credit precision of migration 0018. */
+const round6 = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
+
+/** USD per million tokens of the default pricing row in these tests. */
+const INPUT_PRICE = "0.15";
+const OUTPUT_PRICE = "0.6";
+const CACHED_PRICE = "0.03";
+
+/** Credits for a usage figure at the default prices and 100 credits per USD. */
+function priceUsage(input: number, output: number, cached = 0): string {
+  const cost = Decimal.from(input)
+    .mul(Decimal.from(INPUT_PRICE))
+    .add(Decimal.from(cached).mul(Decimal.from(CACHED_PRICE)))
+    .add(Decimal.from(output).mul(Decimal.from(OUTPUT_PRICE)))
+    .div(Decimal.from(1_000_000));
+  return cost.mul(Decimal.from(100)).round(6, "half_up").toFixed(6);
 }
 
 class MockCreditDb {
@@ -84,6 +112,8 @@ class MockCreditDb {
   userCredits = new Map<string, { user_id: string; balance: number; updated_at: string }>();
   ledger: LedgerEntry[] = [];
   reservations = new Map<string, ReservationRow>();
+  /** Usage rows received through `settle_credit_reservation` / `usage_events`. */
+  usage: Record<string, unknown>[] = [];
   settings = {
     id: true,
     signup_open: true,
@@ -101,7 +131,7 @@ class MockCreditDb {
     if (existing) {
       return { balance: existing.balance, granted: false };
     }
-    const grant = roundCredits(Math.max(0, signupCredits));
+    const grant = round6(Math.max(0, signupCredits));
     this.userCredits.set(userId, { user_id: userId, balance: grant, updated_at: new Date().toISOString() });
     this.ledger.push({
       id: `led-${++this.idCounter}`,
@@ -126,9 +156,9 @@ class MockCreditDb {
     for (const r of this.reservations.values()) {
       if (r.user_id === userId && r.status === "reserved") activeReserved += r.amount;
     }
-    const available = roundCredits(Math.max(0, row.balance - activeReserved));
-    const safeMin = roundCredits(Math.max(0, minRequired));
-    const safeReq = roundCredits(Math.max(safeMin, amount));
+    const available = round6(Math.max(0, row.balance - activeReserved));
+    const safeMin = round6(Math.max(0, minRequired));
+    const safeReq = round6(Math.max(safeMin, amount));
     if (available < safeMin) {
       return {
         ok: false,
@@ -138,15 +168,72 @@ class MockCreditDb {
         balance: row.balance,
       };
     }
-    const hold = roundCredits(Math.min(safeReq, available));
+    const hold = round6(Math.min(safeReq, available));
     const resId = `res-${++this.idCounter}`;
     this.reservations.set(resId, { id: resId, user_id: userId, amount: hold, status: "reserved" });
     return {
       ok: true,
       reservation_id: resId,
       reserved_amount: hold,
-      available_balance: roundCredits(Math.max(0, available - hold)),
+      available_balance: round6(Math.max(0, available - hold)),
       balance: row.balance,
+    };
+  }
+
+  /**
+   * `settle_credit_reservation` (0018): charges the exact amount (bounded by
+   * the balance, never by the hold), finalizes the reservation and answers a
+   * replay with the amount it already charged.
+   */
+  settle(
+    reservationId: string,
+    actualAmount: number,
+    reason: string,
+    modelId: string | null,
+    tokensIn: number,
+    tokensOut: number,
+    settlementStatus: string,
+    usage: Record<string, unknown> | null,
+  ) {
+    const res = this.reservations.get(reservationId);
+    if (!res) return { charged: 0, balance: 0, settlement_status: "missing", replayed: false };
+    const uc = this.userCredits.get(res.user_id);
+    if (!uc) return { charged: 0, balance: 0, settlement_status: "missing", replayed: false };
+    if (res.status !== "reserved") {
+      return {
+        charged: res.settled_amount ?? 0,
+        balance: uc.balance,
+        settlement_status: res.status === "committed" ? "settled" : res.status,
+        replayed: true,
+      };
+    }
+    const charge = round6(Math.min(uc.balance, Math.max(0, actualAmount)));
+    if (charge > 0) {
+      uc.balance = round6(Math.max(0, uc.balance - charge));
+      uc.updated_at = new Date().toISOString();
+      const prof = this.profiles.get(res.user_id);
+      if (prof) prof.credits = uc.balance;
+      res.status = settlementStatus === "uncertain" ? "uncertain" : "committed";
+      res.settled_amount = charge;
+      this.ledger.push({
+        id: `led-${++this.idCounter}`,
+        user_id: res.user_id,
+        delta: -charge,
+        reason,
+        model_id: modelId,
+        tokens_in: Math.max(0, Math.floor(tokensIn)),
+        tokens_out: Math.max(0, Math.floor(tokensOut)),
+      });
+    } else {
+      res.status = "released";
+      res.settled_amount = 0;
+    }
+    if (usage) this.usage.push(usage);
+    return {
+      charged: charge,
+      balance: uc.balance,
+      settlement_status: charge > 0 ? settlementStatus : "released",
+      replayed: false,
     };
   }
 
@@ -211,6 +298,9 @@ function installCreditFetchMock(opts: {
   siteCiphertext: string;
   modelWeight?: number;
   catalogModels?: MockCatalogModel[];
+  /** Pricing rows; defaults to one row per catalog model at the test prices. */
+  pricing?: PricingRowOptions[];
+  policies?: Record<string, unknown>[];
   router?: { id: string; ownerUserId: string | null; memberModelIds: string[] };
   upstreamHandler: (url: string, init?: RequestInit) => Promise<Response> | Response;
   userId?: string;
@@ -219,6 +309,29 @@ function installCreditFetchMock(opts: {
   const userId = opts.userId ?? "user-1";
   const userEmail = opts.userEmail ?? "user1@example.com";
   let upstreamCount = 0;
+
+  const defaultPricing: PricingRowOptions[] = opts.pricing ?? [
+    ...(opts.catalogModels ?? []).map((model) => ({
+      providerId: "site-prov-1",
+      modelId: model.id,
+      upstreamId: model.upstream_id,
+      input: INPUT_PRICE,
+      output: OUTPUT_PRICE,
+      cached: CACHED_PRICE,
+    })),
+    ...(opts.catalogModels
+      ? []
+      : [
+          {
+            providerId: "site-prov-1",
+            modelId: "site-model-1",
+            upstreamId: "gpt-4o-mini",
+            input: INPUT_PRICE,
+            output: OUTPUT_PRICE,
+            cached: CACHED_PRICE,
+          },
+        ]),
+  ];
 
   const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -287,35 +400,53 @@ function installCreditFetchMock(opts: {
         });
       }
 
+      if (restPath.startsWith("model_pricing?")) {
+        return new Response(JSON.stringify(defaultPricing.map((row) => pricingRow(row))), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      if (restPath.startsWith("provider_billing_policies?")) {
+        return new Response(JSON.stringify(opts.policies ?? []), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
       if (restPath.startsWith("rpc/reserve_user_credits")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           p_user: string;
-          p_amount: number;
-          p_min_required: number;
+          p_amount: string | number;
+          p_min_required: string | number;
         };
-        const result = opts.db.reserve(body.p_user, body.p_amount, body.p_min_required);
+        const result = opts.db.reserve(body.p_user, Number(body.p_amount), Number(body.p_min_required));
         return new Response(JSON.stringify([result]), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
 
-      if (restPath.startsWith("rpc/commit_credit_reservation")) {
+      if (restPath.startsWith("rpc/settle_credit_reservation")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           p_reservation_id: string;
-          p_actual_amount: number;
+          p_actual_amount: string | number;
           p_reason: string;
           p_model_id: string | null;
           p_tokens_in: number;
           p_tokens_out: number;
+          p_settlement_status: string;
+          p_usage?: Record<string, unknown> | null;
         };
-        const result = opts.db.commit(
+        const result = opts.db.settle(
           body.p_reservation_id,
-          body.p_actual_amount,
+          Number(body.p_actual_amount),
           body.p_reason,
           body.p_model_id,
           body.p_tokens_in,
           body.p_tokens_out,
+          body.p_settlement_status,
+          body.p_usage && Object.keys(body.p_usage).length > 0 ? body.p_usage : null,
         );
         return new Response(JSON.stringify([result]), {
           status: 200,
@@ -340,6 +471,8 @@ function installCreditFetchMock(opts: {
       }
 
       if (restPath.startsWith("usage_events")) {
+        const rows = JSON.parse(String(init?.body ?? "[]")) as Record<string, unknown>[];
+        opts.db.usage.push(...rows);
         return new Response("", { status: 201 });
       }
 
@@ -726,25 +859,37 @@ describe("one-time 5-credit signup grant", () => {
 // ===========================================================================
 describe("atomic credit reservations under concurrent requests", () => {
   it("prevents concurrent requests from spending beyond available balance and rejects excess with 402 credits_exhausted", async () => {
-    const db = new MockCreditDb();
-    // Holds are realistic now (~0.16), so the balance is scaled to still admit
-    // exactly two of the five concurrent requests.
-    const startingBalance = 0.33;
-    db.ensureUserCredits("user-1", startingBalance);
-    db.profiles.set("user-1", {
-      id: "user-1",
-      email: "user1@example.com",
-      display_name: "User 1",
-      role: "user",
-      status: "active",
-      credits: startingBalance,
-      daily_token_limit: null,
-      monthly_token_limit: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      last_seen_at: new Date().toISOString(),
-    });
-
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+    // Each request asks max_tokens=800 with a 400-character prompt.
+    const chatBody = {
+      model: "site-model-1",
+      skillMode: "chat",
+      max_tokens: 800,
+      messages: [{ role: "user", content: "x".repeat(400) }],
+      stream: false,
+    };
+    const answer = () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "A".repeat(3200) }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 200, completion_tokens: 800 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    // Measure the safe-max hold this request needs (conservative input estimate
+    // + the full max_tokens at the model's price) on a funded account.
+    const probe = new MockCreditDb();
+    seedProfile(probe, 10);
+    installCreditFetchMock({ db: probe, siteCiphertext, upstreamHandler: answer });
+    await handleServerChat(makeChatRequest(chatBody), ENV);
+    const hold = [...probe.reservations.values()][0]?.amount ?? 0;
+    expect(hold).toBeGreaterThan(0);
+
+    // Fresh ledger: exactly two holds fit, a third cannot.
+    const db = new MockCreditDb();
+    const startingBalance = round6(hold * 2.5);
+    seedProfile(db, startingBalance);
 
     // Hold upstream responses open until both accepted requests are in flight so
     // reservations definitely overlap concurrently.
@@ -758,35 +903,12 @@ describe("atomic credit reservations under concurrent requests", () => {
       siteCiphertext,
       upstreamHandler: async () => {
         await gate;
-        return new Response(
-          JSON.stringify({
-            choices: [{ message: { content: "A".repeat(3200) }, finish_reason: "stop" }],
-            usage: { prompt_tokens: 200, completion_tokens: 800 }, // 1000 tokens -> 1.0 credit
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+        return answer();
       },
     });
 
-    // Each request asks max_tokens=800 with a 200-token prompt.
-    const hold = estimateReservationCredits({ promptTokens: 200, maxTokens: 800, taskWeight: 1 });
-    const charge = calculateTokenCredits({ tokensIn: 200, tokensOut: 800, taskWeight: 1 });
-    // Exactly two holds fit in the balance (with 4dp headroom for rounding), a third cannot.
-    expect(Math.round(hold * 2 * 10000) / 10000).toBeLessThanOrEqual(startingBalance);
-    expect(Math.round(hold * 3 * 10000) / 10000).toBeGreaterThan(startingBalance);
     // With 5 concurrent requests, at most 2 may reserve and run; 3 must fail 402.
-    const pending = Array.from({ length: 5 }, () =>
-      handleServerChat(
-        makeChatRequest({
-          model: "site-model-1",
-          skillMode: "chat",
-          max_tokens: 800,
-          messages: [{ role: "user", content: "x".repeat(400) }],
-          stream: false,
-        }),
-        ENV,
-      ),
-    );
+    const pending = Array.from({ length: 5 }, () => handleServerChat(makeChatRequest(chatBody), ENV));
 
     // Wait a brief tick for all 5 concurrent handlers to hit reserve_user_credits
     await new Promise((r) => setTimeout(r, 30));
@@ -799,21 +921,24 @@ describe("atomic credit reservations under concurrent requests", () => {
     expect(okResponses).toHaveLength(2);
     expect(exhaustedResponses).toHaveLength(3);
     expect(spy.upstreamCount).toBe(2);
-    // Both accepted requests settled to their actual charge; whatever is left of
-    // the balance is smaller than a single further hold (never negative).
+    // Both accepted requests settled to their actual charge (200 in / 800 out);
+    // whatever is left of the balance is smaller than a single further hold.
+    const perRequest = Number(priceUsage(200, 800));
     const leftover = db.userCredits.get("user-1")?.balance ?? -1;
     expect(leftover).toBeGreaterThanOrEqual(0);
     expect(leftover).toBeLessThan(hold);
     const charged = -db.ledger.filter((e) => e.reason === "chat_usage").reduce((a, e) => a + e.delta, 0);
-    expect(charged).toBeCloseTo(startingBalance - leftover, 4);
+    expect(charged).toBeCloseTo(perRequest * 2, 6);
+    expect(charged).toBeCloseTo(startingBalance - leftover, 6);
 
     // Verify 402 payload includes credits_exhausted code and remaining count
     const errPayload = (await exhaustedResponses[0]!.json()) as {
-      error: { code: string; remaining: number; message: string };
+      error: { code: string; remaining: number; required?: number; message: string };
     };
     expect(errPayload.error.code).toBe("credits_exhausted");
     // The 402 reports the real available balance, which is below one more hold.
     expect(errPayload.error.remaining).toBeLessThan(hold);
+    expect(errPayload.error.required).toBeCloseTo(hold, 6);
     expect(errPayload.error.message).toMatch(/credits remaining/i);
 
     // All reservations must be finalized (none stuck in "reserved")
@@ -854,10 +979,19 @@ describe("atomic credit reservations under concurrent requests", () => {
     );
 
     expect(res.status).toBe(503);
+    await flushBackground();
     expect(db.userCredits.get("user-1")?.balance).toBe(5.0);
     const allRes = [...db.reservations.values()];
     expect(allRes).toHaveLength(1);
     expect(allRes[0]?.status).toBe("released");
+    expect(db.ledger.filter((e) => e.reason === "chat_usage")).toHaveLength(0);
+    // The failed attempt is still audited, with nothing charged.
+    expect(db.usage.at(-1)).toMatchObject({
+      status: "error",
+      credits_charged: "0.000000",
+      usage_source: "none",
+      settlement_status: "released",
+    });
   });
 });
 
@@ -865,21 +999,9 @@ describe("atomic credit reservations under concurrent requests", () => {
 // 4. Mid-stream interruption
 // ===========================================================================
 describe("mid-stream interruption accounting", () => {
-  it("charges ZERO credits when the client aborts mid-stream and releases the reservation", async () => {
+  it("settles the documented estimate when the client aborts mid-stream (never a silent zero)", async () => {
     const db = new MockCreditDb();
-    db.ensureUserCredits("user-1", 5.0);
-    db.profiles.set("user-1", {
-      id: "user-1",
-      email: "user1@example.com",
-      display_name: "User 1",
-      role: "user",
-      status: "active",
-      credits: 5.0,
-      daily_token_limit: null,
-      monthly_token_limit: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      last_seen_at: new Date().toISOString(),
-    });
+    seedProfile(db, 5.0);
 
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
     const encoder = new TextEncoder();
@@ -888,7 +1010,8 @@ describe("mid-stream interruption accounting", () => {
       db,
       siteCiphertext,
       upstreamHandler: () => {
-        // Produce one 400-char chunk (~100 output tokens), then pause until cancelled
+        // Produce one 400-char chunk (~160 output tokens at 2.5 chars/token),
+        // then pause until cancelled.
         let chunkSent = false;
         const body = new ReadableStream<Uint8Array>({
           pull(controller) {
@@ -906,17 +1029,6 @@ describe("mid-stream interruption accounting", () => {
       },
     });
 
-    // The hold is a realistic reply (1500 output tokens) at website weight 1.5:
-    // (1500/1000*0.2)*1.5 = 0.45 — not the old 3-credit cap.
-    const expectedHold = estimateReservationCredits({
-      promptTokens: 5,
-      maxTokens: 4096,
-      modelWeight: 1,
-      taskWeight: 1.5,
-    });
-    expect(expectedHold).toBeLessThan(0.6);
-    expect(expectedHold).toBeGreaterThan(0.3);
-
     const res = await handleServerChat(
       makeChatRequest({
         model: "site-model-1",
@@ -929,45 +1041,44 @@ describe("mid-stream interruption accounting", () => {
     );
 
     expect(res.status).toBe(200);
-    // While the stream is open the realistic hold is reserved, not the cap.
+    // While the stream is open the safe-max hold is reserved.
     const activeRes = [...db.reservations.values()][0];
-    expect(activeRes?.amount).toBe(expectedHold);
+    expect(activeRes?.amount).toBeGreaterThan(0);
     expect(activeRes?.status).toBe("reserved");
 
-    // Read the first chunk, then cancel mid-stream (Stop button)
+    // Read the first chunk, then cancel mid-stream (Stop button).
     const reader = res.body!.getReader();
     const first = await reader.read();
     expect(first.done).toBe(false);
     await reader.cancel("user_stopped");
-    // Flush the async settlement callback (release/commit + usage record).
+    // Flush the async settlement callback.
     await new Promise((r) => setTimeout(r, 20));
 
-    // Spec: abort ⇒ exactly 0 credits. The reservation is released in full,
-    // never committed — the produced tokens cost the user nothing.
-    expect(db.userCredits.get("user-1")?.balance).toBe(5.0);
-    expect(activeRes?.status).toBe("released");
-
-    const partialEntry = db.ledger.find((e) => e.reason === "chat_stream_partial");
-    expect(partialEntry).toBeUndefined();
-    const usageEntry = db.ledger.find((e) => e.reason === "chat_usage");
-    expect(usageEntry).toBeUndefined();
+    // The provider consumed the prompt and produced 400 characters before the
+    // abort, so the request is settled from the conservative estimate and
+    // flagged — never assumed free, never recorded as actual usage.
+    const entry = db.ledger.find((e) => e.reason === "chat_usage");
+    expect(entry).toBeTruthy();
+    expect(entry?.tokens_out).toBe(160);
+    expect(Number(entry?.tokens_in)).toBeGreaterThan(0);
+    expect(entry?.delta).toBeCloseTo(-Number(priceUsage(Number(entry?.tokens_in), 160)), 6);
+    expect(activeRes?.status).toBe("uncertain");
+    expect(db.userCredits.get("user-1")?.balance).toBeCloseTo(5 + Number(entry?.delta), 6);
+    const usage = db.usage.at(-1) ?? {};
+    expect(usage).toMatchObject({
+      status: "interrupted",
+      usage_source: "estimated",
+      settlement_status: "uncertain",
+    });
+    expect(usage.billing_flags).toEqual(
+      expect.arrayContaining(["interrupted", "missing_usage:input", "missing_usage:output", "policy:estimate_conservative"]),
+    );
+    expect(db.ledger.find((e) => e.reason === "chat_stream_partial")).toBeUndefined();
   });
 
-  it("uses text-length / 4 fallback when non-streaming provider omits usage", async () => {
+  it("uses the conservative chars-per-token estimate when a provider omits usage", async () => {
     const db = new MockCreditDb();
-    db.ensureUserCredits("user-1", 5.0);
-    db.profiles.set("user-1", {
-      id: "user-1",
-      email: "user1@example.com",
-      display_name: "User 1",
-      role: "user",
-      status: "active",
-      credits: 5.0,
-      daily_token_limit: null,
-      monthly_token_limit: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      last_seen_at: new Date().toISOString(),
-    });
+    seedProfile(db, 5.0);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
     installCreditFetchMock({
       db,
@@ -993,19 +1104,15 @@ describe("mid-stream interruption accounting", () => {
     );
 
     expect(res.status).toBe(200);
-    // 4800 / 4 = 1200 output tokens + ~2 input tokens.
+    // ceil(4800 / 2.5) = 1920 output tokens, plus the estimated input.
     const entry = db.ledger.find((e) => e.reason === "chat_usage");
-    expect(entry?.tokens_out).toBe(1200);
-    const expected = calculateTokenCredits({
-      tokensIn: entry!.tokens_in,
-      tokensOut: 1200,
-      taskWeight: resolveTaskWeight("chat"),
-    });
-    // 1200 output tokens at 0.2/1k = 0.24 — a fraction of the old flat 1.5.
-    expect(expected).toBeCloseTo(0.24, 2);
-    expect(res.headers.get("X-Credits-Charged")).toBe("0.24");
-    expect(res.headers.get("X-Credits-Remaining")).toBe("4.76");
-    expect(entry?.delta).toBe(-0.24);
+    expect(entry?.tokens_out).toBe(1920);
+    const expected = Number(priceUsage(Number(entry?.tokens_in), 1920));
+    expect(res.headers.get("X-Credits-Charged")).toBe(expected.toFixed(6).replace(/0+$/, "").replace(/\.$/, ""));
+    expect(res.headers.get("X-Billing-Usage-Source")).toBe("estimated");
+    expect(res.headers.get("X-Billing-Settlement")).toBe("uncertain");
+    expect(entry?.delta).toBeCloseTo(-expected, 6);
+    expect(res.headers.get("X-Credits-Remaining")).toBe((5 - expected).toFixed(6).replace(/0+$/, "").replace(/\.$/, ""));
   });
 });
 
@@ -1067,7 +1174,7 @@ function seedProfile(db: MockCreditDb, credits: number) {
 }
 
 describe("billing contract", () => {
-  it("bills cached prompt tokens cheaply and reports the charge in the JSON body", async () => {
+  it("bills cached prompt tokens at the cached price and reports the charge in the JSON body", async () => {
     const db = new MockCreditDb();
     seedProfile(db, 5.0);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
@@ -1101,18 +1208,30 @@ describe("billing contract", () => {
 
     expect(res.status).toBe(200);
     const payload = (await res.json()) as {
-      billing?: { charged: number; balance: number; source: string };
+      billing?: { charged: number; balance: number; source: string; usageSource: string; settlementStatus: string };
     };
-    // 1000 fresh input + 2000 cached at 10% + 200 output.
-    const expected =
-      (1000 / 1000) * DEFAULT_INPUT_RATE +
-      (2000 / 1000) * DEFAULT_INPUT_RATE * 0.1 +
-      (200 / 1000) * DEFAULT_OUTPUT_RATE;
-    expect(payload.billing?.charged).toBeCloseTo(expected, 4);
-    expect(payload.billing?.balance).toBeCloseTo(5 - expected, 4);
+    // 1000 fresh input + 2000 cached at the cached price + 200 output.
+    const expected = Number(priceUsage(1000, 200, 2000));
+    expect(expected).toBeCloseTo(0.033, 6);
+    expect(payload.billing?.charged).toBeCloseTo(expected, 6);
+    expect(payload.billing?.balance).toBeCloseTo(5 - expected, 6);
     expect(payload.billing?.source).toBe("site");
-    expect(res.headers.get("X-Credits-Charged")).toBe("0.052");
-    expect(res.headers.get("X-Credits-Remaining")).toBe("4.948");
+    expect(payload.billing?.usageSource).toBe("actual");
+    expect(payload.billing?.settlementStatus).toBe("settled");
+    expect(res.headers.get("X-Credits-Charged")).toBe("0.033");
+    expect(res.headers.get("X-Credits-Remaining")).toBe("4.967");
+    const usage = db.usage.at(-1) ?? {};
+    expect(usage).toMatchObject({
+      prompt_tokens: 3000,
+      completion_tokens: 200,
+      cached_tokens: 2000,
+      cost_usd: "0.000330000000",
+      credits_charged: "0.033000",
+      credits_per_usd: "100.000000",
+      margin_percent: "0.000",
+      usage_source: "actual",
+      settlement_status: "settled",
+    });
   });
 
   it("emits a terminal SSE billing frame for streaming replies", async () => {
@@ -1162,19 +1281,25 @@ describe("billing contract", () => {
     expect(text).toContain("event: billing");
     const match = text.match(/event: billing\ndata: (.+)\n/);
     expect(match).toBeTruthy();
-    const frame = JSON.parse(match![1]!) as { billing: { charged: number; balance: number; source: string } };
-    // 100/1000*0.01 + 50/1000*0.2 = 0.001 + 0.01 = 0.011
-    expect(frame.billing.charged).toBe(0.011);
-    expect(frame.billing.balance).toBe(4.989);
+    const frame = JSON.parse(match![1]!) as {
+      billing: { charged: number; balance: number; source: string; usageSource: string; settlementStatus: string };
+    };
+    // 100 in / 50 out at $0.15 / $0.60 per million, 100 credits per USD.
+    const expected = Number(priceUsage(100, 50));
+    expect(expected).toBeCloseTo(0.0045, 6);
+    expect(frame.billing.charged).toBeCloseTo(expected, 6);
+    expect(frame.billing.balance).toBeCloseTo(5 - expected, 6);
     expect(frame.billing.source).toBe("site");
+    expect(frame.billing.usageSource).toBe("actual");
+    expect(frame.billing.settlementStatus).toBe("settled");
   });
 
-  it("bills the multiplier of the model that actually answered, not the router default", async () => {
+  it("bills the price of the model that actually answered, not the router default", async () => {
     const db = new MockCreditDb();
-    seedProfile(db, 5.0);
+    seedProfile(db, 20.0);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
 
-    // First member is ×1 (weight 1), the answer comes from the ×3 member.
+    // First member is the cheap model, the answer comes from the premium one.
     installCreditFetchMock({
       db,
       siteCiphertext,
@@ -1182,6 +1307,10 @@ describe("billing contract", () => {
       catalogModels: [
         { id: "m-cheap", display_name: "Cheap", upstream_id: "cheap-model", model_weight: 1 },
         { id: "m-premium", display_name: "Premium", upstream_id: "premium-model", model_weight: 3 },
+      ],
+      pricing: [
+        { providerId: "site-prov-1", modelId: "m-cheap", upstreamId: "cheap-model", input: "0.15", output: "0.60" },
+        { providerId: "site-prov-1", modelId: "m-premium", upstreamId: "premium-model", input: "3.00", output: "15.00" },
       ],
       upstreamHandler: (_url, init) =>
         String(init?.body ?? "").includes("cheap-model")
@@ -1210,11 +1339,25 @@ describe("billing contract", () => {
 
     expect(res.status).toBe(200);
     const payload = (await res.json()) as { billing?: { charged: number; source: string } };
-    const base = calculateTokenCredits({ tokensIn: 1000, tokensOut: 1000, taskWeight: 1, modelWeight: 1 });
+    const cheap = Number(priceUsage(1000, 1000));
+    const premium = Number(
+      Decimal.from(1000)
+        .mul(Decimal.from("3"))
+        .add(Decimal.from(1000).mul(Decimal.from("15")))
+        .div(Decimal.from(1_000_000))
+        .mul(Decimal.from(100))
+        .round(6, "half_up")
+        .toFixed(6),
+    );
     expect(payload.billing?.source).toBe("site");
-    // 3x the ×1 price because the ×3 model produced the answer.
-    expect(payload.billing!.charged).toBeCloseTo(base * 3, 4);
-    expect(base * 3).not.toBeCloseTo(base, 4);
+    // The premium model's own price (input 20x, output 25x the cheap model),
+    // because it is the model that answered.
+    expect(premium).toBeCloseTo(1.8, 6);
+    expect(cheap).toBeCloseTo(0.075, 6);
+    expect(payload.billing!.charged).toBeCloseTo(premium, 6);
+    expect(payload.billing!.charged).toBeGreaterThan(cheap * 20);
+    expect(payload.billing!.charged).not.toBeCloseTo(cheap, 4);
+    expect(db.usage.at(-1)).toMatchObject({ upstream_model_id: "premium-model", usage_source: "actual" });
   });
 
   it("never deducts credits for a router backed by the user's own providers", async () => {
@@ -1246,7 +1389,8 @@ describe("billing contract", () => {
       ENV,
     );
 
-    // No members -> router empty, but crucially no credits were touched.
+    // No members -> the router has nothing billable, and crucially no credits were touched.
+    expect(res.status).toBe(503);
     const reservations = [...db.reservations.values()];
     expect(reservations).toHaveLength(0);
     expect(db.userCredits.get("user-1")?.balance).toBe(5.0);
@@ -1290,15 +1434,22 @@ describe("billing contract", () => {
     );
 
     expect(res.status).toBe(200);
-    const payload = (await res.json()) as { billing?: { charged: number } };
+    const payload = (await res.json()) as { billing?: { charged: number; usageSource: string; settlementStatus: string } };
     const entry = db.ledger.find((e) => e.reason === "chat_usage");
     expect(entry).toBeTruthy();
-    // Zero usage from upstream still costs the minimum, never 0 from the client's claim.
-    expect(payload.billing!.charged).toBe(DEFAULT_MIN_CREDITS_PER_REQUEST);
-    expect(entry?.delta).toBe(-DEFAULT_MIN_CREDITS_PER_REQUEST);
+    // A provider that reports 0/0 while answering is not believed: the server
+    // estimate is billed and flagged, never the client's claim and never 0.
+    expect(entry?.tokens_out).toBe(1);
+    expect(Number(entry?.tokens_in)).toBeGreaterThan(0);
+    const expected = Number(priceUsage(Number(entry?.tokens_in), 1));
+    expect(payload.billing!.charged).toBeCloseTo(expected, 6);
+    expect(payload.billing!.charged).toBeGreaterThan(0);
+    expect(payload.billing!.usageSource).toBe("estimated");
+    expect(payload.billing!.settlementStatus).toBe("uncertain");
+    expect(entry?.delta).toBeCloseTo(-expected, 6);
   });
 
-  it("charges nothing and releases the hold when upstream errors after a reservation", async () => {
+  it("charges for the input an upstream consumed when its stream dies immediately", async () => {
     const db = new MockCreditDb();
     seedProfile(db, 5.0);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
@@ -1333,10 +1484,16 @@ describe("billing contract", () => {
     }
     await new Promise((r) => setTimeout(r, 20));
 
-    expect(db.userCredits.get("user-1")?.balance).toBe(5.0);
-    expect(db.ledger.filter((e) => e.reason === "chat_usage")).toHaveLength(0);
+    // The upstream answered (HTTP 200) and then died: the prompt was consumed,
+    // so the input estimate is charged and the settlement is flagged uncertain.
+    const entry = db.ledger.find((e) => e.reason === "chat_usage");
+    expect(entry).toBeTruthy();
+    expect(entry?.tokens_out).toBe(0);
+    expect(Number(entry?.tokens_in)).toBeGreaterThan(0);
+    expect(entry?.delta).toBeCloseTo(-Number(priceUsage(Number(entry?.tokens_in), 0)), 6);
     const reservation = [...db.reservations.values()][0];
-    expect(reservation?.status).toBe("released");
+    expect(reservation?.status).toBe("uncertain");
+    expect(db.usage.at(-1)).toMatchObject({ status: "interrupted", usage_source: "estimated", settlement_status: "uncertain" });
   });
 });
 
@@ -1382,24 +1539,20 @@ describe("low-balance regression (production bug: 2 credits could not send)", ()
     // The old code answered 402 credits_exhausted here.
     expect(res.status).toBe(200);
 
-    const charge = calculateTokenCredits({
-      tokensIn: 4704,
-      tokensOut: 193,
-      taskWeight: resolveTaskWeight("chat"),
-    });
-    // (4704/1000*0.01) + (193/1000*0.2) = 0.04704 + 0.0386 = 0.08564
-    expect(charge).toBeCloseTo(0.0856, 4);
+    // (4704 x $0.15 + 193 x $0.60) / 1,000,000 x 100 credits = 0.08214
+    const charge = Number(priceUsage(4704, 193));
+    expect(charge).toBeCloseTo(0.08214, 6);
     expect(charge).toBeLessThan(0.3);
 
     const payload = (await res.json()) as { billing?: { charged: number; balance: number } };
-    expect(payload.billing?.charged).toBe(charge);
-    expect(payload.billing?.balance).toBeCloseTo(2 - charge, 4);
-    expect(db.userCredits.get("user-1")?.balance).toBeCloseTo(2 - charge, 4);
+    expect(payload.billing?.charged).toBeCloseTo(charge, 6);
+    expect(payload.billing?.balance).toBeCloseTo(2 - charge, 6);
+    expect(db.userCredits.get("user-1")?.balance).toBeCloseTo(2 - charge, 6);
     // And the balance is still usable: a second message goes through too.
     expect(payload.billing!.balance).toBeGreaterThan(1);
   });
 
-  it("never blocks a 0.30 balance on a reservation estimate bigger than the balance", async () => {
+  it("lets a 0.30 balance send a short message whose worst case fits the balance", async () => {
     const db = new MockCreditDb();
     seedProfile(db, 0.3);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
@@ -1417,9 +1570,6 @@ describe("low-balance regression (production bug: 2 credits could not send)", ()
         ),
     });
 
-    // The uncapped estimate for this request is well above 0.30.
-    expect(estimateReservationCredits({ promptTokens: 3000, maxTokens: 4096 })).toBeGreaterThan(0.3);
-
     const res = await handleServerChat(
       makeChatRequest({
         model: "site-model-1",
@@ -1433,14 +1583,16 @@ describe("low-balance regression (production bug: 2 credits could not send)", ()
 
     expect(res.status).toBe(200);
     const payload = (await res.json()) as { billing?: { charged: number; balance: number } };
-    expect(payload.billing!.charged).toBeCloseTo(0.0420, 4);
-    expect(payload.billing!.balance).toBeCloseTo(0.3 - 0.042, 4);
+    const charge = Number(priceUsage(3000, 60));
+    expect(charge).toBeCloseTo(0.0486, 6);
+    expect(payload.billing!.charged).toBeCloseTo(charge, 6);
+    expect(payload.billing!.balance).toBeCloseTo(0.3 - charge, 6);
     // No reservation is left dangling in the "reserved" state.
     const stuck = [...db.reservations.values()].filter((r) => r.status === "reserved");
     expect(stuck).toHaveLength(0);
   });
 
-  it("still returns 402 when the balance is genuinely below the minimum charge", async () => {
+  it("returns 402 when the balance cannot cover the request's hold", async () => {
     const db = new MockCreditDb();
     seedProfile(db, 0.004);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
@@ -1466,5 +1618,11 @@ describe("low-balance regression (production bug: 2 credits could not send)", ()
     expect(res.status).toBe(402);
     expect(spy.upstreamCount).toBe(0);
     expect(db.userCredits.get("user-1")?.balance).toBe(0.004);
+    const payload = (await res.json()) as { error: { code: string; remaining: number; required?: number } };
+    expect(payload.error.code).toBe("credits_exhausted");
+    expect(payload.error.remaining).toBeCloseTo(0.004, 6);
+    // The refusal states what the request could cost at most.
+    expect(payload.error.required).toBeGreaterThan(0.004);
+    expect([...db.reservations.values()]).toHaveLength(0);
   });
 });

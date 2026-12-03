@@ -12,6 +12,7 @@ import {
   resetRateLimitWarnings,
   type RateLimitEnv,
 } from "../functions/api/_lib/rateLimit";
+import { rateLimit, rateLimitPeek } from "../functions/api/security";
 
 const ENV: RateLimitEnv = {
   SUPABASE_URL: "https://db.example.supabase.co",
@@ -60,9 +61,45 @@ describe("distributedLimiterEnabled", () => {
   it("covers only the critical scopes unless supabase-all is selected", () => {
     const env = { ...ENV, RATE_LIMIT_BACKEND: "supabase" };
     expect(CRITICAL_SCOPES.has("server-chat")).toBe(true);
+    expect(CRITICAL_SCOPES.has("api-token")).toBe(true);
+    expect(CRITICAL_SCOPES.has("api-token-invalid")).toBe(true);
     expect(distributedLimiterEnabled(env, "server-chat")).toBe(true);
+    expect(distributedLimiterEnabled(env, "api-token")).toBe(true);
     expect(distributedLimiterEnabled(env, "models")).toBe(false);
     expect(distributedLimiterEnabled({ ...env, RATE_LIMIT_BACKEND: "supabase-all" }, "models")).toBe(true);
+  });
+});
+
+describe("rateLimitPeek", () => {
+  it("reports the decision without recording a call", () => {
+    const scope = "unit-peek-a";
+    const key = "203.0.113.77";
+    expect(rateLimitPeek(scope, key, 2, 60_000)).toEqual({ ok: true, retryAfter: 0 });
+    // Peeking never consumes budget.
+    for (let i = 0; i < 5; i += 1) expect(rateLimitPeek(scope, key, 2, 60_000).ok).toBe(true);
+    expect(rateLimit(scope, key, 2, 60_000).ok).toBe(true);
+    expect(rateLimit(scope, key, 2, 60_000).ok).toBe(true);
+    // Budget spent: peeking and calling both refuse, and Retry-After is set.
+    const peeked = rateLimitPeek(scope, key, 2, 60_000);
+    expect(peeked.ok).toBe(false);
+    expect(peeked.retryAfter).toBeGreaterThan(0);
+    expect(rateLimit(scope, key, 2, 60_000).ok).toBe(false);
+    // Other keys are unaffected.
+    expect(rateLimitPeek(scope, "203.0.113.78", 2, 60_000).ok).toBe(true);
+  });
+
+  it("lets a spent budget expire with the window", () => {
+    vi.useFakeTimers();
+    try {
+      const scope = "unit-peek-b";
+      const key = "203.0.113.79";
+      expect(rateLimit(scope, key, 1, 1_000).ok).toBe(true);
+      expect(rateLimitPeek(scope, key, 1, 1_000).ok).toBe(false);
+      vi.advanceTimersByTime(1_001);
+      expect(rateLimitPeek(scope, key, 1, 1_000).ok).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

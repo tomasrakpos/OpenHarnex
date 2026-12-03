@@ -3,6 +3,7 @@
 import {
   classifyRequestCategory,
   type ClassifierCaller,
+  type ClassifierCall,
   type ClassifierTransportCredentials,
 } from "./classifier";
 import {
@@ -82,8 +83,10 @@ export {
 export * from "./frontmatter";
 export * from "./modeBRunner";
 export * from "./types";
+export { CLASSIFIER_MAX_OUTPUT_TOKENS } from "./classifier";
 export type {
   ClassifierCaller,
+  ClassifierCall,
   ClassifierTransportCredentials,
   SkillRegistry,
   SkillToolDefinition,
@@ -114,6 +117,8 @@ export interface ResolveSkillExecutionOptions {
   maxTokensOverride?: number;
   fallbackClassifierCredentials?: ClassifierTransportCredentials | null;
   callClassifier?: ClassifierCaller;
+  /** Reports every classifier call that was sent upstream (billing). */
+  onClassifierCall?: (call: ClassifierCall) => void;
   reader?: SkillContentReader;
   registry?: SkillRegistry;
   logger?: (message: string) => void;
@@ -201,6 +206,7 @@ export async function resolveSkillExecution(
     fallbackCredentials: options.fallbackClassifierCredentials,
     callClassifier: options.callClassifier,
     logger: options.logger,
+    onClassifierCall: options.onClassifierCall,
   });
 
   const selection = await selectSkillsForCategory({

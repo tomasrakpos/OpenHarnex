@@ -150,7 +150,7 @@ describe("account switch isolation", () => {
 describe("cloud restore for a returning account", () => {
   it("hydrates the open conversation's messages and artifact versions", async () => {
     const putChat = vi.fn(async () => undefined);
-    const bulkPutMessages = vi.fn(async () => undefined);
+    const bulkPutMessages = vi.fn(async (_rows: unknown) => undefined);
     const bulkPutVersions = vi.fn(async () => undefined);
     const loadChats = vi.fn(async () => undefined);
 

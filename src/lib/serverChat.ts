@@ -190,12 +190,9 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   const started = performance.now();
   let firstTokenMs: number | undefined;
 
-  // Idempotency key for this send: the server reuses the reservation when the
-  // exact same request is retried, so credits can never be held/charged twice.
-  const requestId =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : undefined;
+  // No client-side idempotency key: the server mints its own billing id for
+  // every attempt, so a retried send is held and charged for the upstream call
+  // it actually makes.
 
   const requestBody = JSON.stringify({
     model: options.modelId,
@@ -219,7 +216,6 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
         "Content-Type": "application/json",
         Accept: "text/event-stream",
         Authorization: `Bearer ${accessToken}`,
-        ...(requestId ? { "x-request-id": requestId } : {}),
       },
       body: requestBody,
       signal: controller.signal,

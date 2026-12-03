@@ -117,7 +117,7 @@ describe("preview panel message validation", () => {
     });
     useUiStore.getState().setRightTab("preview");
 
-    const send = vi.fn(async () => undefined);
+    const send = vi.fn(async (_payload: unknown) => undefined);
     useChatsStore.setState({ send });
 
     const host = document.createElement("div");

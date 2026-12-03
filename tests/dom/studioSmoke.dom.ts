@@ -158,7 +158,8 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     // Context menu from the canvas.
     const el = frame!.contentDocument!.querySelector(`[data-hs-id="${target}"]`)!;
     await act(async () => {
-      el.dispatchEvent(new frame!.contentWindow!.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+      const frameWindow = frame!.contentWindow as unknown as { MouseEvent: typeof MouseEvent };
+      el.dispatchEvent(new frameWindow.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     });
     await flush();
     const menu = document.querySelector('[role="menu"]');
