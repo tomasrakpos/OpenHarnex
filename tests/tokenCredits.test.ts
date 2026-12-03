@@ -1339,3 +1339,132 @@ describe("billing contract", () => {
     expect(reservation?.status).toBe("released");
   });
 });
+
+// ===========================================================================
+// 7. Live regression: a nearly-empty balance must still be able to chat
+// ===========================================================================
+describe("low-balance regression (production bug: 2 credits could not send)", () => {
+  // The deployed formula used to hold ~3 credits per request, so a user with
+  // 2.00 credits (5 for signup - 3 for one "سلام") got 402 on every message and
+  // could never spend the rest. Regression: balance 2.00, short message, the
+  // request must succeed and charge the real amount.
+  it("lets a 2.00-credit account send a short message and charges the real cost", async () => {
+    const db = new MockCreditDb();
+    seedProfile(db, 2.0);
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+
+    installCreditFetchMock({
+      db,
+      siteCiphertext,
+      upstreamHandler: () =>
+        new Response(
+          JSON.stringify({
+            // The live "سلام" came back with ~4.7k prompt tokens (system prompt +
+            // history) and ~193 completion tokens.
+            choices: [{ message: { content: "سلام! چطور می‌توانم کمک کنم؟" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 4704, completion_tokens: 193 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+
+    const res = await handleServerChat(
+      makeChatRequest({
+        model: "site-model-1",
+        skillMode: "chat",
+        max_tokens: 4096,
+        messages: [{ role: "user", content: "سلام" }],
+        stream: false,
+      }),
+      ENV,
+    );
+
+    // The old code answered 402 credits_exhausted here.
+    expect(res.status).toBe(200);
+
+    const charge = calculateTokenCredits({
+      tokensIn: 4704,
+      tokensOut: 193,
+      taskWeight: resolveTaskWeight("chat"),
+    });
+    // (4704/1000*0.01) + (193/1000*0.2) = 0.04704 + 0.0386 = 0.08564
+    expect(charge).toBeCloseTo(0.0856, 4);
+    expect(charge).toBeLessThan(0.3);
+
+    const payload = (await res.json()) as { billing?: { charged: number; balance: number } };
+    expect(payload.billing?.charged).toBe(charge);
+    expect(payload.billing?.balance).toBeCloseTo(2 - charge, 4);
+    expect(db.userCredits.get("user-1")?.balance).toBeCloseTo(2 - charge, 4);
+    // And the balance is still usable: a second message goes through too.
+    expect(payload.billing!.balance).toBeGreaterThan(1);
+  });
+
+  it("never blocks a 0.30 balance on a reservation estimate bigger than the balance", async () => {
+    const db = new MockCreditDb();
+    seedProfile(db, 0.3);
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+
+    installCreditFetchMock({
+      db,
+      siteCiphertext,
+      upstreamHandler: () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 3000, completion_tokens: 60 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+
+    // The uncapped estimate for this request is well above 0.30.
+    expect(estimateReservationCredits({ promptTokens: 3000, maxTokens: 4096 })).toBeGreaterThan(0.3);
+
+    const res = await handleServerChat(
+      makeChatRequest({
+        model: "site-model-1",
+        skillMode: "chat",
+        max_tokens: 4096,
+        messages: [{ role: "user", content: "سلام" }],
+        stream: false,
+      }),
+      ENV,
+    );
+
+    expect(res.status).toBe(200);
+    const payload = (await res.json()) as { billing?: { charged: number; balance: number } };
+    expect(payload.billing!.charged).toBeCloseTo(0.0420, 4);
+    expect(payload.billing!.balance).toBeCloseTo(0.3 - 0.042, 4);
+    // No reservation is left dangling in the "reserved" state.
+    const stuck = [...db.reservations.values()].filter((r) => r.status === "reserved");
+    expect(stuck).toHaveLength(0);
+  });
+
+  it("still returns 402 when the balance is genuinely below the minimum charge", async () => {
+    const db = new MockCreditDb();
+    seedProfile(db, 0.004);
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+    const spy = installCreditFetchMock({
+      db,
+      siteCiphertext,
+      upstreamHandler: () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: "x" } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+
+    const res = await handleServerChat(
+      makeChatRequest({
+        model: "site-model-1",
+        skillMode: "chat",
+        messages: [{ role: "user", content: "hi" }],
+        stream: false,
+      }),
+      ENV,
+    );
+    expect(res.status).toBe(402);
+    expect(spy.upstreamCount).toBe(0);
+    expect(db.userCredits.get("user-1")?.balance).toBe(0.004);
+  });
+});
