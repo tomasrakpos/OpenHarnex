@@ -1,7 +1,7 @@
 name: probe
 on:
   push:
-    branches: ['tmp/live-probe']:
+    branches: ['tmp/live-probe']
 permissions:
   contents: read
 jobs:
