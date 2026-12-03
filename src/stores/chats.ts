@@ -13,7 +13,7 @@ import { extractProjectFiles, looksLikeWebProject, mergeProjectFileVersions } fr
 import { flagInterruptedMessages } from "@/lib/interrupted";
 import { syncBeforeUnloadGuard } from "@/lib/streamGuard";
 import { createStreamSafetySanitizer, sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
-import { checkBackendPreviewIntent, streamServerChat } from "@/lib/serverChat";
+import { checkBackendPreviewIntent, streamServerChat, type ServerBilling } from "@/lib/serverChat";
 import { inferSkillFromMessages } from "@/lib/skillHeuristic";
 import {
   MAX_KEY_ATTEMPTS,
@@ -1951,6 +1951,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
               tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
               finishReason: result.finishReason,
+              ...(typeof result.billing?.charged === "number" ? { creditsCharged: result.billing.charged } : {}),
             },
             error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
           };
@@ -1958,6 +1959,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           void upsertCloudMessage(chat.id, finished, finished.status);
           void autoVersionIfCode(chat.id, assistantId, finished.content);
           if (finalContent) void useAuthStore.getState().refresh();
+          // Apply the settled balance/gauge from the server's billing frame.
+          if (result.billing && typeof result.billing.balance === "number") {
+            useAuthStore.getState().setCredits(result.billing.balance);
+          }
           set((state) => ({
             messages: state.messages.map((m) => (m.id === assistantId ? finished : m)),
             streaming: null,
@@ -2112,7 +2117,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
 
         const failover = await executeWithRouterFailover<
           ClientRouterMember,
-          Awaited<ReturnType<typeof streamChat>>
+          Awaited<ReturnType<typeof streamChat>> & { billing?: ServerBilling }
         >({
           routerId,
           members,
@@ -2273,6 +2278,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
             tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
             finishReason: result.finishReason,
+            ...(typeof result.billing?.charged === "number" ? { creditsCharged: result.billing.charged } : {}),
           },
           error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
         };
@@ -2283,7 +2289,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         // BYOK members don't) — re-sync the gauge with the server either way.
         if (finalContent) void useAuthStore.getState().refresh();
         if (finalContent && usedMember.billingSource === "site" && !controller.signal.aborted) {
-          useAuthStore.getState().consumeLocalCredit(1);
+          // Prefer the authoritative balance the server settled on; the local
+          // decrement is only a fallback for servers that predate the frame.
+          const reported = result.billing?.source === "site" ? result.billing : undefined;
+          if (reported && typeof reported.balance === "number") {
+            useAuthStore.getState().setCredits(reported.balance);
+          } else {
+            useAuthStore.getState().consumeLocalCredit(reported?.charged ?? 1);
+          }
           if (import.meta.env.DEV && auth.profile) {
             void import("@/lib/devAdminMock").then(({ recordDevUserMessage }) =>
               recordDevUserMessage({

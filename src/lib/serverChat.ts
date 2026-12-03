@@ -5,6 +5,14 @@ import { redactSecrets } from "@/lib/errors";
 import { SSEDecoder, parseStreamEvent, type SSEEvent } from "@/lib/sse";
 import type { ChatParams, SkillId, SkillMode, StreamDelta, StreamUsage } from "@/lib/types";
 
+export interface ServerBilling {
+  /** Credits actually charged for this reply (0 for BYOK / aborted / free). */
+  charged: number;
+  /** Remaining balance after settlement, when the server knows it. */
+  balance: number | null;
+  source: "site" | "byok";
+}
+
 export interface ServerChatResult {
   text: string;
   reasoning: string;
@@ -12,6 +20,8 @@ export interface ServerChatResult {
   latencyMs: number;
   firstTokenMs?: number;
   finishReason?: string;
+  /** Exact charge reported by the server in the terminal `billing` frame. */
+  billing?: ServerBilling;
   previewIntent?: boolean;
   previewCategory?: string;
   skillId?: SkillId;
@@ -48,6 +58,28 @@ export interface BackendPreviewIntent {
   systemPrompt?: string;
   /** Backwards-compatible alias for systemPrompt. */
   builderSystemPrompt?: string;
+}
+
+/**
+ * Reads the terminal `event: billing` frame the backend appends after `[DONE]`.
+ * Anything unrecognized is ignored, so an older server simply yields no charge.
+ */
+function parseBillingEvent(event: SSEEvent): ServerBilling | null {
+  if (event.event !== "billing") return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(event.data);
+  } catch {
+    return null;
+  }
+  const root = payload as { billing?: { charged?: unknown; balance?: unknown; source?: unknown } } | null;
+  const billing = root?.billing;
+  if (!billing || typeof billing.charged !== "number" || !Number.isFinite(billing.charged)) return null;
+  return {
+    charged: billing.charged,
+    balance: typeof billing.balance === "number" && Number.isFinite(billing.balance) ? billing.balance : null,
+    source: billing.source === "byok" ? "byok" : "site",
+  };
 }
 
 function parseSkillIdHeader(raw: string | null): SkillId | undefined {
@@ -255,12 +287,14 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     const payload = (await response.json().catch(() => null)) as {
       choices?: { message?: { content?: string } }[];
       usage?: StreamUsage & { prompt_tokens?: number; completion_tokens?: number };
+      billing?: { charged?: unknown; balance?: unknown; source?: unknown };
     } | null;
     const text = payload?.choices?.[0]?.message?.content ?? "";
     const normalizedUsage: StreamUsage = {
       promptTokens: payload?.usage?.promptTokens ?? payload?.usage?.prompt_tokens,
       completionTokens: payload?.usage?.completionTokens ?? payload?.usage?.completion_tokens,
     };
+    const jsonBilling = payload?.billing;
     return {
       text,
       reasoning: "",
@@ -270,6 +304,15 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
       previewCategory,
       skillId,
       skillSourcesCount,
+      ...(jsonBilling && typeof jsonBilling.charged === "number"
+        ? {
+            billing: {
+              charged: jsonBilling.charged,
+              balance: typeof jsonBilling.balance === "number" ? jsonBilling.balance : null,
+              source: jsonBilling.source === "byok" ? ("byok" as const) : ("site" as const),
+            },
+          }
+        : {}),
     };
   }
 
@@ -296,7 +339,13 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     }, 90_000) as unknown as number;
   };
 
+  let billing: ServerBilling | undefined;
   const consume = (event: SSEEvent) => {
+    const bill = parseBillingEvent(event);
+    if (bill) {
+      billing = bill;
+      return;
+    }
     const delta = parseStreamEvent("openai", event, "choices[0].delta.content");
     if (!delta) return;
     if (delta.error) {
@@ -334,6 +383,7 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
         latencyMs: Math.round(performance.now() - started),
         firstTokenMs,
         finishReason: "aborted",
+        ...(billing ? { billing } : {}),
       };
     }
     if (idleTimedOut) {
@@ -357,5 +407,6 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     previewCategory,
     skillId,
     skillSourcesCount,
+    ...(billing ? { billing } : {}),
   };
 }

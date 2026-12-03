@@ -489,6 +489,11 @@ export interface StreamChatResult {
   latencyMs: number;
   firstTokenMs?: number;
   finishReason?: string;
+  /**
+   * Server-reported settlement for site-billed router traffic. Absent for BYOK
+   * providers (which never charge credits) and for older servers.
+   */
+  billing?: { charged: number; balance: number | null; source: "site" | "byok" };
 }
 
 function isAbort(err: unknown): boolean {

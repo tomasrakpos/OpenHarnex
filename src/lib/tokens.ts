@@ -41,6 +41,18 @@ export function formatCost(cost: number): string {
   return `~$${cost.toFixed(2)}`;
 }
 
+/**
+ * Displays a credit charge the way the product spec asks: 2 decimals, and
+ * "<0.01" for a real but tiny charge. A true zero stays "0" (free/aborted).
+ */
+export function formatCreditsDisplay(credits: number): string {
+  if (!Number.isFinite(credits) || credits <= 0) return "0";
+  if (credits < 0.01) return "<0.01";
+  // Round half-up on the decimal string, not on the binary float: 1.005 must
+  // read "1.01" even though 1.005 * 100 === 100.49999999999999.
+  return (Math.round(Number(`${credits}e2`)) / 100).toFixed(2);
+}
+
 export function formatPricing(pricing?: { prompt: number; completion: number }): string {
   if (!pricing) return "—";
   const fmt = (n: number) => (n === 0 ? "$0" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
