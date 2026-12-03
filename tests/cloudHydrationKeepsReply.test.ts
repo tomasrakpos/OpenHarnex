@@ -10,6 +10,7 @@
 //
 // These tests pin the mapping rule: an empty cloud body may never overwrite a
 // finished local reply; a cloud body with real content still wins.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { cloudDtoToMessage } from "@/lib/cloudDb";
 import type { Message } from "@/lib/types";
@@ -86,5 +87,22 @@ describe("cloud hydration never deletes a finished reply", () => {
     const localEmpty: Message = { ...localFinished, content: "", status: "completed" };
     const merged = cloudDtoToMessage(row({ status: "completed" }) as never, localEmpty);
     expect(merged.content).toBe("");
+  });
+});
+
+// Structural guard: every place that finalises an assistant message must also
+// mirror it to PostgreSQL. Adding a new generation path that only writes Dexie
+// is exactly how the "reply vanishes on reload" bug was introduced.
+describe("every final assistant write is mirrored to the cloud", () => {
+  it("each db.messages.put(finished|failed) is followed by upsertCloudMessage", () => {
+    const source = readFileSync(new URL("../src/stores/chats.ts", import.meta.url), "utf8");
+    const lines = source.split("\n");
+    const missing: string[] = [];
+    lines.forEach((line, index) => {
+      if (!/await db\.messages\.put\((?:finished|failed)\);/.test(line)) return;
+      const window = lines.slice(index, index + 12).join("\n");
+      if (!window.includes("upsertCloudMessage(")) missing.push(`line ${index + 1}: ${line.trim()}`);
+    });
+    expect(missing).toEqual([]);
   });
 });

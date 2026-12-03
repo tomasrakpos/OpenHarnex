@@ -1815,9 +1815,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         if (persisted) {
           const failed: Message = {
             ...persisted,
+            status: "error",
             error: { kind: "unknown", message: "router.disabledEmpty" },
           };
           await db.messages.put(failed);
+          void upsertCloudMessage(chat.id, failed, failed.status);
           set((state) => ({
             messages: state.messages.map((m) => (m.id === assistantId ? failed : m)),
             streaming: null,
@@ -1957,9 +1959,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             const failed: Message = {
               ...persisted,
               content: partial,
+              status: controller.signal.aborted ? "interrupted" : "error",
               error: { kind: apiError.kind ?? "unknown", message: errMessage },
             };
             await db.messages.put(failed);
+            void upsertCloudMessage(chat.id, failed, failed.status);
             set((state) => ({
               messages: state.messages.map((m) => (m.id === assistantId ? failed : m)),
               streaming: null,
@@ -2194,9 +2198,11 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               ...persisted,
               ...(adminNativeRouter ? { modelId: router.selectionId, modelDisplayName: router.name } : {}),
               content: partial,
+              status: controller.signal.aborted ? "interrupted" : "error",
               error: { kind: "unknown", message: errMsg },
             };
             await db.messages.put(failed);
+            void upsertCloudMessage(chat.id, failed, failed.status);
             set((state) => ({
               messages: state.messages.map((m) => (m.id === assistantId ? failed : m)),
               streaming: null,
