@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { StudioColorStudio } from "@/features/preview/StudioColorStudio";
+import { StudioColorStudio, type ColorTokenSwatch } from "@/features/preview/StudioColorStudio";
 import { cn } from "@/lib/utils";
 import { matchesQuery, usePropSearch } from "./propSearch";
 
@@ -272,7 +272,7 @@ export function ToggleGroup<T extends string>({
   );
 }
 
-export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCommit: (value: string) => void; ariaLabel: string }) {
+export function ColorInput({ value, onCommit, ariaLabel, tokenColors, resolvedSwatch }: { value: string; onCommit: (value: string) => void; ariaLabel: string; tokenColors?: ColorTokenSwatch[]; resolvedSwatch?: string }) {
   const [open, setOpen] = React.useState(false);
   const initialRef = React.useRef(value);
   React.useEffect(() => {
@@ -289,12 +289,12 @@ export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCo
           title={ariaLabel}
           className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--border-strong)] shadow-xs transition-transform hover:scale-105"
           style={{
-            background: value
-              ? value
+            background: resolvedSwatch || value
+              ? resolvedSwatch || value
               : "repeating-conic-gradient(var(--surface-3) 0% 25%, var(--surface-1) 0% 50%) 50% / 8px 8px",
           }}
         />
-        <TextInput value={value} onCommit={onCommit} placeholder="#000000 / rgba()" ariaLabel={ariaLabel} />
+        <TextInput value={value} onCommit={onCommit} placeholder="#000000 / rgb() / hsl() / var()" ariaLabel={ariaLabel} />
       </div>
       <AnimatePresence initial={false}>
         {open ? (
@@ -309,6 +309,7 @@ export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCo
             <StudioColorStudio
               title={ariaLabel}
               value={value || "#5a45f2"}
+              tokenColors={tokenColors}
               allowTransparent
               onChange={(cssColor) => onCommit(cssColor)}
               onConfirm={(cssColor) => {

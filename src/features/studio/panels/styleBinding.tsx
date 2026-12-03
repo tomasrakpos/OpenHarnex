@@ -6,6 +6,7 @@ import type { Breakpoint, StudioNode, StyleState } from "../engine/types";
 import { useStudioT } from "../i18n";
 import { applyStudioStyles, useStudioStore } from "../state/store";
 import { ColorInput, Row, SelectInput, SourceDot, TextInput, ToggleGroup, type SourceKind } from "../ui/controls";
+import type { ColorTokenSwatch } from "@/features/preview/StudioColorStudio";
 
 export interface StyleCtxValue {
   ids: string[];
@@ -95,9 +96,27 @@ export function StyleSelect({ prop, label, options, keywords }: { prop: string; 
 
 export function StyleColor({ prop, label, keywords }: { prop: string; label: string; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
+  const tokens = useStudioStore((s) => s.doc.tokens);
+  // A var(--hs-tok-*) value shows the token's literal color in the swatch.
+  const resolved = React.useMemo(() => {
+    const match = value.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+    if (!match) return value;
+    const token = (tokens ?? []).find((t) => t.varName === match[1]);
+    return token?.value ?? value;
+  }, [value, tokens]);
+  const tokenColors = React.useMemo<ColorTokenSwatch[]>(
+    () => (tokens ?? []).filter((t) => t.kind === "color").map((t) => ({ name: t.name, value: t.value })),
+    [tokens],
+  );
   return (
     <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
-      <ColorInput value={value} onCommit={(v) => set(v || null)} ariaLabel={label} />
+      <ColorInput
+        value={value}
+        resolvedSwatch={resolved}
+        tokenColors={tokenColors}
+        onCommit={(v) => set(v || null)}
+        ariaLabel={label}
+      />
     </Row>
   );
 }

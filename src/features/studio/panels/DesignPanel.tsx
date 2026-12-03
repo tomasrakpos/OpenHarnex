@@ -30,6 +30,16 @@ import { GlassButton } from "@/components/ui/glass-button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { resolveDecl, resetToDefaultStyles, setProps, setStyles, updateNode } from "../engine/document";
+import { parseColorString, type ColorTokenSwatch } from "@/features/preview/StudioColorStudio";
+import {
+  DEFAULT_GRADIENT,
+  addGradientStop,
+  parseGradient,
+  removeGradientStop,
+  serializeGradient,
+  type GradientModel,
+  type GradientStop,
+} from "../engine/gradient";
 import { FieldEditor } from "./FieldEditor";
 import { getDef, type FieldDef } from "../engine/registry";
 import { isSafeAssetUrl, sanitizeAttributes, sanitizeClassList, sanitizeCssVars } from "../engine/sanitize";
@@ -536,23 +546,65 @@ function TypographySection({ defaultOpen }: { defaultOpen: boolean }) {
   );
 }
 
-function parseGradient(value: string): { kind: "linear" | "radial"; angle: number; from: string; to: string } | null {
-  const linear = value.match(/^linear-gradient\(\s*(-?\d+)deg\s*,\s*([^,]+?)\s*,\s*([^,]+?)\s*\)$/);
-  if (linear) return { kind: "linear", angle: Number(linear[1]), from: linear[2]!, to: linear[3]! };
-  const radial = value.match(/^radial-gradient\(\s*(?:circle\s*,\s*)?([^,]+?)\s*,\s*([^,]+?)\s*\)$/);
-  if (radial) return { kind: "radial", angle: 0, from: radial[1]!, to: radial[2]! };
-  return null;
-}
-
 function BackgroundSection() {
   const t = useStudioT();
   const image = useStyle("background-image");
-  const gradient = parseGradient(image.value);
+  const doc = useStudioStore((st) => st.doc);
+  const tokenColors: ColorTokenSwatch[] = (doc.tokens ?? [])
+    .filter((tk) => tk.kind === "color")
+    .map((tk) => ({ name: tk.name, value: tk.value }));
+  const gradient = React.useMemo(() => parseGradient(image.value), [image.value]);
   const urlMatch = image.value.match(/^url\(["']?(.*?)["']?\)$/);
   const mode = gradient ? "gradient" : urlMatch ? "image" : image.value ? "custom" : "none";
-  const g = gradient ?? { kind: "linear" as const, angle: 135, from: "#5a45f2", to: "#0e9bab" };
-  const writeGradient = (next: typeof g) =>
-    image.set(next.kind === "linear" ? `linear-gradient(${next.angle}deg, ${next.from}, ${next.to})` : `radial-gradient(circle, ${next.from}, ${next.to})`);
+  // Live model: while the gradient editor is open, edits drive local state so
+  // stop colors/text can stream without re-parsing the serialized CSS.
+  const [g, setG] = React.useState<GradientModel>(gradient ?? DEFAULT_GRADIENT);
+  const gRef = React.useRef(g);
+  gRef.current = g;
+  React.useEffect(() => {
+    if (mode === "gradient" && gradient) {
+      setG(gradient);
+      return;
+    }
+    if (mode !== "gradient") setG(gradient ?? DEFAULT_GRADIENT);
+  }, [mode, gradient]);
+  const writeGradient = React.useCallback(
+    (next: GradientModel) => {
+      gRef.current = next;
+      setG(next);
+      image.set(serializeGradient(next));
+    },
+    [image],
+  );
+  const stopSwatch = (stop: GradientStop, fallback: string) => {
+    const parsed = parseColorString(stop.color);
+    return parsed.kind === "color" ? parsed.hex : fallback;
+  };
+  const setStop = (index: number, patch: Partial<GradientStop>) => {
+    const next = gRef.current;
+    const stops = next.stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop));
+    writeGradient({ ...next, stops });
+  };
+  const angleControl = g.kind === "linear" ? (
+    <Row label={t("preview.studio.gradAngle")}>
+      <NumberSlider value={g.angle} min={0} max={360} suffix="°" ariaLabel={t("preview.studio.gradAngle")} onChange={(v) => writeGradient({ ...g, angle: v })} />
+    </Row>
+  ) : g.kind === "conic" ? (
+    <Row label={t("preview.studio.gradAngle")}>
+      <NumberSlider value={g.angle} min={0} max={360} suffix="°" ariaLabel={t("preview.studio.gradAngle")} onChange={(v) => writeGradient({ ...g, angle: v })} />
+    </Row>
+  ) : null;
+  const centerControl =
+    g.kind !== "linear" ? (
+      <>
+        <Row label={t("preview.studio.gradCenter")}>
+          <NumberSlider value={g.posX} min={0} max={100} suffix="%" ariaLabel={t("preview.studio.gradCenter")} onChange={(v) => writeGradient({ ...g, posX: v })} />
+        </Row>
+        <Row label="Y">
+          <NumberSlider value={g.posY} min={0} max={100} suffix="%" ariaLabel={`${t("preview.studio.gradCenter")} Y`} onChange={(v) => writeGradient({ ...g, posY: v })} />
+        </Row>
+      </>
+    ) : null;
   return (
     <Section title={t("studio.sec.background")} defaultOpen={false} keywords={["background", "fill", "gradient", "image", "color", "cover", "contain", "repeat", "position", "attachment"]}>
       <StyleColor prop="background-color" label="Color" />
@@ -592,23 +644,73 @@ function BackgroundSection() {
             <SelectInput
               value={g.kind}
               ariaLabel="Gradient type"
-              options={[{ value: "linear", label: "Linear" }, { value: "radial", label: "Radial" }]}
-              onChange={(v) => writeGradient({ ...g, kind: v as "linear" | "radial" })}
+              options={[
+                { value: "linear", label: "Linear" },
+                { value: "radial", label: "Radial" },
+                { value: "conic", label: "Conic" },
+              ]}
+              onChange={(v) => writeGradient({ ...g, kind: v as GradientModel["kind"] })}
             />
           </Row>
-          {g.kind === "linear" ? (
-            <Row label="Angle">
-              <NumberSlider value={g.angle} min={0} max={360} suffix="°" ariaLabel="Angle" onChange={(v) => writeGradient({ ...g, angle: v })} />
+          {angleControl}
+          {g.kind === "radial" ? (
+            <Row label={t("preview.studio.gradShape")}>
+              <SelectInput
+                value={g.shape}
+                ariaLabel={t("preview.studio.gradShape")}
+                options={[{ value: "ellipse", label: "Ellipse" }, { value: "circle", label: "Circle" }]}
+                onChange={(v) => writeGradient({ ...g, shape: v as GradientModel["shape"] })}
+              />
             </Row>
           ) : null}
-          <Row label="From">
-            <input type="color" aria-label="From" value={/^#[0-9a-f]{6}$/i.test(g.from) ? g.from : "#5a45f2"} onChange={(e) => writeGradient({ ...g, from: e.target.value })} className="h-7 w-10 cursor-pointer rounded-[7px] border border-[var(--border)] bg-transparent" />
-            <TextInput value={g.from} ariaLabel="From color" onCommit={(v) => v && writeGradient({ ...g, from: v })} />
-          </Row>
-          <Row label="To">
-            <input type="color" aria-label="To" value={/^#[0-9a-f]{6}$/i.test(g.to) ? g.to : "#0e9bab"} onChange={(e) => writeGradient({ ...g, to: e.target.value })} className="h-7 w-10 cursor-pointer rounded-[7px] border border-[var(--border)] bg-transparent" />
-            <TextInput value={g.to} ariaLabel="To color" onCommit={(v) => v && writeGradient({ ...g, to: v })} />
-          </Row>
+          {centerControl}
+          <div className="space-y-1.5 rounded-[10px] border border-[var(--border)] p-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] font-semibold text-[var(--muted-foreground)]">{t("preview.studio.gradStops")}</span>
+              <button
+                type="button"
+                onClick={() => writeGradient(addGradientStop(gRef.current))}
+                disabled={g.stops.length >= 12}
+                aria-label={t("preview.studio.addStop")}
+                title={t("preview.studio.addStop")}
+                className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] transition-colors hover:border-[var(--border-strong)] hover:text-foreground disabled:opacity-40"
+              >
+                <Plus className="size-3" />
+                {t("preview.studio.addStop")}
+              </button>
+            </div>
+            {g.stops.map((stop, i) => (
+              <div key={`${stop.pos}-${i}`} className="flex items-center gap-1.5">
+                <div className="relative size-7 shrink-0">
+                  <ColorInput
+                    value={stop.color}
+                    resolvedSwatch={stopSwatch(stop, stop.color)}
+                    tokenColors={tokenColors}
+                    onCommit={(v) => setStop(i, { color: v || stop.color })}
+                    ariaLabel={`${t("preview.studio.gradStops")} ${i + 1}`}
+                  />
+                </div>
+                <NumberSlider
+                  value={stop.pos}
+                  min={0}
+                  max={100}
+                  suffix="%"
+                  ariaLabel={`${t("preview.studio.gradPosition")} ${i + 1}`}
+                  onChange={(v) => setStop(i, { pos: v })}
+                />
+                <button
+                  type="button"
+                  onClick={() => writeGradient(removeGradientStop(gRef.current, i))}
+                  disabled={g.stops.length <= 2}
+                  aria-label={`${t("preview.studio.removeStop")} ${i + 1}`}
+                  title={t("preview.studio.removeStop")}
+                  className="grid size-6 shrink-0 place-items-center rounded-[7px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-2)] hover:text-foreground disabled:opacity-30"
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
       {mode === "image" ? (

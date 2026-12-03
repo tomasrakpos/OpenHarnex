@@ -192,3 +192,72 @@ Gates (all executed): `npm run typecheck` (tsc -b) clean; `npx vitest run`
 
 Note: the root `tsconfig.json` is solution-style (`files: []` + references), so a
 bare `tsc --noEmit` checks nothing — always use `npm run typecheck` / `npm run build`.
+
+
+---
+
+## M6 addendum — Color-editor upgrades (inspector overhaul)
+
+Scope: make every color entry point in the inspector use the in-frame
+`StudioColorStudio` (zero native OS/browser color dialogs) and add pro-grade
+color features plus a multi-stop gradient editor.
+
+### Gradient engine (new module)
+
+`src/features/studio/engine/gradient.ts` — pure, no React:
+
+- `GradientModel` = `{kind: linear|radial|conic, angle, shape, posX, posY, stops[]}`
+  where each stop is `{color, pos}` (position 0–100).
+- `parseGradient(css)` — tolerant parser: multi-stop, `rgb(a)/hsl(a)` stops with
+  parentheses-safe comma splitting, degree/turn/rad units, `to right`-style
+  keyword angles (mapped to degrees), radial shape/center, conic `from` angle.
+  Returns `null` for anything it cannot safely round-trip.
+- `serializeGradient(model)` — normalized output (`linear-gradient(135deg, c 0%, …)`),
+  clamps angles to 0–360 and positions to 0–100, omits the default radial center.
+- `addGradientStop` (inserts at the widest gap midpoint, cap 12),
+  `removeGradientStop` (floor of 2), `DEFAULT_GRADIENT`.
+
+### StudioColorStudio upgrades
+
+- **Input formats:** HEX (with `#RRGGBBAA`), `rgb()/rgba()`, `hsl()/hsla()`,
+  `transparent`, and `var(--hs-tok-*)` values — with a HEX·RGB·HSL format
+  switcher that rewrites the text field on toggle. Typed input commits only on
+  a complete match (strict regex) so mid-typing drafts never fire `onChange`.
+- **EyeDropper:** feature-detected `window.EyeDropper` (Chrome/Edge); the
+  button only renders when the API exists. Cancelled picks keep the current color.
+- **Recents:** confirmed colors (non-transparent) persist to localStorage under
+  `openharnex-studio-color-recents` (capped 24, deduped, validated hex only,
+  corruption-safe). Clearable from the palette tab.
+- **Palette tabs:** document design tokens (color kind) → designer swatches →
+  recents; token swatches show the literal color and picking one applies it.
+- **var() handling:** a `var(--…)` value renders a read-only chip (picker is
+  inert); choosing any color replaces the variable with a literal value.
+  `StyleColor` resolves `var()` for the swatch preview.
+- Pure helpers exported for tests: `parseColorString`, `formatCssColor`,
+  `formatInFormat`, `hsvToRgb/rgbToHsv`, `rgbToHsl/hslToRgb`, `hexToRgb`,
+  `rgbToHex`, `clamp`, `loadColorRecents/pushColorRecent/clearColorRecents`.
+
+### DesignPanel background gradient editor
+
+- Old two-stop `parseGradient` + native `<input type="color">` From/To inputs
+  replaced by the engine module + per-stop `ColorInput` rows.
+- Type select gains **Conic**; radial gains shape + center controls; every
+  gradient type gets angle (linear/conic) where applicable.
+- Stop editor: per-stop color (in-frame studio), position slider, add (widest
+  gap, max 12), remove (min 2). Live local model (`gRef` + `writeGradient`)
+  streams edits without re-parsing serialized CSS.
+- Source-level test asserts `type="color"` never reappears in DesignPanel.
+
+### i18n
+
+13 new keys × EN/FA: `preview.studio.{formatLabel, cssVariable, variableHint,
+eyedropper, swatches, tokenPalette, recents, clearRecents, gradStops, addStop,
+removeStop, gradPosition, gradShape, gradCenter}`.
+
+Tests: `tests/studioGradient.test.ts` (31 tests — parse/serialize round-trips
+incl. conic/multi-stop/rgba stops, stop add/remove invariants, color math,
+format parsing round-trips through the switcher with ±2/255 rounding slack,
+recents persistence/corruption, generateNodeCss integration, source guard).
+
+Gates (all executed): `npm run typecheck` clean; `npx vitest run` 912/95;
+`npx vitest run --config vitest.dom.config.ts` 24/8; `npm run build` ✓ 16.4s.
