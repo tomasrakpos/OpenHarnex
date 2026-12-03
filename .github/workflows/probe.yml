@@ -1,0 +1,13 @@
+name: probe
+on: workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://openharnex.pages.dev
+          echo "config: $(curl -sS -w ' %{http_code}' $B/api/config)"
+          echo "session: $(curl -sS -o /tmp/s -w '%{http_code}' $B/api/session) $(head -c 120 /tmp/s)"
+          echo "entry: $(curl -sS $B/ | grep -oE 'assets/index-[A-Za-z0-9._-]+\.js' | head -1)"
