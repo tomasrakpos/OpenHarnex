@@ -5,9 +5,9 @@
 // template modules. Kept free of any import from `registry.ts` so catalog
 // modules can use it without circular imports.
 
-import { STUDIO_ICONS } from "../icons";
 import { sanitizeElementId } from "../sanitize";
 import type { NodeSpec, StudioNode } from "../types";
+import { renderIconVNode } from "../iconRegistry";
 import { h, SLOT, type VNode } from "../vnode";
 
 // ---------------------------------------------------------------------------
@@ -63,23 +63,9 @@ export function baseAttrs(node: StudioNode): Record<string, string> {
 }
 
 export function iconSvg(name: string, size = 24): VNode {
-  const geometry = STUDIO_ICONS[name] ?? STUDIO_ICONS.sparkles ?? [];
-  return h(
-    "svg",
-    {
-      xmlns: "http://www.w3.org/2000/svg",
-      width: String(size),
-      height: String(size),
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "2",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-    },
-    geometry.map(([tag, attrs]) => h(tag, { ...attrs })),
-  );
+  // Universal registry: custom icons → loaded set chunks → bundled lucide
+  // geometry → sparkles fallback. Never blank, never remote.
+  return renderIconVNode(name, size);
 }
 
 export function youtubeId(url: string): string | null {

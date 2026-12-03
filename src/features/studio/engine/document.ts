@@ -13,6 +13,8 @@ import {
   sanitizeStylesheet,
 } from "./sanitize";
 import { sanitizeTokenList } from "./tokens";
+import { sanitizeCustomIconList, sanitizeIconColor } from "./iconRegistry";
+import type { CustomIcon, IconStyle } from "./types";
 import {
   BREAKPOINTS,
   STYLE_STATES,
@@ -335,6 +337,41 @@ export function validateSpec(spec: unknown, path = "root", depth = 0): string[] 
 /** Instantiates a spec into fresh nodes under `parent`. Returns the new root id. */
 const ID_RE = /^[a-zA-Z][\w-]{2,40}$/;
 
+const ICON_STYLE_LIMITS: Record<"size" | "strokeWidth" | "rotate" | "pad" | "radius", [number, number]> = {
+  size: [8, 96],
+  strokeWidth: [0.25, 8],
+  rotate: [-180, 180],
+  pad: [0, 32],
+  radius: [0, 48],
+};
+
+/** Validates a node's icon appearance; undefined when nothing usable remains. */
+export function sanitizeIconStyle(raw: unknown): IconStyle | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: IconStyle = {};
+  const nums: Record<string, number> = {};
+  for (const [key, [min, max]] of Object.entries(ICON_STYLE_LIMITS)) {
+    const value = r[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      nums[key] = Math.min(max, Math.max(min, Math.round(value * 100) / 100));
+    }
+  }
+  if (nums.size !== undefined) out.size = nums.size;
+  if (nums.strokeWidth !== undefined) out.strokeWidth = nums.strokeWidth;
+  if (nums.rotate !== undefined) out.rotate = nums.rotate;
+  if (nums.pad !== undefined) out.pad = nums.pad;
+  if (nums.radius !== undefined) out.radius = nums.radius;
+  for (const key of ["flipH", "flipV"] as const) {
+    if (typeof r[key] === "boolean") out[key] = r[key] as boolean;
+  }
+  const color = sanitizeIconColor(r.color);
+  if (color) out.color = color;
+  const bg = sanitizeIconColor(r.bg);
+  if (bg) out.bg = bg;
+  return Object.keys(out).length ? out : undefined;
+}
+
 function instantiate(nodes: Record<string, StudioNode>, spec: NodeSpec, parent: string, preserveIds = false): string {
   const def = getDef(spec.type);
   const defaults = def ? def.defaults() : { type: spec.type };
@@ -362,6 +399,8 @@ function instantiate(nodes: Record<string, StudioNode>, spec: NodeSpec, parent: 
   if (classes.length) node.classes = classes;
   const cssVars = sanitizeCssVars(spec.cssVars);
   if (Object.keys(cssVars).length) node.cssVars = cssVars;
+  const iconStyle = sanitizeIconStyle(spec.iconStyle);
+  if (iconStyle) node.iconStyle = iconStyle;
   nodes[id] = node;
   const childSpecs = spec.children ?? (spec.props === undefined && spec.styles === undefined ? defaults.children : undefined) ?? [];
   for (const child of childSpecs) {
@@ -399,6 +438,7 @@ export function toSpec(doc: StudioDocument, id: string): NodeSpec | null {
   if (node.attributes) spec.attributes = { ...node.attributes };
   if (node.classes) spec.classes = [...node.classes];
   if (node.cssVars) spec.cssVars = { ...node.cssVars };
+  if (node.iconStyle) spec.iconStyle = { ...node.iconStyle };
   spec.children = node.children.map((child) => toSpec(doc, child)).filter((c): c is NodeSpec => !!c);
   return spec;
 }
@@ -505,7 +545,7 @@ export function moveNodes(doc: StudioDocument, ids: string[], targetParentId: st
 export function updateNode(
   doc: StudioDocument,
   id: string,
-  patch: Partial<Pick<StudioNode, "name" | "hidden" | "locked" | "responsiveHidden" | "animation" | "attributes" | "classes" | "cssVars">>,
+  patch: Partial<Pick<StudioNode, "name" | "hidden" | "locked" | "responsiveHidden" | "animation" | "attributes" | "classes" | "cssVars" | "iconStyle">>,
 ): StudioDocument {
   const node = doc.nodes[id];
   if (!node) return doc;
@@ -521,7 +561,17 @@ export function updateNode(
     const vars = patch.cssVars ? sanitizeCssVars(patch.cssVars) : undefined;
     next.cssVars = vars && Object.keys(vars).length ? vars : undefined;
   }
+  if ("iconStyle" in patch) {
+    const style = sanitizeIconStyle(patch.iconStyle);
+    next.iconStyle = style;
+  }
   return touch(doc, { ...doc.nodes, [id]: next });
+}
+
+/** Sets (or clears with null) a node's icon appearance. */
+export function setIconStyle(doc: StudioDocument, id: string, style: IconStyle | null): StudioDocument {
+  if (!doc.nodes[id]) return doc;
+  return updateNode(doc, id, { iconStyle: style ?? undefined });
 }
 
 export function setProps(doc: StudioDocument, id: string, props: Record<string, unknown>): StudioDocument {
@@ -756,6 +806,7 @@ export function parseDocument(json: string | unknown): StudioDocument {
       attributes: n.attributes,
       classes: n.classes,
       cssVars: n.cssVars,
+      iconStyle: n.iconStyle,
       children: Array.isArray(n.children)
         ? n.children
             .map((c) => (typeof c === "string" ? toNodeSpec(c, depth + 1) : null))
@@ -808,6 +859,10 @@ export function parseDocument(json: string | unknown): StudioDocument {
   if (Array.isArray(r.tokens)) {
     const tokens = sanitizeTokenList(r.tokens);
     if (tokens.length) doc = { ...doc, tokens };
+  }
+  if (Array.isArray(r.customIcons)) {
+    const customIcons: CustomIcon[] = sanitizeCustomIconList(r.customIcons);
+    if (customIcons.length) doc = { ...doc, customIcons };
   }
   doc.createdAt = typeof r.createdAt === "number" ? r.createdAt : doc.createdAt;
   return doc;

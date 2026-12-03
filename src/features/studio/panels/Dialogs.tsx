@@ -1,4 +1,5 @@
 import { Braces, Copy, Download, FileArchive, FileCode2, History, Monitor, Package, Smartphone, Tablet } from "lucide-react";
+import { collectDocIconKeys, ensureIconKeys } from "../engine/iconRegistry";
 import * as React from "react";
 import { toast } from "sonner";
 import { serializeDocument, updateSettings } from "../engine/document";
@@ -27,7 +28,18 @@ export function PreviewDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const doc = useStudioStore((s) => s.doc);
   const [device, setDevice] = React.useState<Breakpoint>(useStudioStore.getState().breakpoint);
   const [nonce, setNonce] = React.useState(0);
-  const html = React.useMemo(() => (open ? exportSite(doc, sanitizeCustomHtml).singleFile : ""), [doc, open, nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [iconsReady, setIconsReady] = React.useState(0);
+  React.useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void ensureIconKeys(collectDocIconKeys(doc)).then(() => {
+      if (alive) setIconsReady((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [doc, open]);
+  const html = React.useMemo(() => (open ? exportSite(doc, sanitizeCustomHtml).singleFile : ""), [doc, open, nonce, iconsReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const width = device === "base" ? "100%" : `${deviceWidth(doc, device)}px`;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -79,6 +91,7 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const base = safeName(doc.name);
 
   const zip = async () => {
+    await ensureIconKeys(collectDocIconKeys(doc));
     const bundle = exportSite(doc, sanitizeCustomHtml);
     const { default: JSZip } = await import("jszip");
     const archive = new JSZip();
@@ -123,7 +136,9 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             icon={<FileCode2 className="size-4" />}
             title={t("studio.export.single")}
             desc={t("studio.export.singleDesc")}
-            onClick={() => void download(exportSite(doc, sanitizeCustomHtml).singleFile, `${base}.html`, "text/html")}
+            onClick={() =>
+              void ensureIconKeys(collectDocIconKeys(doc)).then(() => download(exportSite(doc, sanitizeCustomHtml).singleFile, `${base}.html`, "text/html"))
+            }
           />
           <Option
             icon={<Braces className="size-4" />}
@@ -137,18 +152,28 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               title={`${t("studio.export.component")}: ${selected.name}`}
               desc={t("studio.export.componentDesc")}
               onClick={() => {
-                const out = exportComponent(doc, selected.id, sanitizeCustomHtml);
-                void download(`<!-- ${selected.name} — Harnex Studio component -->\n<style>\n${out.css}\n</style>\n${out.html}\n`, `${safeName(selected.name)}.html`, "text/html");
+                void ensureIconKeys(collectDocIconKeys(doc)).then(() => {
+                  const out = exportComponent(doc, selected.id, sanitizeCustomHtml);
+                  void download(`<!-- ${selected.name} — Harnex Studio component -->\n<style>\n${out.css}\n</style>\n${out.html}\n`, `${safeName(selected.name)}.html`, "text/html");
+                });
               }}
             />
           ) : null}
         </div>
         {selected ? (
           <div className="flex gap-2">
-            <SmallButton onClick={() => void copy(exportComponent(doc, selected.id, sanitizeCustomHtml).html)}>
+            <SmallButton
+              onClick={() =>
+                void ensureIconKeys(collectDocIconKeys(doc)).then(() => copy(exportComponent(doc, selected.id, sanitizeCustomHtml).html))
+              }
+            >
               <Copy className="size-3" /> {t("studio.export.copyHtml")}
             </SmallButton>
-            <SmallButton onClick={() => void copy(exportComponent(doc, selected.id, sanitizeCustomHtml).css)}>
+            <SmallButton
+              onClick={() =>
+                void ensureIconKeys(collectDocIconKeys(doc)).then(() => copy(exportComponent(doc, selected.id, sanitizeCustomHtml).css))
+              }
+            >
               <Copy className="size-3" /> {t("studio.export.copyCss")}
             </SmallButton>
           </div>

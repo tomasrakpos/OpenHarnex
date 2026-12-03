@@ -176,6 +176,32 @@ export function visibleNodes(doc: StudioDocument): StudioNode[] {
   return out;
 }
 
+/**
+ * CSS for a node's iconStyle. Only nodes whose component actually owns an
+ * icon field are styled, so decorative svgs elsewhere are never touched.
+ * Presentation attributes lose to CSS rules, which is what makes size/color/
+ * stroke overrides work on third-party icon bodies.
+ */
+function iconStyleCss(node: StudioNode): string {
+  const style = node.iconStyle;
+  if (!style || !Object.keys(style).length) return "";
+  const def = getDef(node.type);
+  const hasIconField = !!def?.fields.some((f) => f.kind === "icon");
+  if (!hasIconField) return "";
+  const svgRules: string[] = [];
+  if (style.size) svgRules.push(`width: ${style.size}px`, `height: ${style.size}px`);
+  if (style.color) svgRules.push(`color: ${style.color}`);
+  if (style.pad) svgRules.push(`padding: ${style.pad}px`, "box-sizing: content-box");
+  if (style.bg) svgRules.push(`background: ${style.bg}`);
+  if (style.radius !== undefined) svgRules.push(`border-radius: ${style.radius}px`);
+  const transforms = `${style.rotate ? `rotate(${style.rotate}deg)` : ""}${style.flipH ? " scaleX(-1)" : ""}${style.flipV ? " scaleY(-1)" : ""}`;
+  if (transforms) svgRules.push(`transform: ${transforms.trim()}`);
+  const parts: string[] = [];
+  if (svgRules.length) parts.push(`svg { ${svgRules.join("; ")} }`);
+  if (style.strokeWidth) parts.push(`svg [stroke-width] { stroke-width: ${style.strokeWidth}; }`);
+  return parts.join(" ");
+}
+
 export function generateNodeCss(doc: StudioDocument, options: CssOptions): string {
   const nodes = visibleNodes(doc);
   const base: string[] = [];
@@ -188,6 +214,8 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
     const cls = nodeClass(node.id);
     const varBlock = node.cssVars && Object.keys(node.cssVars).length ? declBlock(node.cssVars) : "";
     if (varBlock) base.push(`.${cls} { ${varBlock} }`);
+    const iconCss = iconStyleCss(node);
+    if (iconCss) base.push(`.${cls} ${iconCss}`);
     for (const bp of ["base", "tablet", "mobile"] as const) {
       const states = node.styles[bp];
       if (!states) continue;

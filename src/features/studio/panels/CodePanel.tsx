@@ -2,6 +2,7 @@ import { ShieldCheck } from "lucide-react";
 import * as React from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { setProps, updateSettings } from "../engine/document";
+import { collectDocIconKeys, ensureIconKeys } from "../engine/iconRegistry";
 import { exportSite } from "../engine/render";
 import { parseDeclarations } from "../engine/sanitize";
 import { sanitizeCustomHtml } from "../canvas/Canvas";
@@ -145,7 +146,17 @@ function Generated() {
   const t = useStudioT();
   const doc = useStudioStore((s) => s.doc);
   const [which, setWhich] = React.useState<"html" | "css" | "js">("html");
-  const bundle = React.useMemo(() => exportSite(doc, sanitizeCustomHtml), [doc]);
+  const [iconsReady, setIconsReady] = React.useState(0);
+  React.useEffect(() => {
+    let alive = true;
+    void ensureIconKeys(collectDocIconKeys(doc)).then(() => {
+      if (alive) setIconsReady((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [doc]);
+  const bundle = React.useMemo(() => exportSite(doc, sanitizeCustomHtml), [doc, iconsReady]);
   return (
     <div className="space-y-2">
       <Tabs value={which} onValueChange={(v) => setWhich(v as "html" | "css" | "js")}>

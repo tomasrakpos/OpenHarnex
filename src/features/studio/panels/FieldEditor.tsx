@@ -3,7 +3,7 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import * as React from "react";
-import { STUDIO_ICONS, STUDIO_ICON_NAMES } from "../engine/icons";
+import { IconPicker, TilePreview } from "./IconPicker";
 import type { FieldDef } from "../engine/registry";
 import { readItems } from "../engine/registry";
 import { isSafeAssetUrl } from "../engine/sanitize";
@@ -54,31 +54,7 @@ export function FieldEditor({ field, value, onChange }: { field: FieldDef; value
       );
     }
     case "icon":
-      return (
-        <div className="space-y-1">
-          <span className="text-[11.5px] text-[var(--muted-foreground)]">{field.label}</span>
-          <div className="grid grid-cols-8 gap-1">
-            {STUDIO_ICON_NAMES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                title={name}
-                aria-label={name}
-                aria-pressed={str === name}
-                onClick={() => onChange(name)}
-                className={cn(
-                  "grid aspect-square place-items-center rounded-[7px] border text-foreground transition-colors",
-                  str === name ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]" : "border-transparent hover:bg-[var(--surface-2)]",
-                )}
-              >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  {STUDIO_ICONS[name]!.map(([tag, attrs], i) => React.createElement(tag, { key: i, ...attrs }))}
-                </svg>
-              </button>
-            ))}
-          </div>
-        </div>
-      );
+      return <IconField field={field} value={str} onChange={onChange} />;
     case "items": {
       const items = readItems(value);
       const [ca, cb] = field.columns ?? ["Label", "Value"];
@@ -137,3 +113,39 @@ function TextAreaField({ value, onCommit, label }: { value: string; onCommit: (v
   );
 }
 
+
+/** Icon field: current-icon chip + the universal picker (lazy sets, brands
+ * kept separate, custom SVG uploads). Selection replaces the icon in place —
+ * the component itself is never rebuilt. */
+function IconField({ field, value, onChange }: { field: FieldDef; value: string; onChange: (value: unknown) => void }) {
+  const t = useStudioT();
+  const [open, setOpen] = React.useState(false);
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-[11.5px] text-[var(--muted-foreground)]">{field.label}</span>
+        <div className="flex shrink-0 items-center gap-1">
+          {value ? (
+            <span className="grid size-6 place-items-center rounded-[6px] border border-[var(--border)] text-foreground" title={value}>
+              <TilePreview tileKey={value} size={15} />
+            </span>
+          ) : null}
+          <SmallButton onClick={() => setOpen((o) => !o)} title={t("studio.icons.change")} aria-expanded={open}>
+            {t("studio.icons.change")}
+          </SmallButton>
+        </div>
+      </div>
+      {open ? (
+        <IconPicker
+          value={value}
+          onSelect={(key) => {
+            onChange(key);
+            setOpen(false);
+          }}
+        />
+      ) : value ? (
+        <p className="truncate font-mono text-[10px] text-[var(--muted-foreground)]">{value}</p>
+      ) : null}
+    </div>
+  );
+}
