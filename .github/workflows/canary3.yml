@@ -1,0 +1,42 @@
+name: canary3
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/canary3.yml']
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Login + session + models (report body only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          B=https://openharnex.pages.dev
+          curl -sS $B/ -o /tmp/i.html
+          E=$(grep -oE 'assets/index-[A-Za-z0-9._-]+[.]js' /tmp/i.html | head -1)
+          ANON=$(curl -sS "$B/$E" | grep -oE 'sb_publishable_[A-Za-z0-9_-]+' | head -1)
+          TOK=$(curl -sS -X POST "https://ilejvqhezejsdftplpxr.supabase.co/auth/v1/token?grant_type=password" -H "apikey: $ANON" -H 'Content-Type: application/json' -d '{"email":"canary-probe@invalid.test","password":"CanaryProbe!2026"}')
+          AT=$(printf '%s' "$TOK" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("access_token",""))')
+          S=$(curl -sS -o /tmp/s.json -w '%{http_code}' $B/api/session -H "Authorization: Bearer $AT")
+          M=$(curl -sS -o /tmp/m.json -w '%{http_code}' $B/api/models -H "Authorization: Bearer $AT")
+          MID=$(python3 -c 'import json;d=json.load(open("/tmp/m.json"));i=d.get("data") or [];i=i if isinstance(i,list) else i.get("models",[]);print((i[0] or {}).get("id",""))' 2>/dev/null)
+          printf '%s' "$AT" > /tmp/at
+          MDL="$MID" python3 - "$S" "$M" <<'PY' > /tmp/o.md
+import json, os, sys
+s_status, m_status = sys.argv[1], sys.argv[2]
+def rd(p):
+    try: return json.load(open(p))
+    except Exception: return {}
+s = rd('/tmp/s.json'); m = rd('/tmp/m.json')
+items = m.get('data') or []
+items = items if isinstance(items, list) else items.get('models', [])
+print("| step | result |")
+print("|---|---|")
+print(f"| /api/session | {s_status} credits={(s.get('data') or {}).get('credits')} |")
+print(f"| /api/models | {m_status} count={len(items)} first={os.environ.get('MDL','')[:8]} |")
+PY
+          cat /tmp/o.md
+          gh api -X POST repos/${{ github.repository }}/commits/${{ github.sha }}/comments -f body="$(cat /tmp/o.md)" > /dev/null || true
