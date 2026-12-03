@@ -2,7 +2,7 @@ import { Braces, Copy, Download, FileArchive, FileCode2, History, Monitor, Packa
 import * as React from "react";
 import { toast } from "sonner";
 import { serializeDocument, updateSettings } from "../engine/document";
-import { exportComponent, exportSite, exportTwentyFirstBundle } from "../engine/render";
+import { exportComponent, exportSite } from "../engine/render";
 import { deviceWidth, sanitizeCustomHtml } from "../canvas/Canvas";
 import { useStudioT } from "../i18n";
 import { addVersion, listVersions, loadVersion, type VersionRow } from "../state/persistence";
@@ -86,25 +86,6 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     archive.file("styles.css", bundle.css);
     archive.file("script.js", bundle.js);
     archive.file("harnex-project.json", serializeDocument(doc));
-    const tf = exportTwentyFirstBundle(doc);
-    if (tf.files.length > 0) {
-      for (const f of tf.files) archive.file(f.path, f.content);
-      archive.file(
-        "package.json",
-        JSON.stringify(
-          {
-            name: safeName(doc.name),
-            private: true,
-            version: "1.0.0",
-            type: "module",
-            dependencies: tf.dependencies,
-          },
-          null,
-          2,
-        ),
-      );
-      archive.file("ATTRIBUTION.md", tf.attribution);
-    }
     await download(await archive.generateAsync({ type: "blob" }), `${base}.zip`);
   };
   const copy = async (text: string) => {

@@ -13,7 +13,6 @@ import {
   insertSpec,
   isLockedDeep,
   moveNodes,
-  registerExternalComponentSafe,
   removeNodes,
   resolveDecl,
   setStyles,
@@ -23,8 +22,8 @@ import {
   wrapNodes,
 } from "../engine/document";
 import type { AiPatch, AiScope } from "../engine/aiPatch";
-import { canAccept, getDef } from "../engine/registry";
-import type { Breakpoint, ImportedComponentAsset, NodeSpec, StudioDocument, StyleState } from "../engine/types";
+import { canAccept } from "../engine/registry";
+import type { Breakpoint, NodeSpec, StudioDocument, StyleState } from "../engine/types";
 
 const HISTORY_LIMIT = 120;
 const COALESCE_MS = 700;
@@ -106,7 +105,6 @@ interface StudioState {
   leftTab: LeftTab;
   rightTab: RightTab;
   canvasTool: CanvasTool;
-  interactiveCanvas: boolean;
   snapGrid: boolean;
   showOutlines: boolean;
   copiedStyle: Record<string, string> | null;
@@ -138,7 +136,6 @@ interface StudioState {
   setLeftTab: (tab: LeftTab) => void;
   setRightTab: (tab: RightTab) => void;
   setCanvasTool: (tool: CanvasTool) => void;
-  setInteractiveCanvas: (interactive: boolean) => void;
   setSnapGrid: (snap: boolean) => void;
   setShowOutlines: (show: boolean) => void;
   setSaveStatus: (status: SaveStatus, at?: number) => void;
@@ -146,8 +143,6 @@ interface StudioState {
   notify: (kind: "error" | "info", text: string) => void;
 
   insert: (spec: NodeSpec, parentId: string, index?: number) => string | null;
-  installAndInsert21stComponent: (asset: ImportedComponentAsset, parentId?: string, index?: number) => string | null;
-  insert21stInstance: (assetId: string, parentId?: string, index?: number) => string | null;
   move: (ids: string[], parentId: string, index: number) => boolean;
   removeSelection: () => void;
   duplicateSelection: () => void;
@@ -211,7 +206,6 @@ export const useStudioStore = create<StudioState>()((set, get) => {
     leftTab: "components",
     rightTab: "design",
     canvasTool: "select",
-    interactiveCanvas: false,
     snapGrid: true,
     showOutlines: false,
     copiedStyle: null,
@@ -331,7 +325,6 @@ export const useStudioStore = create<StudioState>()((set, get) => {
     setLeftTab: (leftTab) => set({ leftTab }),
     setRightTab: (rightTab) => set({ rightTab }),
     setCanvasTool: (canvasTool) => set({ canvasTool }),
-    setInteractiveCanvas: (interactiveCanvas) => set({ interactiveCanvas }),
     setSnapGrid: (snapGrid) => set({ snapGrid }),
     setShowOutlines: (showOutlines) => set({ showOutlines }),
     setSaveStatus: (saveStatus, at) => set({ saveStatus, ...(at ? { lastSavedAt: at } : {}) }),
@@ -347,60 +340,6 @@ export const useStudioStore = create<StudioState>()((set, get) => {
       });
       if (ok && created) set({ selection: [created] });
       return ok ? created : null;
-    },
-
-    installAndInsert21stComponent: (asset, parentId, index) => {
-      let created: string | null = null;
-      const ok = get().commit((doc) => {
-        const { doc: withAsset, assetId } = registerExternalComponentSafe(doc, asset);
-        const registeredAsset = withAsset.externalComponents?.[assetId] ?? asset;
-        const sel = get().selection[0];
-        const selNode = sel ? withAsset.nodes[sel] : undefined;
-        let targetParent = parentId ?? withAsset.rootId;
-        let targetIdx = index;
-        if (!parentId && selNode) {
-          if (getDef(selNode.type)?.container && canAccept(selNode.type, "component-21st")) {
-            targetParent = selNode.id;
-          } else if (selNode.parent && canAccept(withAsset.nodes[selNode.parent]!.type, "component-21st")) {
-            targetParent = selNode.parent;
-            targetIdx = withAsset.nodes[targetParent]!.children.indexOf(selNode.id) + 1;
-          }
-        }
-        const defaultProps: Record<string, unknown> = {};
-        for (const p of registeredAsset.propSchema) {
-          if (p.defaultValue !== undefined) defaultProps[p.key] = p.defaultValue;
-        }
-        const spec: NodeSpec = {
-          type: "component-21st",
-          name: registeredAsset.name,
-          props: {
-            assetId,
-            componentProps: defaultProps,
-            variantName: registeredAsset.variants?.[0] ?? "",
-            themeMode: "auto",
-            minHeight: 160,
-          },
-          styles: {
-            base: {
-              default: {
-                width: "100%",
-                position: "relative",
-              },
-            },
-          },
-        };
-        const result = insertSpec(withAsset, spec, targetParent, targetIdx);
-        created = result.id;
-        return result.doc;
-      });
-      if (ok && created) set({ selection: [created] });
-      return ok ? created : null;
-    },
-
-    insert21stInstance: (assetId, parentId, index) => {
-      const asset = get().doc.externalComponents?.[assetId];
-      if (!asset) return null;
-      return get().installAndInsert21stComponent(asset, parentId, index);
     },
 
     move: (ids, parentId, index) => get().commit((doc) => moveNodes(doc, ids, parentId, index)),

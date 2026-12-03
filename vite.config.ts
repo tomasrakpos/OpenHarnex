@@ -1,9 +1,7 @@
 // Vite build config; change development and production build settings here.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { execFile } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { defineConfig, type Plugin } from "vitest/config";
 import { loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
@@ -22,7 +20,6 @@ import { handleRouters, type RoutersEnv } from "./functions/api/_lib/routersHand
 import { handleConversations, type ConversationsEnv } from "./functions/api/_lib/conversationsHandler";
 import { handlePreviewIntent, type PreviewIntentEnv } from "./functions/api/preview-intent";
 import { handleProviderInspect, type ProviderInspectEnv } from "./functions/api/provider-inspect";
-import { handleTwentyFirst, type TwentyFirstEnv } from "./functions/api/_lib/twentyfirstHandler";
 import { lucideDirectImports } from "./scripts/lucideDirectImports";
 import { barrelDirectImports } from "./scripts/barrelDirectImports";
 
@@ -163,7 +160,7 @@ function securityHeaders(): Plugin {
   };
 }
 
-interface ServerEnv extends ProxyEnv, CoarenaProxyEnv, AuthRouteEnv, ChatEnv, AdminEnv, UserProviderEnv, RoutersEnv, ConversationsEnv, PreviewIntentEnv, TwentyFirstEnv {}
+interface ServerEnv extends ProxyEnv, CoarenaProxyEnv, AuthRouteEnv, ChatEnv, AdminEnv, UserProviderEnv, RoutersEnv, ConversationsEnv, PreviewIntentEnv {}
 
 /**
  * Serves `/api/proxy` and `/api/coarena/*` during `vite dev` and `vite preview`
@@ -185,14 +182,13 @@ function apiMiddleware(env: ServerEnv): Plugin {
       const isChat = requestPath === "/api/chat";
       const isPreviewIntent = requestPath === "/api/preview-intent";
       const isProviderInspect = requestPath === "/api/provider-inspect";
-      const isTwentyFirst = requestPath === "/api/twentyfirst" || requestPath.startsWith("/api/twentyfirst/");
       const isTokens = requestPath === "/api/tokens" || requestPath.startsWith("/api/tokens/");
       const isUserProviders = requestPath === "/api/user-providers" || requestPath.startsWith("/api/user-providers/");
       const isRouters = requestPath === "/api/routers" || requestPath.startsWith("/api/routers/");
       const isConversations = requestPath === "/api/conversations" || requestPath.startsWith("/api/conversations/");
       const isAdmin = requestPath === "/api/admin" || requestPath.startsWith("/api/admin/");
       const isHealth = requestPath === "/api/health";
-      if (!isHealth && !isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTwentyFirst && !isTokens && !isUserProviders && !isRouters && !isConversations && !isAdmin) {
+      if (!isHealth && !isProxy && !isCoarena && !isAuth && !isSession && !isConfig && !isModels && !isChat && !isPreviewIntent && !isProviderInspect && !isTokens && !isUserProviders && !isRouters && !isConversations && !isAdmin) {
         next();
         return;
       }
@@ -215,7 +211,6 @@ function apiMiddleware(env: ServerEnv): Plugin {
           else if (isChat) response = await handleServerChat(request, env);
           else if (isPreviewIntent) response = await handlePreviewIntent(request, env);
           else if (isProviderInspect) response = await handleProviderInspect(request, env);
-          else if (isTwentyFirst) response = await handleTwentyFirst(request, env);
           else if (isTokens) response = await handleTokens(request, env);
           else if (isUserProviders) response = await handleUserProviders(request, env);
           else if (isRouters) response = await handleRouters(request, env);
@@ -352,136 +347,6 @@ function devAdminStore(): Plugin {
   };
 }
 
-function devTwentyFirstDepsPlugin(): Plugin {
-  const execFileAsync = promisify(execFile);
-  const pkgPath = path.resolve(__dirname, "package.json");
-  const VALID_PKG = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
-  const BLOCKED_PKGS = new Set([
-    "fs",
-    "path",
-    "child_process",
-    "os",
-    "crypto",
-    "net",
-    "tls",
-    "http",
-    "https",
-    "next",
-    "webpack",
-    "vite",
-    "esbuild",
-    "react",
-    "react-dom",
-  ]);
-
-  return {
-    name: "openharnex-dev-twentyfirst-deps",
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const requestPath = (req.url ?? "").split("?")[0] ?? "";
-        if (requestPath !== "/api/twentyfirst/deps" && requestPath !== "/api/twentyfirst/deps/install") {
-          next();
-          return;
-        }
-        void (async () => {
-          try {
-            const rawPkg = await readFile(pkgPath, "utf8");
-            const pkg = JSON.parse(rawPkg) as {
-              dependencies?: Record<string, string>;
-              devDependencies?: Record<string, string>;
-            };
-            const installed = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-            const method = (req.method ?? "GET").toUpperCase();
-
-            if (method === "GET" && requestPath === "/api/twentyfirst/deps") {
-              res.statusCode = 200;
-              res.setHeader("Content-Type", "application/json; charset=utf-8");
-              res.setHeader("Cache-Control", "no-store");
-              res.end(
-                JSON.stringify({
-                  devInstallerAvailable: true,
-                  reactVersion: installed.react ?? "18.3.1",
-                  dependencies: installed,
-                }),
-              );
-              return;
-            }
-
-            if (method === "POST" && requestPath === "/api/twentyfirst/deps/install") {
-              const rawBody = await readBody(req);
-              const parsed = JSON.parse(rawBody?.toString("utf8") || "{}") as { packages?: unknown };
-              const list = Array.isArray(parsed.packages)
-                ? parsed.packages.filter((p): p is string => typeof p === "string").map((p) => p.trim()).slice(0, 12)
-                : [];
-              const toInstall: string[] = [];
-              const skipped: string[] = [];
-              const blocked: Array<{ name: string; reason: string }> = [];
-
-              for (const name of list) {
-                if (!VALID_PKG.test(name)) {
-                  blocked.push({ name, reason: "Invalid npm package name." });
-                  continue;
-                }
-                if (BLOCKED_PKGS.has(name) || name.startsWith("next/")) {
-                  blocked.push({ name, reason: "Host runtime / framework package cannot be overwritten." });
-                  continue;
-                }
-                if (name in installed) {
-                  skipped.push(name);
-                  continue;
-                }
-                toInstall.push(name);
-              }
-
-              let output = "";
-              const newlyInstalled: string[] = [];
-              if (toInstall.length > 0) {
-                const { stdout, stderr } = await execFileAsync(
-                  "npm",
-                  ["install", "--no-audit", "--no-fund", ...toInstall],
-                  { cwd: __dirname, timeout: 60_000 },
-                );
-                output = `${stdout ?? ""}\n${stderr ?? ""}`.trim();
-                newlyInstalled.push(...toInstall);
-              }
-
-              const refreshed = JSON.parse(await readFile(pkgPath, "utf8")) as {
-                dependencies?: Record<string, string>;
-                devDependencies?: Record<string, string>;
-              };
-              res.statusCode = 200;
-              res.setHeader("Content-Type", "application/json; charset=utf-8");
-              res.setHeader("Cache-Control", "no-store");
-              res.end(
-                JSON.stringify({
-                  devInstallerAvailable: true,
-                  installed: newlyInstalled,
-                  skipped,
-                  blocked,
-                  output,
-                  dependencies: { ...(refreshed.dependencies ?? {}), ...(refreshed.devDependencies ?? {}) },
-                }),
-              );
-              return;
-            }
-
-            res.statusCode = 405;
-            res.end();
-          } catch (error) {
-            res.statusCode = 500;
-            res.setHeader("Content-Type", "application/json; charset=utf-8");
-            res.end(
-              JSON.stringify({
-                error: { message: error instanceof Error ? error.message : "Dependency check/install failed." },
-              }),
-            );
-          }
-        })();
-      });
-    },
-  };
-}
-
 export default defineConfig(({ mode }) => {
   // Third argument "" loads every variable, including server-only secrets.
   const env = loadEnv(mode, process.cwd(), "");
@@ -509,9 +374,6 @@ export default defineConfig(({ mode }) => {
     SKILL_DEFAULT_MODE: env.SKILL_DEFAULT_MODE,
     SKILL_PROVIDER_MODES: env.SKILL_PROVIDER_MODES,
     SKILL_MODEL_MODES: env.SKILL_MODEL_MODES,
-    API_KEY_21ST: env.API_KEY_21ST,
-    TWENTYFIRST_TOKEN: env.TWENTYFIRST_TOKEN,
-    TWENTYFIRST_BASE_URL: env.TWENTYFIRST_BASE_URL,
   };
 
   /** Copies /skills into dist/_skills during production build so Cloudflare Pages ASSETS can serve SKILL.md & references lazily. */
@@ -593,7 +455,7 @@ export default defineConfig(({ mode }) => {
         Boolean((env.SUPABASE_URL ?? "").trim() && (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()),
       ),
     },
-    plugins: [securityHeaders(), devTwentyFirstDepsPlugin(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss(), lucideDirectImports(), barrelDirectImports("three-stdlib", "index.js")],
+    plugins: [securityHeaders(), apiMiddleware(serverEnv), devAdminStore(), copySkillsAssets(), firstLoadHeadHints(), asyncMainCss(), react(), tailwindcss(), lucideDirectImports(), barrelDirectImports("three-stdlib", "index.js")],
     server: {
       host: "0.0.0.0",
       allowedHosts: true,

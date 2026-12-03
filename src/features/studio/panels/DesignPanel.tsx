@@ -18,13 +18,14 @@ import {
   Smartphone,
   Tablet,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import * as React from "react";
 import { GlassButton } from "@/components/ui/glass-button";
 import { resolveDecl, setProps, setStyles, updateNode } from "../engine/document";
 import { STUDIO_ICONS, STUDIO_ICON_NAMES } from "../engine/icons";
 import { getDef, readItems, type FieldDef } from "../engine/registry";
-import { isSafeAssetUrl, sanitizeClassList } from "../engine/sanitize";
+import { isSafeAssetUrl, sanitizeAttributes, sanitizeClassList, sanitizeCssVars } from "../engine/sanitize";
 import { BREAKPOINTS, type Breakpoint, type StudioNode } from "../engine/types";
 import { useStudioT } from "../i18n";
 import { applyStudioStyles, useStudioStore } from "../state/store";
@@ -96,7 +97,6 @@ export function DesignPanel() {
         </p>
       ) : null}
       {ids.length === 1 ? <GeneralSection node={node} /> : null}
-      {ids.length === 1 && node.type === "component-21st" ? <TwentyFirstPropsSection node={node} /> : null}
       {ids.length === 1 && def && def.fields.length ? <ContentSection node={node} fields={def.fields} /> : null}
       <LayoutSection isContainer={!!def?.container} isMedia={isMedia} />
       <Section title={t("studio.sec.position")} defaultOpen={false}>
@@ -120,6 +120,7 @@ export function DesignPanel() {
       <TransformSection />
       <TransitionSection />
       <ResponsiveSection node={node} ids={ids} bp={bp} />
+      {ids.length === 1 ? <AdvancedSection node={node} /> : null}
     </StyleCtx.Provider>
   );
 }
@@ -295,134 +296,6 @@ function GeneralSection({ node }: { node: StudioNode }) {
   );
 }
 
-function TwentyFirstPropsSection({ node }: { node: StudioNode }) {
-  const doc = useStudioStore((s) => s.doc);
-  const commit = useStudioStore.getState().commit;
-  const assetId = typeof node.props.assetId === "string" ? node.props.assetId : "";
-  const asset = assetId ? doc.externalComponents?.[assetId] : undefined;
-  const componentProps = (node.props.componentProps as Record<string, unknown> | undefined) ?? {};
-  const variantName = typeof node.props.variantName === "string" ? node.props.variantName : "";
-  const themeMode =
-    node.props.themeMode === "dark" || node.props.themeMode === "light" ? node.props.themeMode : "auto";
-
-  const setCompProp = (key: string, value: unknown) => {
-    commit(
-      (d) => {
-        const cur = (d.nodes[node.id]?.props.componentProps as Record<string, unknown> | undefined) ?? {};
-        return setProps(d, node.id, { componentProps: { ...cur, [key]: value } });
-      },
-      { coalesce: `21st-prop|${node.id}|${key}` },
-    );
-  };
-
-  if (!asset) {
-    return (
-      <Section title="21st.dev Component">
-        <p className="text-[11.5px] text-[var(--muted-foreground)]">
-          Component asset metadata is missing. Re-import from the 21st.dev Library.
-        </p>
-      </Section>
-    );
-  }
-
-  return (
-    <Section title="21st.dev Component">
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-2 text-[11px]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate font-semibold text-foreground">{asset.name}</span>
-          {asset.author ? <span className="shrink-0 text-[var(--muted-foreground)]">@{asset.author}</span> : null}
-        </div>
-        {asset.license ? <div className="mt-0.5 text-[10.5px] text-[var(--muted-foreground)]">{asset.license}</div> : null}
-      </div>
-
-      <Row label="Theme">
-        <SelectInput
-          value={themeMode}
-          ariaLabel="Component theme"
-          onChange={(v) => commit((d) => setProps(d, node.id, { themeMode: v }))}
-          options={[
-            { value: "auto", label: "Auto (Light)" },
-            { value: "light", label: "Light" },
-            { value: "dark", label: "Dark" },
-          ]}
-        />
-      </Row>
-
-      {asset.variants && asset.variants.length > 0 ? (
-        <Row label="Variant">
-          <SelectInput
-            value={variantName || asset.variants[0]!}
-            ariaLabel="Component variant"
-            onChange={(v) => commit((d) => setProps(d, node.id, { variantName: v }))}
-            options={asset.variants.map((v) => ({ value: v, label: v }))}
-          />
-        </Row>
-      ) : null}
-
-      {asset.propSchema.length === 0 ? (
-        <p className="rounded-lg bg-[var(--surface-2)]/60 px-2.5 py-2 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-          No configurable TypeScript props detected in this component&apos;s interface. Use the wrapper layout, spacing, background, and border controls below.
-        </p>
-      ) : (
-        asset.propSchema.map((prop) => {
-          const val = componentProps[prop.key] ?? prop.defaultValue ?? "";
-          if (prop.type === "boolean") {
-            return (
-              <Row key={prop.key} label={prop.label}>
-                <div className="flex justify-end">
-                  <Switch checked={Boolean(val)} onCheckedChange={(v) => setCompProp(prop.key, v)} />
-                </div>
-              </Row>
-            );
-          }
-          if (prop.type === "select" && prop.options?.length) {
-            return (
-              <Row key={prop.key} label={prop.label}>
-                <SelectInput
-                  value={String(val || prop.options[0]!)}
-                  ariaLabel={prop.label}
-                  onChange={(v) => setCompProp(prop.key, v)}
-                  options={prop.options.map((o) => ({ value: o, label: o }))}
-                />
-              </Row>
-            );
-          }
-          if (prop.type === "color") {
-            return (
-              <Row key={prop.key} label={prop.label}>
-                <ColorInput
-                  value={String(val || "#5a45f2")}
-                  ariaLabel={prop.label}
-                  onCommit={(v) => setCompProp(prop.key, v)}
-                />
-              </Row>
-            );
-          }
-          if (prop.type === "textarea") {
-            return (
-              <div key={prop.key} className="space-y-1">
-                <span className="text-[11.5px] text-[var(--muted-foreground)]">{prop.label}</span>
-                <TextAreaField value={String(val)} onCommit={(v) => setCompProp(prop.key, v)} label={prop.label} />
-              </div>
-            );
-          }
-          return (
-            <Row key={prop.key} label={prop.label}>
-              <TextInput
-                value={String(val)}
-                numeric={prop.type === "number"}
-                ariaLabel={prop.label}
-                onCommit={(v) => setCompProp(prop.key, prop.type === "number" ? Number(v) || 0 : v)}
-              />
-            </Row>
-          );
-        })
-      )}
-    </Section>
-  );
-}
-
-// ---------------------------------------------------------------------------
 function ContentSection({ node, fields }: { node: StudioNode; fields: FieldDef[] }) {
   const t = useStudioT();
   const set = (key: string, value: unknown) =>
@@ -1035,6 +908,156 @@ function ResponsiveSection({ node, ids, bp }: { node: StudioNode; ids: string[];
           )}
         </div>
       ) : null}
+    </Section>
+  );
+}
+
+/** Advanced: raw HTML attributes and custom CSS variables on a single element. */
+function AdvancedSection({ node }: { node: StudioNode }) {
+  const t = useStudioT();
+  const commit = useStudioStore.getState().commit;
+  const [attrDraft, setAttrDraft] = React.useState({ name: "", value: "" });
+  const [varDraft, setVarDraft] = React.useState({ name: "", value: "" });
+  const [attrKey, setAttrKey] = React.useState(0);
+  const [varKey, setVarKey] = React.useState(0);
+
+  const addAttr = () => {
+    const name = attrDraft.name.trim().toLowerCase();
+    if (!name) return;
+    const next = sanitizeAttributes({ ...node.attributes, [name]: attrDraft.value.trim() });
+    if (!next[name]) return; // rejected by the validator
+    commit((d) => updateNode(d, node.id, { attributes: next }));
+    setAttrDraft({ name: "", value: "" });
+    setAttrKey((k) => k + 1);
+  };
+  const addVar = () => {
+    const name = varDraft.name.trim().toLowerCase();
+    if (!name.startsWith("--")) return;
+    const next = sanitizeCssVars({ ...node.cssVars, [name]: varDraft.value.trim() });
+    if (!next[name]) return;
+    commit((d) => updateNode(d, node.id, { cssVars: next }));
+    setVarDraft({ name: "", value: "" });
+    setVarKey((k) => k + 1);
+  };
+
+  const attrEntries = Object.entries(node.attributes ?? {});
+  const varEntries = Object.entries(node.cssVars ?? {});
+  const iconBtn =
+    "grid size-7 shrink-0 place-items-center rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)]/50 hover:text-[var(--primary)] disabled:opacity-40";
+
+  return (
+    <Section title={t("studio.sec.advanced")} defaultOpen={false} right={<Wrench className="size-3.5 text-[var(--muted-foreground)]" />}>
+      <p className="px-0.5 text-[11px] leading-snug text-[var(--muted-foreground)]">{t("studio.attrHint")}</p>
+      {attrEntries.map(([key, value]) => (
+        <Row key={key} label={key}>
+          <div className="flex items-center gap-1.5">
+            <TextInput
+              value={value}
+              onCommit={(v) =>
+                commit((d) =>
+                  updateNode(d, node.id, {
+                    attributes: sanitizeAttributes(v.trim() ? { ...node.attributes, [key]: v } : Object.fromEntries(attrEntries.filter(([k]) => k !== key))),
+                  }),
+                )
+              }
+              ariaLabel={key}
+            />
+            <button
+              type="button"
+              aria-label={`${t("studio.field.remove")}: ${key}`}
+              title={t("studio.field.remove")}
+              onClick={() => commit((d) => updateNode(d, node.id, { attributes: Object.fromEntries(attrEntries.filter(([k]) => k !== key)) }))}
+              className={cn(iconBtn, "hover:text-[var(--destructive)]")}
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          </div>
+        </Row>
+      ))}
+      <div className="flex items-center gap-1.5">
+        <TextInput
+          key={`attr-name-${attrKey}`}
+          value={attrDraft.name}
+          live
+          onCommit={(v) => setAttrDraft((prev) => ({ ...prev, name: v }))}
+          placeholder={t("studio.attrName")}
+          ariaLabel={t("studio.attrName")}
+        />
+        <TextInput
+          key={`attr-value-${attrKey}`}
+          value={attrDraft.value}
+          live
+          onCommit={(v) => setAttrDraft((prev) => ({ ...prev, value: v }))}
+          placeholder="value"
+          ariaLabel="value"
+        />
+        <button
+          type="button"
+          aria-label={t("studio.attrAdd")}
+          title={t("studio.attrAdd")}
+          onClick={addAttr}
+          disabled={!attrDraft.name.trim()}
+          className={iconBtn}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </div>
+
+      <p className="px-0.5 pt-1 text-[11px] leading-snug text-[var(--muted-foreground)]">{t("studio.cssVarsHint")}</p>
+      {varEntries.map(([key, value]) => (
+        <Row key={key} label={key}>
+          <div className="flex items-center gap-1.5">
+            <TextInput
+              value={value}
+              onCommit={(v) =>
+                commit((d) =>
+                  updateNode(d, node.id, {
+                    cssVars: sanitizeCssVars(v.trim() ? { ...node.cssVars, [key]: v } : Object.fromEntries(varEntries.filter(([k]) => k !== key))),
+                  }),
+                )
+              }
+              ariaLabel={key}
+            />
+            <button
+              type="button"
+              aria-label={`${t("studio.field.remove")}: ${key}`}
+              title={t("studio.field.remove")}
+              onClick={() => commit((d) => updateNode(d, node.id, { cssVars: Object.fromEntries(varEntries.filter(([k]) => k !== key)) }))}
+              className={cn(iconBtn, "hover:text-[var(--destructive)]")}
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          </div>
+        </Row>
+      ))}
+      <div className="flex items-center gap-1.5">
+        <TextInput
+          key={`var-name-${varKey}`}
+          value={varDraft.name}
+          live
+          onCommit={(v) => setVarDraft((prev) => ({ ...prev, name: v }))}
+          placeholder="--brand-color"
+          ariaLabel={t("studio.cssVarName")}
+        />
+        <TextInput
+          key={`var-value-${varKey}`}
+          value={varDraft.value}
+          live
+          onCommit={(v) => setVarDraft((prev) => ({ ...prev, value: v }))}
+          placeholder="#5a45f2"
+          ariaLabel="value"
+        />
+        <button
+          type="button"
+          aria-label={t("studio.cssVarsAdd")}
+          title={t("studio.cssVarsAdd")}
+          onClick={addVar}
+          disabled={!varDraft.name.trim().startsWith("--")}
+          className={iconBtn}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </div>
     </Section>
   );
 }

@@ -76,6 +76,8 @@ export interface StudioNode {
   attributes?: Record<string, string>;
   /** Extra CSS classes added on export (validated). */
   classes?: string[];
+  /** Custom CSS variables applied on the node (validated, --name keys only). */
+  cssVars?: Record<string, string>;
 }
 
 export interface DocumentSettings {
@@ -111,7 +113,7 @@ export interface ImportedComponentFile {
 
 export interface ImportedComponentAsset {
   id: string;
-  source: "harnex-native" | "21st.dev" | "shadcn-url" | "svgl" | "manual";
+  source: "harnex-native" | "shadcn-url" | "svgl" | "manual";
   ref: string;
   name: string;
   description?: string;
@@ -153,5 +155,6 @@ export interface NodeSpec {
   responsiveHidden?: ResponsiveHidden;
   attributes?: Record<string, string>;
   classes?: string[];
+  cssVars?: Record<string, string>;
   children?: NodeSpec[];
 }

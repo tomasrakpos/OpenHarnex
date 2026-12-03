@@ -1,7 +1,7 @@
 // Floating canvas bar (bottom-center): breakpoint switcher + zoom + quick tool controls.
 // Always visible — on phones it also carries undo/redo, which the compact header hides.
 
-import { Hand, Magnet, Maximize, Minus, Monitor, MousePointer, MousePointer2, Move, Plus, Redo2, Scan, Smartphone, Tablet, Undo2 } from "lucide-react";
+import { Hand, Magnet, Maximize, Minus, Monitor, MousePointer2, Move, Plus, Redo2, Scan, Smartphone, Tablet, Undo2 } from "lucide-react";
 import * as React from "react";
 import { GlassButton } from "@/components/ui/glass-button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -56,8 +56,6 @@ export function ViewportBar({ onFit }: { onFit: () => void }) {
   const zoom = useStudioStore((s) => s.zoom);
   const autoFit = useStudioStore((s) => s.autoFit);
   const canvasTool = useStudioStore((s) => s.canvasTool);
-  const interactiveCanvas = useStudioStore((s) => s.interactiveCanvas);
-  const has21stNodes = useStudioStore((s) => Object.values(s.doc.nodes).some((n) => n.type === "component-21st" && !n.hidden));
   const snapGrid = useStudioStore((s) => s.snapGrid);
   const showOutlines = useStudioStore((s) => s.showOutlines);
   const canUndo = useStudioStore((s) => s.past.length > 0 && !s.aiDraft);
@@ -163,21 +161,6 @@ export function ViewportBar({ onFit }: { onFit: () => void }) {
       >
         <Maximize className="size-3.5" />
       </GlassButton>
-      {has21stNodes ? (
-        <>
-          <Sep />
-          <GlassButton
-            variant="pill"
-            size="xs"
-            active={interactiveCanvas}
-            onClick={() => s.setInteractiveCanvas(!interactiveCanvas)}
-            title="Toggle live interaction with 21st.dev components on the canvas"
-          >
-            <MousePointer className="size-3" />
-            <span>{interactiveCanvas ? "Interactive" : "Edit"}</span>
-          </GlassButton>
-        </>
-      ) : null}
     </div>
   );
 }
