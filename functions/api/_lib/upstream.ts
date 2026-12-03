@@ -337,7 +337,7 @@ export interface NormalizedJson {
     };
     finish_reason?: string;
   }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: { prompt_tokens?: number; completion_tokens?: number; cached_tokens?: number };
 }
 
 function safeParseToolArgs(raw: unknown): Record<string, unknown> {
@@ -378,7 +378,9 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
         });
       }
     }
-    const usage = root.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+    const usage = root.usage as
+      | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }
+      | undefined;
     return {
       choices: [
         {
@@ -389,7 +391,13 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
           finish_reason: typeof root.stop_reason === "string" ? root.stop_reason : undefined,
         },
       ],
-      usage: { prompt_tokens: usage?.input_tokens, completion_tokens: usage?.output_tokens },
+      usage: {
+        prompt_tokens: usage?.input_tokens,
+        completion_tokens: usage?.output_tokens,
+        ...(typeof usage?.cache_read_input_tokens === "number"
+          ? { cached_tokens: usage.cache_read_input_tokens }
+          : {}),
+      },
     };
   }
   if (format === "gemini") {
@@ -417,7 +425,7 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
       }
     }
     const usage = root.usageMetadata as
-      | { promptTokenCount?: number; candidatesTokenCount?: number }
+      | { promptTokenCount?: number; candidatesTokenCount?: number; cachedContentTokenCount?: number }
       | undefined;
     return {
       choices: [
@@ -429,7 +437,13 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
           finish_reason: first.finishReason,
         },
       ],
-      usage: { prompt_tokens: usage?.promptTokenCount, completion_tokens: usage?.candidatesTokenCount },
+      usage: {
+        prompt_tokens: usage?.promptTokenCount,
+        completion_tokens: usage?.candidatesTokenCount,
+        ...(typeof usage?.cachedContentTokenCount === "number"
+          ? { cached_tokens: usage.cachedContentTokenCount }
+          : {}),
+      },
     };
   }
   const choices = Array.isArray(root.choices) ? root.choices : [];
@@ -455,7 +469,8 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
       }
     }
   }
-  const usage = root.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+  const usage = root.usage as OpenAICompatibleUsage | undefined;
+  const cached = cachedTokensFromUsage(usage);
   return {
     choices: [
       {
@@ -466,13 +481,24 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
         finish_reason: first.finish_reason,
       },
     ],
-    usage: { prompt_tokens: usage?.prompt_tokens, completion_tokens: usage?.completion_tokens },
+    usage: {
+      prompt_tokens: usage?.prompt_tokens,
+      completion_tokens: usage?.completion_tokens,
+      ...(cached !== undefined ? { cached_tokens: cached } : {}),
+    },
   };
 }
 
 export interface StreamStats {
   promptTokens?: number;
   completionTokens?: number;
+  /**
+   * Prompt tokens the provider served from cache. Billed at 10% of the input
+   * rate, so it must be harvested wherever the upstream reports it:
+   * OpenAI `prompt_tokens_details.cached_tokens`,
+   * Anthropic `cache_read_input_tokens`, OpenRouter `cache_read_input_tokens`.
+   */
+  cachedTokens?: number;
   textChars: number;
   streamError?: string;
   interrupted?: boolean;
@@ -483,6 +509,27 @@ const SECRET_TOKEN_RE =
 
 export function scrubSecretText(text: string): string {
   return text.replace(SECRET_TOKEN_RE, "[redacted]");
+}
+
+interface OpenAICompatibleUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  cache_read_input_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  cache_creation_input_tokens?: number;
+}
+
+/**
+ * Reads cached-prompt accounting out of any OpenAI-compatible usage object.
+ * Cached prompt tokens are cheaper to serve, so they are billed at a fraction of
+ * the input rate; a provider that reports them must never be billed at full price.
+ */
+function cachedTokensFromUsage(usage: OpenAICompatibleUsage | undefined): number | undefined {
+  if (!usage) return undefined;
+  for (const value of [usage.cache_read_input_tokens, usage.prompt_tokens_details?.cached_tokens]) {
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  }
+  return undefined;
 }
 
 function extractStreamErrorMessage(parsed: Record<string, unknown>): string | null {
@@ -536,9 +583,14 @@ export function normalizeStream(
     if (format === "anthropic") {
       const type = parsed.type;
       if (type === "message_start") {
-        const message = parsed.message as { usage?: { input_tokens?: number } } | undefined;
+        const message = parsed.message as
+          | { usage?: { input_tokens?: number; cache_read_input_tokens?: number } }
+          | undefined;
         if (typeof message?.usage?.input_tokens === "number") {
           stats.promptTokens = message.usage.input_tokens;
+        }
+        if (typeof message?.usage?.cache_read_input_tokens === "number") {
+          stats.cachedTokens = message.usage.cache_read_input_tokens;
         }
       } else if (type === "content_block_delta") {
         const delta = parsed.delta as { type?: string; text?: string; thinking?: string } | undefined;
@@ -549,10 +601,15 @@ export function normalizeStream(
           emit(controller, { choices: [{ delta: { reasoning_content: delta.thinking } }] });
         }
       } else if (type === "message_delta") {
-        const usage = parsed.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+        const usage = parsed.usage as
+          | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }
+          | undefined;
         if (usage) {
           if (typeof usage.input_tokens === "number") stats.promptTokens = usage.input_tokens;
           if (typeof usage.output_tokens === "number") stats.completionTokens = usage.output_tokens;
+          if (typeof usage.cache_read_input_tokens === "number") {
+            stats.cachedTokens = usage.cache_read_input_tokens;
+          }
         }
         const delta = parsed.delta as { stop_reason?: string } | undefined;
         emit(controller, { choices: [{ delta: {}, finish_reason: delta?.stop_reason ?? "stop" }] });
@@ -585,20 +642,29 @@ export function normalizeStream(
           ],
         });
       }
-      const usage = parsed.usageMetadata as { promptTokenCount?: number; candidatesTokenCount?: number } | undefined;
+      const usage = parsed.usageMetadata as
+        | { promptTokenCount?: number; candidatesTokenCount?: number; cachedContentTokenCount?: number }
+        | undefined;
       if (usage) {
         stats.promptTokens = usage.promptTokenCount;
         stats.completionTokens = usage.candidatesTokenCount;
+        if (typeof usage.cachedContentTokenCount === "number") stats.cachedTokens = usage.cachedContentTokenCount;
       }
       if (first.finishReason) emit(controller, { choices: [{ delta: {}, finish_reason: first.finishReason }] });
       return;
     }
 
     // OpenAI and custom OpenAI-compatible streams: scavenge usage and counts.
-    const usage = parsed.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+    const usage = parsed.usage as OpenAICompatibleUsage | undefined;
     if (usage) {
-      stats.promptTokens = usage.prompt_tokens;
-      stats.completionTokens = usage.completion_tokens;
+      if (typeof usage.prompt_tokens === "number" && usage.prompt_tokens > 0) {
+        stats.promptTokens = usage.prompt_tokens;
+      }
+      if (typeof usage.completion_tokens === "number" && usage.completion_tokens > 0) {
+        stats.completionTokens = usage.completion_tokens;
+      }
+      const cached = cachedTokensFromUsage(usage);
+      if (cached !== undefined) stats.cachedTokens = cached;
     }
     const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
     const delta = (choices[0] as { delta?: { content?: unknown; reasoning_content?: unknown } } | undefined)?.delta;
@@ -666,10 +732,24 @@ export function normalizeStream(
  * That lets server-side credit settlement charge only for tokens produced so far
  * and immediately release the remaining reservation.
  */
+/**
+ * What `onDone` may return: the settled billing result. `pipeNormalizedStream`
+ * forwards it to the client in one terminal SSE event after the reply finished,
+ * so the UI can show the exact charge ("−0.12") without a second round trip.
+ */
+export interface StreamSettlement {
+  /** Credits actually charged for this stream (0 when released). */
+  charged?: number;
+  /** Remaining balance after settlement, when known. */
+  balance?: number | null;
+  /** "site" when credits were used, "byok" when the user's own key paid. */
+  billingSource?: "site" | "byok";
+}
+
 export function pipeNormalizedStream(
   format: ApiFormat,
   upstream: ReadableStream<Uint8Array>,
-  onDone: (stats: StreamStats) => void | Promise<void>,
+  onDone: (stats: StreamStats) => void | Promise<void | StreamSettlement | null>,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -678,11 +758,36 @@ export function pipeNormalizedStream(
   let settled = false;
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
+  let settlement: StreamSettlement | null = null;
+  let settlementEmitted = false;
+
   const finalize = async (interrupted: boolean) => {
     if (settled) return;
     settled = true;
     if (interrupted) stats.interrupted = true;
-    await onDone({ ...stats });
+    const result = await onDone({ ...stats });
+    if (result && typeof result === "object") settlement = result;
+  };
+
+  /**
+   * Terminal `event: billing` frame. OpenAI-shaped clients ignore an unknown
+   * event name, and the charge travels *after* the reply is complete, so it can
+   * never be mistaken for reply content.
+   */
+  const maybeEmitSettlement = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (settlementEmitted || !settlement) return;
+    settlementEmitted = true;
+    // Named SSE event *after* `data: [DONE]`: OpenAI-shaped consumers stop at
+    // [DONE] and never mistake the charge for reply content, while the browser
+    // client listens for `event: billing` explicitly.
+    const payload = JSON.stringify({
+      billing: {
+        charged: settlement.charged ?? 0,
+        balance: settlement.balance ?? null,
+        source: settlement.billingSource ?? "site",
+      },
+    });
+    controller.enqueue(encoder.encode(`event: billing\ndata: ${payload}\n\n`));
   };
 
   const emit = (controller: ReadableStreamDefaultController<Uint8Array>, value: unknown) => {
@@ -710,9 +815,14 @@ export function pipeNormalizedStream(
     if (format === "anthropic") {
       const type = parsed.type;
       if (type === "message_start") {
-        const message = parsed.message as { usage?: { input_tokens?: number } } | undefined;
+        const message = parsed.message as
+          | { usage?: { input_tokens?: number; cache_read_input_tokens?: number } }
+          | undefined;
         if (typeof message?.usage?.input_tokens === "number") {
           stats.promptTokens = message.usage.input_tokens;
+        }
+        if (typeof message?.usage?.cache_read_input_tokens === "number") {
+          stats.cachedTokens = message.usage.cache_read_input_tokens;
         }
       } else if (type === "content_block_delta") {
         const delta = parsed.delta as { type?: string; text?: string; thinking?: string } | undefined;
@@ -724,10 +834,15 @@ export function pipeNormalizedStream(
           emit(controller, { choices: [{ delta: { reasoning_content: delta.thinking } }] });
         }
       } else if (type === "message_delta") {
-        const usage = parsed.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+        const usage = parsed.usage as
+          | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }
+          | undefined;
         if (usage) {
           if (typeof usage.input_tokens === "number") stats.promptTokens = usage.input_tokens;
           if (typeof usage.output_tokens === "number") stats.completionTokens = usage.output_tokens;
+          if (typeof usage.cache_read_input_tokens === "number") {
+            stats.cachedTokens = usage.cache_read_input_tokens;
+          }
         }
         const delta = parsed.delta as { stop_reason?: string } | undefined;
         emit(controller, { choices: [{ delta: {}, finish_reason: delta?.stop_reason ?? "stop" }] });
@@ -761,19 +876,28 @@ export function pipeNormalizedStream(
           ],
         });
       }
-      const usage = parsed.usageMetadata as { promptTokenCount?: number; candidatesTokenCount?: number } | undefined;
+      const usage = parsed.usageMetadata as
+        | { promptTokenCount?: number; candidatesTokenCount?: number; cachedContentTokenCount?: number }
+        | undefined;
       if (usage) {
         stats.promptTokens = usage.promptTokenCount;
         stats.completionTokens = usage.candidatesTokenCount;
+        if (typeof usage.cachedContentTokenCount === "number") stats.cachedTokens = usage.cachedContentTokenCount;
       }
       if (first.finishReason) emit(controller, { choices: [{ delta: {}, finish_reason: first.finishReason }] });
       return;
     }
 
-    const usage = parsed.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+    const usage = parsed.usage as OpenAICompatibleUsage | undefined;
     if (usage) {
-      stats.promptTokens = usage.prompt_tokens;
-      stats.completionTokens = usage.completion_tokens;
+      if (typeof usage.prompt_tokens === "number" && usage.prompt_tokens > 0) {
+        stats.promptTokens = usage.prompt_tokens;
+      }
+      if (typeof usage.completion_tokens === "number" && usage.completion_tokens > 0) {
+        stats.completionTokens = usage.completion_tokens;
+      }
+      const cached = cachedTokensFromUsage(usage);
+      if (cached !== undefined) stats.cachedTokens = cached;
     }
     const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
     const delta = (choices[0] as { delta?: { content?: unknown; reasoning_content?: unknown } } | undefined)?.delta;
@@ -824,6 +948,7 @@ export function pipeNormalizedStream(
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           }
           await finalize(Boolean(stats.streamError));
+          maybeEmitSettlement(controller);
           controller.close();
           return;
         }
@@ -851,6 +976,8 @@ export function pipeNormalizedStream(
       } catch {
         // Ignore upstream cancel errors.
       }
+      // `cancel` has no controller: the consumer is gone, so the settlement is
+      // recorded on the server (ledger/usage) and simply not delivered.
       await finalize(true);
     },
   });

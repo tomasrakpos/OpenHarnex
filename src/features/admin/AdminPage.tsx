@@ -13,8 +13,11 @@ import {
   Eye,
   EyeOff,
   FlaskConical,
+  Gauge,
   Globe,
+  History,
   KeyRound,
+  Layers,
   Loader2,
   MessageSquare,
   Plus,
@@ -55,7 +58,7 @@ import { cn } from "@/lib/utils";
 import { useCatalogStore } from "@/stores/catalog";
 import { useRoutersStore } from "@/stores/routers";
 
-type Tab = "providers" | "users" | "usage" | "settings";
+type Tab = "providers" | "users" | "credits" | "usage" | "settings";
 
 interface AdminKey {
   id: string;
@@ -130,6 +133,8 @@ interface AdminUser {
   monthly_token_limit: number | null;
   created_at: string;
   last_seen_at: string;
+  /** Mirrors user_credits.balance (migration 0015). */
+  credits?: number;
   online?: boolean;
   offlineDays?: number | null;
   totalTokens: number;
@@ -234,6 +239,7 @@ export function AdminPage({ initialDiagnostics }: { initialDiagnostics?: AdminDi
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "providers", label: t("admin.tabProviders"), icon: <Server className="size-3.5" /> },
     { id: "users", label: t("admin.tabUsers"), icon: <Users className="size-3.5" /> },
+    { id: "credits", label: t("admin.tabCredits"), icon: <Coins className="size-3.5" /> },
     { id: "usage", label: t("admin.tabUsage"), icon: <BarChart3 className="size-3.5" /> },
     { id: "settings", label: t("admin.tabSettings"), icon: <Settings2 className="size-3.5" /> },
   ];
@@ -295,6 +301,7 @@ export function AdminPage({ initialDiagnostics }: { initialDiagnostics?: AdminDi
 
       {tab === "providers" ? <ProvidersTab /> : null}
       {tab === "users" ? <UsersTab /> : null}
+      {tab === "credits" ? <CreditsTab /> : null}
       {tab === "usage" ? <UsageTab /> : null}
       {tab === "settings" ? <SettingsTab /> : null}
     </div>
@@ -2473,6 +2480,499 @@ function UsageTab() {
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                   */
 /* -------------------------------------------------------------------------- */
+
+/* -------------------------------------------------------------------------- */
+/* Credits                                                                    */
+/* -------------------------------------------------------------------------- */
+
+interface AdminCreditUser {
+  id: string;
+  email: string;
+  credits?: number;
+}
+
+interface CreditOverview {
+  settings: {
+    credit_input_rate?: number;
+    credit_output_rate?: number;
+    min_credits_per_request?: number;
+    max_credits_per_request?: number;
+  } | null;
+  recentAdjustments: {
+    id: string;
+    userId: string;
+    email: string | null;
+    delta: number;
+    reason: string;
+    createdAt: string;
+  }[];
+  drift: { userId: string; email: string | null; profileCredits: number; ledgerBalance: number; delta: number }[];
+}
+
+type CreditMode = "add" | "deduct" | "set";
+
+function CreditsTab() {
+  const t = useAdminT();
+  const [overview, setOverview] = React.useState<CreditOverview | null>(null);
+  const [users, setUsers] = React.useState<AdminCreditUser[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [search, setSearch] = React.useState("");
+  const [target, setTarget] = React.useState<AdminCreditUser | null>(null);
+  const [mode, setMode] = React.useState<CreditMode>("add");
+  const [amount, setAmount] = React.useState("1");
+  const [reason, setReason] = React.useState("");
+  const [confirming, setConfirming] = React.useState<{ from: number; to: number } | null>(null);
+  const [applying, setApplying] = React.useState(false);
+
+  const [bulkMode, setBulkMode] = React.useState<"reset_all" | "top_up_below">("reset_all");
+  const [bulkAmount, setBulkAmount] = React.useState("5");
+  const [bulkReason, setBulkReason] = React.useState("");
+  const [bulkConfirm, setBulkConfirm] = React.useState("");
+  const [bulkPreview, setBulkPreview] = React.useState<{ affected: number; total: number; delta: number } | null>(null);
+  const [bulkRunning, setBulkRunning] = React.useState(false);
+  const [batchId, setBatchId] = React.useState(() => `batch-${Date.now()}`);
+
+  const load = React.useCallback(async () => {
+    try {
+      const [ov, list] = await Promise.all([
+        apiFetch<CreditOverview>("/api/admin/credits/overview"),
+        apiFetch<{ users: AdminUser[] }>("/api/admin/users"),
+      ]);
+      setOverview(ov);
+      setUsers(
+        (list.users ?? []).map((user) => ({
+          id: user.id,
+          email: user.email,
+          credits: typeof user.credits === "number" ? user.credits : undefined,
+        })),
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("error.generic"));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return users.slice(0, 8);
+    return users.filter((user) => user.email.toLowerCase().includes(q) || user.id === q).slice(0, 8);
+  }, [users, search]);
+
+  const requested = Number(amount);
+  const projected = target
+    ? mode === "set"
+      ? requested
+      : mode === "add"
+        ? (target.credits ?? 0) + requested
+        : Math.max(0, (target.credits ?? 0) - requested)
+    : 0;
+
+  const format = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
+
+  const askConfirm = () => {
+    if (!target) {
+      toast.error(t("admin.creditPickUser"));
+      return;
+    }
+    if (!Number.isFinite(requested) || (mode === "set" ? requested < 0 : requested <= 0)) {
+      toast.error(t("admin.creditAmount"));
+      return;
+    }
+    if (reason.trim().length < 3) {
+      toast.error(t("admin.creditReason"));
+      return;
+    }
+    setConfirming({ from: target.credits ?? 0, to: projected });
+  };
+
+  const apply = async () => {
+    if (!target) return;
+    setApplying(true);
+    try {
+      const result = await apiFetch<{ oldBalance: number; newBalance: number }>("/api/admin/credits/adjust", {
+        method: "POST",
+        body: {
+          userId: target.id,
+          mode,
+          amount: requested,
+          reason: reason.trim(),
+          requestId: `adjust-${Date.now()}`,
+        },
+      });
+      toast.success(
+        t("admin.creditApplied", { from: format(result.oldBalance), to: format(result.newBalance) }),
+      );
+      setConfirming(null);
+      setReason("");
+      setTarget({ ...target, credits: result.newBalance });
+      void load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("error.generic"));
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const previewBulk = async () => {
+    const value = Number(bulkAmount);
+    if (!Number.isFinite(value) || value < 0) {
+      toast.error(t("admin.creditBulkTarget"));
+      return;
+    }
+    try {
+      const data = await apiFetch<{ affected: number; totalUsers: number; totalDelta: number }>(
+        "/api/admin/credits/bulk",
+        {
+          method: "POST",
+          body: {
+            mode: bulkMode,
+            amount: value,
+            reason: bulkReason.trim() || `bulk ${bulkMode} preview`,
+            batchId,
+            dryRun: true,
+          },
+        },
+      );
+      setBulkPreview({ affected: data.affected, total: data.totalUsers, delta: data.totalDelta });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("error.generic"));
+    }
+  };
+
+  const runBulk = async () => {
+    const value = Number(bulkAmount);
+    if (bulkConfirm.trim().toUpperCase() !== "RESET" || bulkReason.trim().length < 3) {
+      toast.error(t("admin.creditBulkConfirm"));
+      return;
+    }
+    setBulkRunning(true);
+    try {
+      const data = await apiFetch<{ affected: number }>("/api/admin/credits/bulk", {
+        method: "POST",
+        body: {
+          mode: bulkMode,
+          amount: value,
+          reason: bulkReason.trim(),
+          batchId,
+          confirm: "RESET",
+        },
+      });
+      toast.success(t("admin.creditBulkDone", { count: data.affected }));
+      setBulkConfirm("");
+      setBulkPreview(null);
+      setBatchId(`batch-${Date.now()}`);
+      void load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("error.generic"));
+    } finally {
+      setBulkRunning(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 text-[12px] text-[var(--muted-foreground)]">
+        <Loader2 className="size-4 animate-spin" />
+        {t("common.loading")}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {overview && overview.drift.length > 0 ? (
+        <p className={cn(CARD, "p-3 text-[12px] text-[var(--warning)]")}>
+          {t("admin.creditDriftRows", { count: overview.drift.length })}
+        </p>
+      ) : (
+        <p className="text-[11.5px] text-[var(--muted-foreground)]">{t("admin.creditDriftOk")}</p>
+      )}
+
+      <section className={cn(CARD, "flex flex-col gap-3 p-4")}>
+        <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+          <Coins className="size-4 text-[var(--primary)]" />
+          {t("admin.creditFindUser")}
+        </h2>
+        <Input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={t("admin.creditSearchPlaceholder")}
+          aria-label={t("admin.creditFindUser")}
+        />
+        <div className="flex flex-wrap gap-1.5">
+          {filtered.map((user) => (
+            <button
+              key={user.id}
+              type="button"
+              onClick={() => setTarget(user)}
+              className={cn(
+                "rounded-[8px] border px-2 py-1 text-[11.5px] transition-colors",
+                target?.id === user.id
+                  ? "border-[var(--primary)] bg-[var(--primary-soft)] text-foreground"
+                  : "border-[var(--border)] text-[var(--muted-foreground)] hover:text-foreground",
+              )}
+            >
+              {user.email}
+              {typeof user.credits === "number" ? ` · ${format(user.credits)}` : ""}
+            </button>
+          ))}
+        </div>
+
+        {target ? (
+          <>
+            <p className="text-[11.5px] text-[var(--muted-foreground)]">
+              {t("admin.creditCurrently", { balance: format(target.credits ?? 0) })}
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="credit-mode">{t("admin.creditMode")}</Label>
+                <select
+                  id="credit-mode"
+                  value={mode}
+                  onChange={(event) => setMode(event.target.value as CreditMode)}
+                  className="h-9 rounded-[9px] border border-[var(--border)] bg-[var(--surface-1)] px-2 text-[12.5px]"
+                >
+                  <option value="add">{t("admin.creditModeAdd")}</option>
+                  <option value="deduct">{t("admin.creditModeDeduct")}</option>
+                  <option value="set">{t("admin.creditModeSet")}</option>
+                </select>
+              </div>
+              <div className="flex w-[110px] flex-col gap-1">
+                <Label htmlFor="credit-amount">{t("admin.creditAmount")}</Label>
+                <Input
+                  id="credit-amount"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ""))}
+                />
+              </div>
+              <div className="flex min-w-[220px] flex-1 flex-col gap-1">
+                <Label htmlFor="credit-reason">{t("admin.creditReason")}</Label>
+                <Input
+                  id="credit-reason"
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder={t("admin.creditReasonPlaceholder")}
+                />
+              </div>
+              <Button size="sm" onClick={askConfirm}>
+                {t("admin.creditApply")}
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </section>
+
+      {confirming && target ? (
+        <section
+          className={cn(CARD, "flex flex-col gap-3 border-[var(--warning)]/40 p-4")}
+          role="dialog"
+          aria-label={t("admin.creditConfirmTitle")}
+        >
+          <h3 className="text-[13px] font-semibold">{t("admin.creditConfirmTitle")}</h3>
+          <p className="text-[12px] text-[var(--muted-foreground)]">
+            {t("admin.creditConfirmBody", {
+              email: target.email,
+              from: format(confirming.from),
+              to: format(confirming.to),
+            })}
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => void apply()} disabled={applying}>
+              {applying ? <Loader2 className="size-4 animate-spin" /> : null}
+              {t("common.confirm")}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setConfirming(null)} disabled={applying}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      <section className={cn(CARD, "flex flex-col gap-3 p-4")}>
+        <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+          <Layers className="size-4 text-[var(--primary)]" />
+          {t("admin.creditBulk")}
+        </h2>
+        <p className="text-[11.5px] text-[var(--muted-foreground)]">{t("admin.creditBulkHint")}</p>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="bulk-mode">{t("admin.creditMode")}</Label>
+            <select
+              id="bulk-mode"
+              value={bulkMode}
+              onChange={(event) => {
+                setBulkMode(event.target.value as "reset_all" | "top_up_below");
+                setBulkPreview(null);
+              }}
+              className="h-9 rounded-[9px] border border-[var(--border)] bg-[var(--surface-1)] px-2 text-[12.5px]"
+            >
+              <option value="reset_all">{t("admin.creditBulkReset")}</option>
+              <option value="top_up_below">{t("admin.creditBulkTopUp")}</option>
+            </select>
+          </div>
+          <div className="flex w-[110px] flex-col gap-1">
+            <Label htmlFor="bulk-amount">{t("admin.creditBulkTarget")}</Label>
+            <Input
+              id="bulk-amount"
+              inputMode="decimal"
+              value={bulkAmount}
+              onChange={(event) => {
+                setBulkAmount(event.target.value.replace(/[^\d.]/g, ""));
+                setBulkPreview(null);
+              }}
+            />
+          </div>
+          <div className="flex min-w-[220px] flex-1 flex-col gap-1">
+            <Label htmlFor="bulk-reason">{t("admin.creditReason")}</Label>
+            <Input
+              id="bulk-reason"
+              value={bulkReason}
+              onChange={(event) => setBulkReason(event.target.value)}
+              placeholder={t("admin.creditReasonPlaceholder")}
+            />
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => void previewBulk()}>
+            {t("admin.creditBulkPreview")}
+          </Button>
+        </div>
+        {bulkPreview ? (
+          <p className="text-[12px]">
+            {t("admin.creditBulkPreviewResult", {
+              count: bulkPreview.affected,
+              total: bulkPreview.total,
+              delta: format(bulkPreview.delta),
+            })}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="flex min-w-[220px] flex-1 flex-col gap-1">
+            <Label htmlFor="bulk-confirm">{t("admin.creditBulkConfirm")}</Label>
+            <Input
+              id="bulk-confirm"
+              value={bulkConfirm}
+              onChange={(event) => setBulkConfirm(event.target.value)}
+              placeholder="RESET"
+            />
+          </div>
+          <Button
+            size="sm"
+            onClick={() => void runBulk()}
+            disabled={bulkRunning || bulkConfirm.trim().toUpperCase() !== "RESET"}
+          >
+            {bulkRunning ? <Loader2 className="size-4 animate-spin" /> : null}
+            {t("admin.creditBulkRun")}
+          </Button>
+        </div>
+      </section>
+
+      <section className={cn(CARD, "flex flex-col gap-2 p-4")}>
+        <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+          <History className="size-4 text-[var(--primary)]" />
+          {t("admin.creditRecent")}
+        </h2>
+        {overview && overview.recentAdjustments.length > 0 ? (
+          <ul className="flex flex-col gap-1 text-[11.5px]">
+            {overview.recentAdjustments.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-center gap-2">
+                <span className={row.delta >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"}>
+                  {row.delta >= 0 ? "+" : ""}
+                  {format(row.delta)}
+                </span>
+                <span className="text-[var(--muted-foreground)]">{row.email ?? row.userId}</span>
+                <span className="text-[var(--faint)]">{row.reason}</span>
+                <span className="ml-auto text-[var(--faint)]">{dateTimeLabel(row.createdAt)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[11.5px] text-[var(--muted-foreground)]">{t("admin.creditRecentEmpty")}</p>
+        )}
+      </section>
+
+      <CreditRatesCard settings={overview?.settings ?? null} onSaved={() => void load()} />
+    </div>
+  );
+}
+
+function CreditRatesCard({
+  settings,
+  onSaved,
+}: {
+  settings: CreditOverview["settings"];
+  onSaved: () => void;
+}) {
+  const t = useAdminT();
+  const [input, setInput] = React.useState(String(settings?.credit_input_rate ?? 0.01));
+  const [output, setOutput] = React.useState(String(settings?.credit_output_rate ?? 0.2));
+  const [min, setMin] = React.useState(String(settings?.min_credits_per_request ?? 0.01));
+  const [max, setMax] = React.useState(String(settings?.max_credits_per_request ?? 2));
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    setInput(String(settings?.credit_input_rate ?? 0.01));
+    setOutput(String(settings?.credit_output_rate ?? 0.2));
+    setMin(String(settings?.min_credits_per_request ?? 0.01));
+    setMax(String(settings?.max_credits_per_request ?? 2));
+  }, [settings]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await apiFetch("/api/admin/settings", {
+        method: "PATCH",
+        body: {
+          creditInputRate: Number(input),
+          creditOutputRate: Number(output),
+          minCreditsPerRequest: Number(min),
+          maxCreditsPerRequest: Number(max),
+        },
+      });
+      toast.success(t("admin.creditRatesSaved"));
+      onSaved();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("error.generic"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className={cn(CARD, "flex flex-col gap-3 p-4")}>
+      <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+        <Gauge className="size-4 text-[var(--primary)]" />
+        {t("admin.creditRates")}
+      </h2>
+      <div className="flex flex-wrap gap-3">
+        {[
+          { id: "rate-input", label: t("admin.creditInputRate"), value: input, set: setInput },
+          { id: "rate-output", label: t("admin.creditOutputRate"), value: output, set: setOutput },
+          { id: "rate-min", label: t("admin.creditMinPerRequest"), value: min, set: setMin },
+          { id: "rate-max", label: t("admin.creditMaxPerRequest"), value: max, set: setMax },
+        ].map((field) => (
+          <div key={field.id} className="flex w-[130px] flex-col gap-1">
+            <Label htmlFor={field.id}>{field.label}</Label>
+            <Input
+              id={field.id}
+              inputMode="decimal"
+              value={field.value}
+              onChange={(event) => field.set(event.target.value.replace(/[^\d.]/g, ""))}
+            />
+          </div>
+        ))}
+      </div>
+      <Button size="sm" className="self-start" onClick={() => void save()} disabled={saving}>
+        {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+        {t("common.save")}
+      </Button>
+    </section>
+  );
+}
 
 function SettingsTab() {
   const t = useAdminT();

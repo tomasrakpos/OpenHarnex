@@ -388,7 +388,7 @@ describe("credit deduction: site default models vs user-added providers", () => 
     };
   }
 
-  it("deducts token-based credits (min 0.5 for a short reply) when using a default website catalog model", async () => {
+  it("deducts the real token-based charge (not a flat 0.5) for a short site-model reply", async () => {
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
     const spy = installFetchMock({ credits: 5, siteCiphertext });
 
@@ -403,11 +403,12 @@ describe("credit deduction: site default models vs user-added providers", () => 
 
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Billing-Source")).toBe("site");
-    expect(res.headers.get("X-Credits-Charged")).toBe("0.5");
-    expect(spy.creditCalls).toEqual([{ user: "user-1", amount: 0.5 }]);
+    // 10 input + 5 output tokens = 0.0001 + 0.001 -> floored at the 0.01 minimum.
+    expect(res.headers.get("X-Credits-Charged")).toBe("0.01");
+    expect(spy.creditCalls).toEqual([{ user: "user-1", amount: 0.01 }]);
     expect(spy.upstreamCalls[0]?.url).toBe("https://site-upstream.example.com/v1/chat/completions");
     expect(spy.upstreamCalls[0]?.auth).toBe("Bearer sk-site-secret");
-    expect(spy.usageRecords[0]).toMatchObject({ billing_source: "site", credits_charged: 0.5 });
+    expect(spy.usageRecords[0]).toMatchObject({ billing_source: "site", credits_charged: 0.01 });
   });
 
   it("rejects default website models with 402 credits_exhausted and remaining balance when user has 0 credits", async () => {

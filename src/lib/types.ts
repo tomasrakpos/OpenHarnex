@@ -178,6 +178,8 @@ export interface MessageStats {
   tokensIn?: number;
   tokensOut?: number;
   finishReason?: string;
+  /** Credits actually charged by the server for this reply (4dp, site billing only). */
+  creditsCharged?: number;
 }
 
 export interface ElementEditFileSnapshot {

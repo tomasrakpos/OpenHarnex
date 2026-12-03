@@ -2,6 +2,7 @@
 import { getSettings, resolveAuth, type AppSettingsRow, type AuthEnv, type ProfileRow } from "./auth";
 import {
   calculateTokenCredits,
+  capReservationToBalance,
   commitCreditReservation,
   creditsExhaustedResponse,
   estimateReservationCredits,
@@ -686,6 +687,29 @@ async function executeByokChat(
   });
 }
 
+
+/**
+ * Billing token resolution. A provider that reports `0` (or nothing) while the
+ * reply clearly contains text must never bill zero: the usage number is only
+ * trusted when it is a positive integer, otherwise the server-side estimate is
+ * used. This keeps a buggy/greedy upstream from making replies free.
+ */
+function resolveBilledPromptTokens(usageValue: number | undefined, fallback: number): number {
+  if (typeof usageValue === "number" && Number.isFinite(usageValue) && usageValue > 0) {
+    return Math.floor(usageValue);
+  }
+  return Math.max(0, Math.floor(Number(fallback) || 0));
+}
+
+function resolveBilledOutputTokens(usageValue: number | undefined, textOrChars: string | number): number {
+  if (typeof usageValue === "number" && Number.isFinite(usageValue) && usageValue > 0) {
+    return Math.floor(usageValue);
+  }
+  return typeof textOrChars === "number"
+    ? estimateTokensFromLength("x".repeat(Math.max(0, textOrChars)))
+    : estimateTokensFromLength(textOrChars);
+}
+
 async function decryptUserProviderKey(
   env: ChatEnv,
   ciphertext: string | null,
@@ -807,7 +831,9 @@ async function executeRouterChat(
   const routerTaskWeight = resolveTaskWeight(skillCtx.classification.category, {
     hasImages: hasImagesInMessages(valid.body.messages),
   });
-  const routerModelWeight = resolveModelWeight(null);
+  // Bill the model that actually answers: the reservation uses the first member's
+  // multiplier, and settlement below uses the member that produced the reply.
+  const routerModelWeight = resolveModelWeight(firstMember?.modelWeight ?? null);
 
   let routerReservation: CreditReservationHandle | null = null;
   if (shouldChargeCredits(billingSource)) {
@@ -818,10 +844,13 @@ async function executeRouterChat(
       taskWeight: routerTaskWeight,
       policy: routerPolicy,
     });
+    // The hold never exceeds what the user actually has: a generous estimate must
+    // not turn a small balance into a false "out of credits". Settlement below
+    // charges the real cost and releases the remainder.
     const res = await reserveUserCredits(
       env,
       profile.id,
-      estimatedReserve,
+      capReservationToBalance(estimatedReserve, profile.credits ?? 0),
       routerPolicy.minCreditsPerRequest,
       profile.credits,
       requestId,
@@ -1019,20 +1048,22 @@ async function executeRouterChat(
 
   if (valid.stream && contentType.includes("event-stream") && upstream.body) {
     const stream = pipeNormalizedStream(apiFormat, upstream.body, async (stats) => {
-      const tokensIn = stats.promptTokens ?? valid.promptEstimate;
-      const tokensOut = stats.completionTokens ?? estimateTokensFromLength(stats.textChars);
+      const tokensIn = resolveBilledPromptTokens(stats.promptTokens, valid.promptEstimate);
+      const tokensOut = resolveBilledOutputTokens(stats.completionTokens, "x".repeat(stats.textChars));
       let charged = 0;
+      let balance: number | null = null;
       if (routerReservation && shouldChargeCredits(billingSource)) {
         // Zero-loss guarantee: a stream that is aborted (Stop button, client
         // disconnect) or dies with an upstream error BEFORE the final byte is
         // never charged. Only a clean, complete stream is settled.
         if (stats.interrupted || stats.streamError || (tokensOut <= 0 && stats.textChars <= 0)) {
-          await releaseCreditReservation(env, routerReservation);
+          balance = await releaseCreditReservation(env, routerReservation);
         } else {
           const actualCredits = calculateTokenCredits({
             tokensIn,
             tokensOut,
-            modelWeight: routerModelWeight,
+            tokensCached: stats.cachedTokens,
+            modelWeight: resolveModelWeight(member.modelWeight ?? routerModelWeight),
             taskWeight: routerTaskWeight,
             policy: routerPolicy,
           });
@@ -1044,6 +1075,7 @@ async function executeRouterChat(
             tokensOut,
           });
           charged = committed.charged;
+          balance = committed.balance;
         }
       }
       await recordUsage(env, {
@@ -1054,6 +1086,9 @@ async function executeRouterChat(
         status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
+      // Reported to the client as a terminal SSE frame so the UI can show the
+      // exact amount and refresh the gauge without guessing.
+      return { charged, balance, billingSource };
     });
     return new Response(stream, {
       status: 200,
@@ -1072,8 +1107,8 @@ async function executeRouterChat(
   const payload = await upstream.json().catch(() => null);
   const normalized = normalizeJson(apiFormat, payload);
   const text = normalized.choices[0]?.message.content ?? "";
-  const tokensIn = normalized.usage?.prompt_tokens ?? valid.promptEstimate;
-  const tokensOut = normalized.usage?.completion_tokens ?? estimateTokensFromLength(text);
+  const tokensIn = resolveBilledPromptTokens(normalized.usage?.prompt_tokens, valid.promptEstimate);
+  const tokensOut = resolveBilledOutputTokens(normalized.usage?.completion_tokens, text);
   let charged = 0;
   let remainingBalance: number | null = null;
   if (routerReservation && shouldChargeCredits(billingSource)) {
@@ -1083,7 +1118,8 @@ async function executeRouterChat(
       const actualCredits = calculateTokenCredits({
         tokensIn,
         tokensOut,
-        modelWeight: routerModelWeight,
+        tokensCached: normalized.usage?.cached_tokens,
+        modelWeight: resolveModelWeight(member.modelWeight ?? routerModelWeight),
         taskWeight: routerTaskWeight,
         policy: routerPolicy,
       });
@@ -1107,9 +1143,11 @@ async function executeRouterChat(
     latency_ms: Date.now() - started,
   });
 
-  const responsePayload = isPublicAdminRouter
-    ? { ...normalized, model: resolved.router.name }
-    : normalized;
+  const responsePayload = {
+    ...(isPublicAdminRouter ? { ...normalized, model: resolved.router.name } : normalized),
+    // The UI renders the exact charge under the message from this value.
+    billing: { charged, balance: remainingBalance, source: billingSource },
+  };
 
   return new Response(JSON.stringify(responsePayload), {
     status: 200,
@@ -1451,7 +1489,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
     const reserved = await reserveUserCredits(
       env,
       auth.profile.id,
-      estimatedReserve,
+      capReservationToBalance(estimatedReserve, auth.profile.credits ?? 0),
       creditPolicy.minCreditsPerRequest,
       auth.profile.credits,
       requestId,
@@ -1494,8 +1532,8 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
       });
       if (modeB.usedMode === "tool" && modeB.normalized) {
         const text = modeB.normalized.choices[0]?.message.content ?? "";
-        const tokensIn = modeB.normalized.usage?.prompt_tokens ?? valid.promptEstimate;
-        const tokensOut = modeB.normalized.usage?.completion_tokens ?? estimateTokensFromLength(text);
+        const tokensIn = resolveBilledPromptTokens(modeB.normalized.usage?.prompt_tokens, valid.promptEstimate);
+        const tokensOut = resolveBilledOutputTokens(modeB.normalized.usage?.completion_tokens, text);
         let charged = 0;
         let remainingBalance: number | null = null;
         if (reservation && shouldChargeCredits(billingSource)) {
@@ -1595,19 +1633,21 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
 
   if (valid.stream && contentType.includes("event-stream") && upstream.body) {
     const stream = pipeNormalizedStream(provider.api_format, upstream.body, async (stats) => {
-      const tokensIn = stats.promptTokens ?? valid.promptEstimate;
-      const tokensOut = stats.completionTokens ?? estimateTokensFromLength(stats.textChars);
+      const tokensIn = resolveBilledPromptTokens(stats.promptTokens, valid.promptEstimate);
+      const tokensOut = resolveBilledOutputTokens(stats.completionTokens, "x".repeat(stats.textChars));
       let charged = 0;
+      let remainingBalance: number | null = null;
       if (reservation && shouldChargeCredits(billingSource)) {
         // Zero-loss guarantee: a stream that is aborted or dies with an
         // upstream error BEFORE the final byte is never charged. Only a
         // clean, complete stream is settled.
         if (stats.interrupted || stats.streamError || (tokensOut <= 0 && stats.textChars <= 0)) {
-          await releaseCreditReservation(env, reservation);
+          remainingBalance = await releaseCreditReservation(env, reservation);
         } else {
           const actualCredits = calculateTokenCredits({
             tokensIn,
             tokensOut,
+            tokensCached: stats.cachedTokens,
             modelWeight,
             taskWeight,
             policy: creditPolicy,
@@ -1620,6 +1660,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
             tokensOut,
           });
           charged = committed.charged;
+          remainingBalance = committed.balance;
         }
       }
       await recordUsage(env, {
@@ -1630,6 +1671,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
         status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
+      return { charged, balance: remainingBalance, billingSource };
     });
     return new Response(stream, {
       status: 200,
@@ -1647,8 +1689,8 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
   const payload = await upstream.json().catch(() => null);
   const normalized = normalizeJson(provider.api_format, payload);
   const text = normalized.choices[0]?.message.content ?? "";
-  const tokensIn = normalized.usage?.prompt_tokens ?? valid.promptEstimate;
-  const tokensOut = normalized.usage?.completion_tokens ?? estimateTokensFromLength(text);
+  const tokensIn = resolveBilledPromptTokens(normalized.usage?.prompt_tokens, valid.promptEstimate);
+  const tokensOut = resolveBilledOutputTokens(normalized.usage?.completion_tokens, text);
   let charged = 0;
   let remainingBalance: number | null = null;
   if (reservation && shouldChargeCredits(billingSource)) {
@@ -1658,6 +1700,7 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
       const actualCredits = calculateTokenCredits({
         tokensIn,
         tokensOut,
+        tokensCached: normalized.usage?.cached_tokens,
         modelWeight,
         taskWeight,
         policy: creditPolicy,
@@ -1682,16 +1725,19 @@ export async function handleServerChat(request: Request, env: ChatEnv = {}): Pro
     latency_ms: Date.now() - started,
   });
 
-  return new Response(JSON.stringify(normalized), {
-    status: 200,
-    headers: apiHeaders(request, env, {
-      "X-Billing-Source": billingSource,
-      "X-Credits-Charged": formatCreditNumber(charged),
-      ...(remainingBalance !== null ? { "X-Credits-Remaining": formatCreditNumber(remainingBalance) } : {}),
-      ...previewHeaders,
-      "Content-Type": "application/json; charset=utf-8",
-    }),
-  });
+  return new Response(
+    JSON.stringify({ ...normalized, billing: { charged, balance: remainingBalance, source: billingSource } }),
+    {
+      status: 200,
+      headers: apiHeaders(request, env, {
+        "X-Billing-Source": billingSource,
+        "X-Credits-Charged": formatCreditNumber(charged),
+        ...(remainingBalance !== null ? { "X-Credits-Remaining": formatCreditNumber(remainingBalance) } : {}),
+        ...previewHeaders,
+        "Content-Type": "application/json; charset=utf-8",
+      }),
+    },
+  );
 }
 
 export function profileDisplay(profile: ProfileRow): string {

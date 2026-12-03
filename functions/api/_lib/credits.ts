@@ -11,11 +11,24 @@ import { eq, sbJson, type SupabaseEnv } from "./supabase";
 
 export const DEFAULT_SIGNUP_CREDITS = 5;
 export const DEFAULT_MODEL_WEIGHT = 1;
-export const DEFAULT_MIN_CREDITS_PER_REQUEST = 0.5;
-export const DEFAULT_MAX_CREDITS_PER_REQUEST = 3;
-export const CREDIT_STEP = 0.5;
+/** Smallest chargeable amount. Replaces the old 0.5 "step" rounding entirely. */
+export const DEFAULT_MIN_CREDITS_PER_REQUEST = 0.01;
+/** Ceiling for a single request. Calibrated so 5 credits buy a real session. */
+export const DEFAULT_MAX_CREDITS_PER_REQUEST = 2;
+/** Price per 1k *input* tokens, in credits. Admin-editable in app_settings. */
+export const DEFAULT_INPUT_RATE = 0.01;
+/** Price per 1k *output* tokens, in credits. Admin-editable in app_settings. */
+export const DEFAULT_OUTPUT_RATE = 0.2;
+/** Cached prompt tokens are billed at this fraction of the input rate. */
+export const CACHED_INPUT_RATE_FACTOR = 0.1;
+/** Billing precision. Balances are numeric(12,4); everything is rounded here. */
+export const CREDIT_DECIMALS = 4;
 export const DEFAULT_RESERVATION_MAX_TOKENS = 4096;
 const MAX_RESERVATION_TOKENS_CAP = 32_768;
+/** Output tokens assumed for a short request (a normal chat answer). */
+const RESERVATION_OUTPUT_FLOOR = 1500;
+/** The hold grows with the conversation: this fraction of the prompt. */
+const RESERVATION_OUTPUT_FRACTION = 0.25;
 
 /**
  * Task weight lookup strictly derived from the selected skill (not ad-hoc guessing).
@@ -39,23 +52,58 @@ export interface CreditPolicy {
   signupCredits: number;
   minCreditsPerRequest: number;
   maxCreditsPerRequest: number;
+  /** Credits per 1k input tokens (before model multiplier / task weight). */
+  inputRate: number;
+  /** Credits per 1k output tokens (before model multiplier / task weight). */
+  outputRate: number;
 }
 
 export interface CreditSettingsLike {
   default_signup_credits?: number | string | null;
   min_credits_per_request?: number | string | null;
   max_credits_per_request?: number | string | null;
+  credit_input_rate?: number | string | null;
+  credit_output_rate?: number | string | null;
 }
 
+/**
+ * Rounds to the billing precision (4 decimals). Kept as the single conversion
+ * point: balances/ledger/reservations are numeric(12,4), so nothing in this file
+ * may leak a value with more precision than that.
+ */
 export function roundCredits(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const factor = 10 ** CREDIT_DECIMALS;
+  return Math.round(value * factor) / factor;
+}
+
+/** Rounds to the 2-decimal precision of legacy `numeric(12,2)` deployments. */
+export function roundCreditsLegacy(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.round(value * 100) / 100;
 }
 
+/**
+ * Human-readable credit number. Keeps up to 4 decimals but trims trailing zeros,
+ * e.g. 3 -> "3", 0.125 -> "0.125", 0.0004 -> "0.0004".
+ */
 export function formatCreditNumber(value: number): string {
   const rounded = roundCredits(Math.max(0, value));
   if (Number.isInteger(rounded)) return String(rounded);
-  return rounded.toFixed(2).replace(/0$/, "");
+  return rounded.toFixed(CREDIT_DECIMALS).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/**
+ * UI-facing credit amount (2 decimals, never lossy-looking): anything below
+ * 0.01 that is actually non-zero renders as "<0.01" so a real charge is never
+ * displayed as "0".
+ */
+export function formatCreditDisplay(value: number): string {
+  const safe = Math.max(0, roundCredits(Number(value) || 0));
+  if (safe > 0 && safe < 0.01) return "<0.01";
+  const two = Math.round(safe * 100) / 100;
+  if (Number.isInteger(two)) return String(two);
+  return two.toFixed(2).replace(/0$/, "");
 }
 
 function parseNonNegativeNumber(value: unknown): number | null {
@@ -74,21 +122,47 @@ export function extractCreditPolicy(settings?: CreditSettingsLike | null): Credi
   const rawMax =
     parseNonNegativeNumber(settings?.max_credits_per_request) ?? DEFAULT_MAX_CREDITS_PER_REQUEST;
   const maxReq = Math.max(minReq, rawMax);
+  // A zero rate would make every request free; only a *configured* positive value
+  // overrides the default.
+  const inputRate = positiveOr(settings?.credit_input_rate, DEFAULT_INPUT_RATE);
+  const outputRate = positiveOr(settings?.credit_output_rate, DEFAULT_OUTPUT_RATE);
   return {
     signupCredits: roundCredits(signup),
     minCreditsPerRequest: roundCredits(minReq),
     maxCreditsPerRequest: roundCredits(maxReq),
+    inputRate: roundCredits(inputRate),
+    outputRate: roundCredits(outputRate),
   };
 }
 
+function positiveOr(value: unknown, fallback: number): number {
+  const parsed = parseNonNegativeNumber(value);
+  return parsed !== null && parsed > 0 ? parsed : fallback;
+}
+
+/** Multiplier bounds for `catalog_models.model_weight` (admin-editable). */
+export const MIN_MODEL_MULTIPLIER = 0.05;
+export const MAX_MODEL_MULTIPLIER = 20;
+
 /**
- * Resolves a model's billing weight. Defaults explicitly to 1 when no weight
- * is configured on the catalog model.
+ * Clamps an admin-supplied model multiplier into the supported range.
+ * Returns null when the value is not a usable number so callers can reject it
+ * instead of silently billing the wrong amount.
+ */
+export function normalizeModelMultiplier(value: unknown): number | null {
+  const parsed = parseNonNegativeNumber(value);
+  if (parsed === null || parsed <= 0) return null;
+  return roundCredits(Math.min(MAX_MODEL_MULTIPLIER, Math.max(MIN_MODEL_MULTIPLIER, parsed)));
+}
+
+/**
+ * Resolves a model's billing multiplier. Defaults explicitly to 1 when no
+ * multiplier is configured on the catalog model, and clamps into
+ * [0.05, 20] so a bad row can never zero out or explode billing.
  */
 export function resolveModelWeight(weight: number | string | null | undefined): number {
-  const parsed = parseNonNegativeNumber(weight);
-  if (parsed !== null && parsed > 0) return roundCredits(parsed);
-  return DEFAULT_MODEL_WEIGHT;
+  const normalized = normalizeModelMultiplier(weight);
+  return normalized === null ? DEFAULT_MODEL_WEIGHT : normalized;
 }
 
 /**
@@ -137,52 +211,104 @@ export function estimateTokensFromLength(textOrChars: string | number): number {
   return Math.ceil(chars / 4);
 }
 
-/**
- * Ceiling to the 0.5 credit step so minimum charge (0.5 credits) works naturally
- * while keeping upward rounding (`ceil`) consistent with token-based billing:
- *   - 1..500 base tokens   -> 0.5 credits
- *   - 501..1000 base tokens -> 1.0 credits
- *   - 1001..1500 base tokens -> 1.5 credits
- *   etc., clamped to [minCreditsPerRequest, maxCreditsPerRequest].
- */
-export function ceilToCreditStep(raw: number, step = CREDIT_STEP): number {
-  if (!Number.isFinite(raw) || raw <= 0) return 0;
-  const safeStep = step > 0 ? step : CREDIT_STEP;
-  return roundCredits(Math.ceil((raw - 1e-9) / safeStep) * safeStep);
-}
-
 export interface CreditCalculationInput {
+  /** Fresh (non-cached) prompt tokens. */
   tokensIn: number;
   tokensOut: number;
+  /**
+   * Prompt tokens the provider served from its cache (OpenAI `prompt_tokens_details.cached_tokens`,
+   * Anthropic `cache_read_input_tokens`, OpenRouter `cache_read_input_tokens`). Billed at
+   * CACHED_INPUT_RATE_FACTOR of the input rate. Never added on top of `tokensIn`.
+   */
+  tokensCached?: number | null;
+  /** `catalog_models.model_weight`, i.e. the admin-set multiplier (0.05–20). */
   modelWeight?: number | null;
   taskWeight?: number | null;
   policy?: Partial<CreditPolicy>;
 }
 
-export function calculateTokenCredits(input: CreditCalculationInput): number {
-  const tokensIn = Math.max(0, Math.floor(Number(input.tokensIn) || 0));
-  const tokensOut = Math.max(0, Math.floor(Number(input.tokensOut) || 0));
-  const totalTokens = tokensIn + tokensOut;
-  if (totalTokens <= 0) return 0;
+export interface CreditBreakdown {
+  credits: number;
+  inputCredits: number;
+  outputCredits: number;
+  cachedCredits: number;
+  /** Unclamped, unrounded cost — useful for diagnostics and tests. */
+  raw: number;
+  tokensIn: number;
+  tokensCached: number;
+  tokensOut: number;
+  modelMultiplier: number;
+  taskWeight: number;
+  clamped: "none" | "min" | "max";
+}
 
-  const modelWeight = resolveModelWeight(input.modelWeight);
+/**
+ * The billing formula. One place, no step rounding:
+ *
+ *   credits = (freshInput/1000 × inputRate + cached/1000 × inputRate × 0.1
+ *              + output/1000 × outputRate) × modelMultiplier × taskWeight
+ *
+ * then clamped to [minCreditsPerRequest, maxCreditsPerRequest] and rounded to
+ * 4 decimals (the precision of `numeric(12,4)`). A request that produced no
+ * tokens at all is free — the reservation covers aborted/errored streams.
+ */
+export function calculateCreditBreakdown(input: CreditCalculationInput): CreditBreakdown {
+  const tokensCached = Math.max(0, Math.floor(Number(input.tokensCached) || 0));
+  const rawIn = Math.max(0, Math.floor(Number(input.tokensIn) || 0));
+  // Providers that report a *total* prompt count including cached tokens must not
+  // be billed twice, so cached is always carved out of the input figure.
+  const tokensIn = Math.max(0, rawIn - Math.min(rawIn, tokensCached));
+  const tokensOut = Math.max(0, Math.floor(Number(input.tokensOut) || 0));
+
+  const modelMultiplier = resolveModelWeight(input.modelWeight);
   const taskWeight =
     typeof input.taskWeight === "number" && Number.isFinite(input.taskWeight) && input.taskWeight > 0
       ? input.taskWeight
       : 1.0;
 
-  const minCredits =
-    input.policy?.minCreditsPerRequest !== undefined
-      ? roundCredits(Math.max(0, input.policy.minCreditsPerRequest))
-      : DEFAULT_MIN_CREDITS_PER_REQUEST;
-  const maxCredits =
-    input.policy?.maxCreditsPerRequest !== undefined
-      ? roundCredits(Math.max(minCredits, input.policy.maxCreditsPerRequest))
-      : DEFAULT_MAX_CREDITS_PER_REQUEST;
+  const inputRate = positiveOr(input.policy?.inputRate, DEFAULT_INPUT_RATE);
+  const outputRate = positiveOr(input.policy?.outputRate, DEFAULT_OUTPUT_RATE);
+  const minCredits = roundCredits(Math.max(0, input.policy?.minCreditsPerRequest ?? DEFAULT_MIN_CREDITS_PER_REQUEST));
+  const maxCredits = roundCredits(
+    Math.max(minCredits, input.policy?.maxCreditsPerRequest ?? DEFAULT_MAX_CREDITS_PER_REQUEST),
+  );
 
-  const raw = (totalTokens / 1000) * modelWeight * taskWeight;
-  const ceiled = ceilToCreditStep(raw, CREDIT_STEP);
-  return roundCredits(Math.min(maxCredits, Math.max(minCredits, ceiled)));
+  const scale = modelMultiplier * taskWeight;
+  const inputCredits = (tokensIn / 1000) * inputRate * scale;
+  const cachedCredits = (tokensCached / 1000) * inputRate * CACHED_INPUT_RATE_FACTOR * scale;
+  const outputCredits = (tokensOut / 1000) * outputRate * scale;
+  const raw = inputCredits + cachedCredits + outputCredits;
+
+  const noTokens = tokensIn + tokensCached + tokensOut <= 0;
+  let credits = raw;
+  let clamped: CreditBreakdown["clamped"] = "none";
+  if (noTokens || raw <= 0) {
+    credits = 0;
+  } else if (raw > maxCredits) {
+    credits = maxCredits;
+    clamped = "max";
+  } else if (raw < minCredits) {
+    credits = minCredits;
+    clamped = "min";
+  }
+
+  return {
+    credits: roundCredits(credits),
+    inputCredits: roundCredits(inputCredits),
+    outputCredits: roundCredits(outputCredits),
+    cachedCredits: roundCredits(cachedCredits),
+    raw,
+    tokensIn,
+    tokensCached,
+    tokensOut,
+    modelMultiplier,
+    taskWeight,
+    clamped,
+  };
+}
+
+export function calculateTokenCredits(input: CreditCalculationInput): number {
+  return calculateCreditBreakdown(input).credits;
 }
 
 export interface ReservationEstimateInput {
@@ -194,22 +320,54 @@ export interface ReservationEstimateInput {
 }
 
 /**
- * Estimates the upper-bound credits to reserve before sending the upstream request,
- * based on prompt length + configured max_tokens, bounded by `maxCreditsPerRequest`.
+ * Estimates the credits to *hold* before sending the upstream request.
+ *
+ * The hold must cover a realistic reply, not the theoretical worst case: locking
+ * `max_tokens` worth of output made a one-line "hello" reserve the full cap and
+ * made a 5-credit account look empty. So the output estimate is
+ *
+ *   min(max_tokens, max(RESERVATION_OUTPUT_FLOOR, promptTokens × 0.25))
+ *
+ * i.e. at least a normal answer, growing with the conversation, never more than
+ * the caller allowed. The hold is always settled down to the actual cost and the
+ * remainder released (see commit/release), so an over-estimate costs nothing but
+ * a momentarily lower available balance.
  */
 export function estimateReservationCredits(input: ReservationEstimateInput): number {
   const promptTokens = Math.max(1, Math.floor(Number(input.promptTokens) || 0));
-  const rawMaxTokens =
+  const configuredMax =
     typeof input.maxTokens === "number" && Number.isFinite(input.maxTokens) && input.maxTokens > 0
       ? Math.min(Math.floor(input.maxTokens), MAX_RESERVATION_TOKENS_CAP)
       : DEFAULT_RESERVATION_MAX_TOKENS;
-  return calculateTokenCredits({
+  const realisticOutput = Math.max(
+    RESERVATION_OUTPUT_FLOOR,
+    Math.ceil(promptTokens * RESERVATION_OUTPUT_FRACTION),
+  );
+  const outputEstimate = Math.max(1, Math.min(configuredMax, realisticOutput));
+  const estimated = calculateTokenCredits({
     tokensIn: promptTokens,
-    tokensOut: rawMaxTokens,
+    tokensOut: outputEstimate,
     modelWeight: input.modelWeight,
     taskWeight: input.taskWeight,
     policy: input.policy,
   });
+  // Always hold at least the configured minimum so the request cannot be settled
+  // for less than the floor, and never more than the per-request cap.
+  const minCredits = roundCredits(
+    Math.max(0, input.policy?.minCreditsPerRequest ?? DEFAULT_MIN_CREDITS_PER_REQUEST),
+  );
+  return roundCredits(Math.max(minCredits, estimated));
+}
+
+/**
+ * Caps a hold at what the user actually has available, so a request is never
+ * rejected merely because the *estimate* exceeded the balance while the real
+ * cost would fit. Returns 0 when nothing is available.
+ */
+export function capReservationToBalance(estimated: number, availableBalance: number): number {
+  const estimate = Math.max(0, roundCredits(Number(estimated) || 0));
+  const available = Math.max(0, roundCredits(Number(availableBalance) || 0));
+  return roundCredits(Math.min(estimate, available));
 }
 
 export function creditsExhaustedMessage(remaining: number): string {

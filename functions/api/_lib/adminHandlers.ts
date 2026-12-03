@@ -50,6 +50,7 @@ import {
   syncAdminProviderRouters,
   updateAdminRouter,
 } from "./routersHandler";
+import { normalizeModelMultiplier, resolveModelWeight, roundCredits } from "./credits";
 import { authHeadersFor } from "./upstream";
 import {
   broadcastCatalogChange,
@@ -142,6 +143,15 @@ function intOrNull(value: unknown, max = 1_000_000_000): number | null | undefin
   if (value === null) return null;
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
   return Math.max(0, Math.min(max, Math.floor(value)));
+}
+
+function inList(ids: readonly string[]): string {
+  return `in.(${ids.map((id) => `"${id.replace(/"/g, "")}"`).join(",")})`;
+}
+
+function one<T>(value: T | T[] | null | undefined): T | null {
+  if (Array.isArray(value)) return (value[0] as T | undefined) ?? null;
+  return (value as T | null | undefined) ?? null;
 }
 
 function json(request: Request, env: AdminEnv, data: unknown, status = 200): Response {
@@ -980,8 +990,26 @@ async function updateModel(request: Request, env: AdminEnv, modelId: string): Pr
     patch.site_paid = body.pricing === "paid";
   }
   const rawWeight = body.modelWeight ?? body.model_weight;
-  if (typeof rawWeight === "number" && Number.isFinite(rawWeight) && rawWeight > 0 && rawWeight <= 100) {
-    patch.model_weight = Math.round(rawWeight * 100) / 100;
+  if (rawWeight !== undefined && rawWeight !== null && rawWeight !== "") {
+    // The credit multiplier is admin-editable but bounded: 0.05x .. 20x.
+    // Out-of-range input is REJECTED (not silently clamped) so the admin sees
+    // exactly what was refused; normalizeModelMultiplier is the clamp used when
+    // READING a stored value.
+    const parsedWeight = typeof rawWeight === "string" ? Number(rawWeight) : rawWeight;
+    const normalized =
+      typeof parsedWeight === "number" && Number.isFinite(parsedWeight) && parsedWeight >= 0.05 && parsedWeight <= 20
+        ? normalizeModelMultiplier(parsedWeight)
+        : null;
+    if (normalized === null) {
+      return jsonError(
+        request,
+        env,
+        400,
+        "The credit multiplier must be a number between 0.05 and 20.",
+        "invalid_model_weight",
+      );
+    }
+    patch.model_weight = normalized;
   }
 
   let rows: CatalogRow[];
@@ -1264,6 +1292,24 @@ async function writeSettings(request: Request, env: AdminEnv): Promise<Response>
   if (typeof rawMaxCredits === "number" && Number.isFinite(rawMaxCredits) && rawMaxCredits >= 0) {
     patch.max_credits_per_request = Math.round(rawMaxCredits * 100) / 100;
   }
+  // Per-1k-token rates are 4dp: 0.0001 is a valid price, 0 is not (a free model
+  // must be configured as such explicitly, never by a zeroed rate).
+  const rawInputRate = body.creditInputRate ?? body.credit_input_rate;
+  if (rawInputRate !== undefined && rawInputRate !== null && rawInputRate !== "") {
+    const rate = Number(rawInputRate);
+    if (!Number.isFinite(rate) || rate < 0.0001 || rate > 100) {
+      return jsonError(request, env, 400, "The input rate must be between 0.0001 and 100 credits per 1k tokens.", "invalid_input_rate");
+    }
+    patch.credit_input_rate = roundCredits(rate);
+  }
+  const rawOutputRate = body.creditOutputRate ?? body.credit_output_rate;
+  if (rawOutputRate !== undefined && rawOutputRate !== null && rawOutputRate !== "") {
+    const rate = Number(rawOutputRate);
+    if (!Number.isFinite(rate) || rate < 0.0001 || rate > 100) {
+      return jsonError(request, env, 400, "The output rate must be between 0.0001 and 100 credits per 1k tokens.", "invalid_output_rate");
+    }
+    patch.credit_output_rate = roundCredits(rate);
+  }
 
   let rows: Record<string, unknown>[];
   try {
@@ -1277,6 +1323,8 @@ async function writeSettings(request: Request, env: AdminEnv): Promise<Response>
       default_signup_credits: _s,
       min_credits_per_request: _min,
       max_credits_per_request: _max,
+      credit_input_rate: _ir,
+      credit_output_rate: _or,
       ...legacyPatch
     } = patch;
     rows = await sbJson<Record<string, unknown>[]>(env, "app_settings?on_conflict=id", {
@@ -1286,6 +1334,417 @@ async function writeSettings(request: Request, env: AdminEnv): Promise<Response>
     });
   }
   return json(request, env, { settings: rows[0] ?? (await getSettings(env)) });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Credits (per-user adjust, bulk reset, ledger)                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One credit-mutating RPC call. The RPC is `security definer`, granted only to
+ * service_role, and does the whole thing in ONE transaction: row locks, ledger
+ * write, mirror update. The handler never writes a balance itself, so there is
+ * still exactly ONE write path for credits (migration 0015's invariant).
+ */
+async function callCreditDeltaRpc(
+  env: AdminEnv,
+  fn: string,
+  body: Record<string, unknown>,
+): Promise<CreditRpcResult[]> {
+  return await sbJson<CreditRpcResult[]>(env, `rpc/${fn}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export interface CreditRpcResult {
+  user_id: string;
+  old_balance: number | string | null;
+  new_balance: number | string | null;
+  delta: number | string | null;
+  applied: boolean | null;
+}
+
+function num(value: number | string | null | undefined): number {
+  const parsed = typeof value === "number" ? value : Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function creditsError(
+  request: Request,
+  env: AdminEnv,
+  status: number,
+  message: string,
+  code: string,
+): Response {
+  return jsonError(request, env, status, message, code);
+}
+
+/** Amount parser: absolute value, 4dp, capped so a typo cannot empty a ledger. */
+function parseCreditAmount(raw: unknown): number | null {
+  const value = typeof raw === "string" ? Number(raw) : raw;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value <= 0) return null;
+  return roundCredits(Math.min(value, MAX_ADMIN_CREDIT_DELTA));
+}
+
+const MAX_ADMIN_CREDIT_DELTA = 1_000_000;
+
+/**
+ * GET /api/admin/credits/overview
+ * Settings the panel needs (rates, caps), plus the recent admin adjustments and
+ * the drift report, so the page renders in one round trip.
+ */
+async function creditsOverview(request: Request, env: AdminEnv): Promise<Response> {
+  const [settings, ledger, drift] = await Promise.all([
+    getSettings(env).catch(() => null),
+    sbJson<Record<string, unknown>[]>(
+      env,
+      "credit_ledger?select=id,user_id,delta,reason,tokens_in,tokens_out,created_at&order=created_at.desc&limit=50",
+    ).catch(() => [] as Record<string, unknown>[]),
+    sbJson<Record<string, unknown>[]>(env, "rpc/credit_mirror_drift", { method: "POST", body: "{}" }).catch(
+      () => [] as Record<string, unknown>[],
+    ),
+  ]);
+
+  const adminRows = ledger.filter((row) =>
+    String(row.reason ?? "").startsWith("admin_"),
+  );
+  const userIds = [...new Set(adminRows.map((row) => String(row.user_id ?? "")))].filter(Boolean);
+  let emails = new Map<string, string>();
+  if (userIds.length > 0) {
+    const profiles = await sbJson<{ id: string; email: string }[]>(
+      env,
+      `profiles?select=id,email&id=${inList(userIds)}`,
+    ).catch(() => [] as { id: string; email: string }[]);
+    emails = new Map(profiles.map((row) => [row.id, row.email]));
+  }
+
+  return json(request, env, {
+    settings: settings ?? null,
+    recentAdjustments: adminRows.slice(0, 25).map((row) => ({
+      id: String(row.id),
+      userId: String(row.user_id),
+      email: emails.get(String(row.user_id)) ?? null,
+      delta: num(row.delta as number | string | null),
+      reason: String(row.reason ?? ""),
+      createdAt: String(row.created_at ?? ""),
+    })),
+    drift: drift.map((row) => ({
+      userId: String(row.user_id),
+      email: row.email ?? null,
+      profileCredits: num(row.profile_credits as number | string | null),
+      ledgerBalance: num(row.ledger_balance as number | string | null),
+      delta: num(row.delta as number | string | null),
+    })),
+  });
+}
+
+/**
+ * POST /api/admin/credits/adjust
+ * body: { userId | email, mode: "add" | "deduct" | "set", amount, reason, requestId? }
+ * A reason is mandatory: every row in the ledger has to explain itself.
+ */
+async function adjustUserCredits(request: Request, env: AdminEnv): Promise<Response> {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok || !isObject(parsed.value)) {
+    return creditsError(request, env, 400, "Invalid request body.", "invalid_body");
+  }
+  const body = parsed.value;
+
+  const mode = String(body.mode ?? "").trim();
+  if (mode !== "add" && mode !== "deduct" && mode !== "set") {
+    return creditsError(request, env, 400, 'Choose a mode: "add", "deduct" or "set".', "invalid_mode");
+  }
+
+  const reason = str(body.reason, 300).trim();
+  if (reason.length < 3) {
+    return creditsError(request, env, 400, "A reason of at least 3 characters is required.", "reason_required");
+  }
+
+  const amount = mode === "set" ? parseCreditAmountOrZero(body.amount) : parseCreditAmount(body.amount);
+  if (amount === null) {
+    return creditsError(request, env, 400, "Enter an amount greater than 0.", "invalid_amount");
+  }
+
+  // Exactly one target: an id (authoritative) or an email (resolved here).
+  let userId = str(body.userId, 60).trim();
+  const email = str(body.email, 200).trim().toLowerCase();
+  if (!userId && email) {
+    const rows = await sbJson<{ id: string; email: string }[]>(
+      env,
+      `profiles?select=id,email&email=${eq(email)}&limit=1`,
+    ).catch(() => [] as { id: string; email: string }[]);
+    userId = rows[0]?.id ?? "";
+    if (!userId) return creditsError(request, env, 404, "No account uses that email.", "user_not_found");
+  }
+  if (!userId) {
+    return creditsError(request, env, 400, "Choose a user (id or email).", "user_required");
+  }
+
+  const requestId = str(body.requestId, 80).trim();
+  const results = await callCreditDeltaRpc(env, "admin_adjust_user_credits", {
+    p_user: userId,
+    p_mode: mode,
+    p_amount: amount,
+    p_reason: reason,
+    p_admin: str(body.adminId, 60).trim() || null,
+    p_request_id: requestId || null,
+  });
+  const row = results[0];
+  if (!row) {
+    return creditsError(request, env, 404, "That account has no credit balance row.", "user_not_found");
+  }
+
+  return json(request, env, {
+    userId,
+    oldBalance: num(row.old_balance),
+    newBalance: num(row.new_balance),
+    delta: num(row.delta),
+    applied: row.applied !== false,
+  });
+}
+
+function parseCreditAmountOrZero(raw: unknown): number | null {
+  const value = typeof raw === "string" ? Number(raw) : raw;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return roundCredits(Math.min(value, MAX_ADMIN_CREDIT_DELTA));
+}
+
+/**
+ * POST /api/admin/credits/bulk
+ * body: { mode: "reset_all" | "top_up_below" | "deduct_all", amount, reason,
+ *         batchId, confirm, dryRun? }
+ *
+ * Two clearly separated reset modes. Both are one transaction inside the RPC
+ * (all rows or none), idempotent per `batchId`, and never leave a negative
+ * balance: a reservation in flight is respected by the ledger-backed path.
+ */
+async function bulkAdjustCredits(request: Request, env: AdminEnv): Promise<Response> {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok || !isObject(parsed.value)) {
+    return creditsError(request, env, 400, "Invalid request body.", "invalid_body");
+  }
+  const body = parsed.value;
+
+  const mode = String(body.mode ?? "").trim();
+  if (mode !== "reset_all" && mode !== "top_up_below" && mode !== "deduct_all") {
+    return creditsError(
+      request,
+      env,
+      400,
+      'Choose a bulk mode: "reset_all", "top_up_below" or "deduct_all".',
+      "invalid_mode",
+    );
+  }
+
+  const reason = str(body.reason, 300).trim();
+  if (reason.length < 3) {
+    return creditsError(request, env, 400, "A reason of at least 3 characters is required.", "reason_required");
+  }
+
+  const amount = mode === "reset_all" ? parseCreditAmountOrZero(body.amount) : parseCreditAmount(body.amount);
+  if (amount === null) {
+    return creditsError(request, env, 400, "Enter an amount greater than 0.", "invalid_amount");
+  }
+
+  const batchId = str(body.batchId, 80).trim();
+  if (!batchId) {
+    return creditsError(request, env, 400, "A batch id is required so the run stays idempotent.", "batch_id_required");
+  }
+
+  const dryRun = body.dryRun === true;
+  if (!dryRun) {
+    // Typed confirmation: destructive bulk writes need an explicit word, not a click.
+    const confirm = str(body.confirm, 40).trim().toUpperCase();
+    if (mode === "deduct_all" ? confirm !== "DEDUCT" : confirm !== "RESET") {
+      return creditsError(
+        request,
+        env,
+        400,
+        `Type ${mode === "deduct_all" ? "DEDUCT" : "RESET"} to confirm this bulk change.`,
+        "confirmation_required",
+      );
+    }
+  }
+
+  const results = await callCreditDeltaRpc(env, "admin_bulk_adjust_credits", {
+    p_mode: mode,
+    p_amount: amount,
+    p_reason: reason,
+    p_admin: str(body.adminId, 60).trim() || null,
+    p_batch_id: batchId,
+    p_dry_run: dryRun,
+  });
+
+  const rows = results.map((row) => ({
+    userId: row.user_id,
+    oldBalance: num(row.old_balance),
+    newBalance: num(row.new_balance),
+    delta: num(row.delta),
+    applied: row.applied !== false,
+  }));
+  const changed = rows.filter((row) => row.delta !== 0);
+
+  return json(request, env, {
+    mode,
+    amount,
+    dryRun,
+    batchId,
+    // Preview (dryRun) reports how many accounts WOULD change; a real run
+    // reports both totals from the same logic.
+    affected: changed.length,
+    totalUsers: rows.length,
+    totalDelta: roundCredits(rows.reduce((sum, row) => sum + row.delta, 0)),
+    changes: dryRun ? changed.slice(0, 200) : undefined,
+  });
+}
+
+/** GET /api/admin/credits/ledger?userId=&limit= — recent credit movements. */
+async function creditsLedger(request: Request, env: AdminEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const userId = str(url.searchParams.get("userId"), 60).trim();
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? "50") || 50, 1), 200);
+  const query =
+    `credit_ledger?select=id,user_id,delta,reason,tokens_in,tokens_out,created_at` +
+    `${userId ? `&user_id=${eq(userId)}` : ""}&order=created_at.desc&limit=${limit}`;
+  const rows = await sbJson<Record<string, unknown>[]>(env, query);
+  return json(request, env, {
+    entries: rows.map((row) => ({
+      id: String(row.id),
+      userId: String(row.user_id),
+      delta: num(row.delta as number | string | null),
+      reason: String(row.reason ?? ""),
+      tokensIn: Number(row.tokens_in ?? 0),
+      tokensOut: Number(row.tokens_out ?? 0),
+      createdAt: String(row.created_at ?? ""),
+    })),
+  });
+}
+
+/**
+ * POST /api/admin/credits/suggest-multiplier
+ * body: { modelId, referenceModelId?, providerSlug? }
+ *
+ * Suggests a credit multiplier from the provider's published per-token prices
+ * relative to a reference model. It NEVER writes model_weight: the admin has to
+ * confirm and save, so a silent price change can never re-price the catalog.
+ */
+async function suggestMultiplier(request: Request, env: AdminEnv): Promise<Response> {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok || !isObject(parsed.value)) {
+    return creditsError(request, env, 400, "Invalid request body.", "invalid_body");
+  }
+  const body = parsed.value;
+  const modelId = str(body.modelId, 80).trim();
+  if (!modelId) return creditsError(request, env, 400, "Choose a model first.", "model_required");
+
+  const rows = await sbJson<CatalogPriceRow[]>(
+    env,
+    `catalog_models?select=id,display_name,upstream_id,model_weight,site_paid,pricing,providers(name,api_format,base_url)&id=${eq(modelId)}&limit=1`,
+  ).catch(() => [] as CatalogPriceRow[]);
+  const model = rows[0];
+  if (!model) return creditsError(request, env, 404, "Model not found.", "model_not_found");
+
+  const provider = one(model.providers);
+  const referenceId = str(body.referenceModelId, 80).trim();
+  let reference = model;
+  if (referenceId && referenceId !== modelId) {
+    const refRows = await sbJson<CatalogPriceRow[]>(
+      env,
+      `catalog_models?select=id,display_name,upstream_id,model_weight,site_paid,pricing&id=${eq(referenceId)}&limit=1`,
+    ).catch(() => [] as CatalogPriceRow[]);
+    if (refRows[0]) reference = refRows[0];
+  }
+
+  const priceTable = await fetchOpenRouterPrices(provider?.base_url ?? null).catch(
+    () => null as Map<string, { prompt: number; completion: number }> | null,
+  );
+
+  const targetPrice = priceTable
+    ? (priceTable.get(model.upstream_id) ?? priceTable.get(model.upstream_id.split("/").pop() ?? ""))
+    : undefined;
+  const referencePrice = priceTable
+    ? (priceTable.get(reference.upstream_id) ?? priceTable.get(reference.upstream_id.split("/").pop() ?? ""))
+    : undefined;
+  const referenceMultiplier = resolveModelWeight(reference.model_weight);
+
+  // Without live prices, fall back to the model's existing multiplier and say so.
+  if (!targetPrice || !referencePrice) {
+    return json(request, env, {
+      modelId,
+      referenceModelId: reference.id,
+      referenceMultiplier,
+      suggestedMultiplier: referenceMultiplier,
+      priceSource: "none",
+      confidence: "none",
+      note: "No published prices were available for one of the two models; existing multiplier kept.",
+    });
+  }
+
+  const blended = (price: { prompt: number; completion: number }) => price.prompt * 0.25 + price.completion * 0.75;
+  const ratio = blended(targetPrice) / Math.max(blended(referencePrice), 1e-9);
+  const suggested = normalizeModelMultiplier(roundToTwoDecimals(referenceMultiplier * ratio));
+
+  // Never guess outside the supported range, and never round a real price to 0.
+  const clamped = suggested === null ? referenceMultiplier : Math.min(20, Math.max(0.05, suggested));
+
+  return json(request, env, {
+    modelId,
+    referenceModelId: reference.id,
+    referenceMultiplier,
+    suggestedMultiplier: clamped,
+    priceSource: "openrouter",
+    confidence: priceTable ? "high" : "low",
+    prices: {
+      model: targetPrice,
+      reference: referencePrice,
+    },
+    note: "Suggestion only — press Save on the model to apply it.",
+  });
+}
+
+function roundToTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+interface CatalogPriceRow {
+  id: string;
+  display_name: string;
+  upstream_id: string;
+  model_weight?: number | string | null;
+  site_paid?: boolean | null;
+  pricing?: string | null;
+  providers?: { name?: string; api_format?: string; base_url?: string } | { name?: string; api_format?: string; base_url?: string }[] | null;
+}
+
+/** Public OpenRouter price list (no key needed). Cached for a few minutes. */
+let priceTableCache: { at: number; table: Map<string, { prompt: number; completion: number }> } | null = null;
+
+async function fetchOpenRouterPrices(
+  providerBaseUrl: string | null,
+): Promise<Map<string, { prompt: number; completion: number }>> {
+  const now = Date.now();
+  if (priceTableCache && now - priceTableCache.at < 10 * 60_000) {
+    return priceTableCache.table;
+  }
+  const url = providerBaseUrl && /openrouter/i.test(providerBaseUrl)
+    ? `${providerBaseUrl.replace(/\/+$/, "")}/models`
+    : "https://openrouter.ai/api/v1/models";
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error(`price_list_${response.status}`);
+  const payload = (await response.json()) as { data?: { id?: string; pricing?: { prompt?: string; completion?: string } }[] };
+  const table = new Map<string, { prompt: number; completion: number }>();
+  for (const entry of payload.data ?? []) {
+    const id = String(entry.id ?? "");
+    if (!id) continue;
+    const prompt = Number(entry.pricing?.prompt ?? 0);
+    const completion = Number(entry.pricing?.completion ?? 0);
+    if (!Number.isFinite(prompt) || !Number.isFinite(completion)) continue;
+    table.set(id, { prompt, completion });
+  }
+  priceTableCache = { at: now, table };
+  return table;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1495,6 +1954,7 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise
       first === "routers" ||
       first === "users" ||
       first === "usage" ||
+      first === "credits" ||
       first === "settings";
     if (databaseRoute && !supabaseConfigured(env)) {
       return jsonError(
@@ -1551,6 +2011,15 @@ export async function handleAdmin(request: Request, env: AdminEnv = {}): Promise
     if (first === "users") {
       if (!id && method === "GET") return await listUsers(request, env);
       if (id && method === "PATCH") return await updateUser(request, env, id);
+    }
+
+    if (first === "credits") {
+      if (!id && method === "GET") return await creditsOverview(request, env);
+      if (id === "overview" && method === "GET") return await creditsOverview(request, env);
+      if (id === "ledger" && method === "GET") return await creditsLedger(request, env);
+      if (id === "adjust" && method === "POST") return await adjustUserCredits(request, env);
+      if (id === "bulk" && method === "POST") return await bulkAdjustCredits(request, env);
+      if (id === "suggest-multiplier" && method === "POST") return await suggestMultiplier(request, env);
     }
 
     if (first === "usage" && method === "GET") return await usageStats(request, env);

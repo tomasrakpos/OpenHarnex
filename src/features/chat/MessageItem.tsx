@@ -48,7 +48,7 @@ import { copyToClipboard } from "@/lib/export";
 import { providerDisplayName } from "@/lib/bundled";
 import { useT } from "@/lib/i18n";
 import { containsPersianOrArabic, ensurePersianFont } from "@/lib/loadPersianFont";
-import { estimateTokens, formatCost, formatRelativeTime } from "@/lib/tokens";
+import { estimateTokens, formatCost, formatCreditsDisplay, formatRelativeTime } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
 import { useChatsStore, type StreamingState } from "@/stores/chats";
 import { useUiStore } from "@/stores/ui";
@@ -740,6 +740,15 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
                 {typeof message.stats.latencyMs === "number" && <span>{(message.stats.latencyMs / 1000).toFixed(1)}s</span>}
                 {typeof message.stats.tokensOut === "number" && <span>{message.stats.tokensOut} tok</span>}
                 {costChip && <span title={t("chat.costEstimateHint")}>{formatCost(costChip.cost)}</span>}
+                {typeof message.stats.creditsCharged === "number" && message.stats.creditsCharged > 0 && (
+                  <span
+                    className="tabular-nums"
+                    title={t("chat.creditsChargedHint")}
+                    data-testid="message-credits-charged"
+                  >
+                    −{formatCreditsDisplay(message.stats.creditsCharged)}
+                  </span>
+                )}
                 {message.stats.finishReason === "aborted" && <span className="text-[var(--warning)]">{t("chat.stopped")}</span>}
               </span>
             ) : null}

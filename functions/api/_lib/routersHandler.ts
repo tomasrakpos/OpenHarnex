@@ -69,6 +69,8 @@ interface CatalogModelMinimal {
   tier: string | null;
   pricing?: string | null;
   site_paid?: boolean;
+  /** Admin-set credit multiplier for this model (catalog_models.model_weight). */
+  model_weight?: number | string | null;
   enabled: boolean;
   upstream_verified: boolean;
   providers?: ProviderRow | ProviderRow[] | null;
@@ -120,6 +122,12 @@ export interface ResolvedRouterMember {
   userProviderRow?: UserProviderRow;
   capabilities: string[];
   contextWindow?: number;
+  /**
+   * `catalog_models.model_weight` of THIS member. The router bills the model that
+   * actually answered, so this is what the settlement must use — a router-level
+   * default (the old `resolveModelWeight(null)`) charged every model the same.
+   */
+  modelWeight?: number | string | null;
 }
 
 export interface ResolvedRouterTarget {
@@ -252,11 +260,11 @@ async function fetchPublicRoutersWithCounts(
     sbJson<RouterMemberRow[]>(env, "router_members?select=*&order=position.asc").catch(() => []),
     sbJson<CatalogModelMinimal[]>(
       env,
-      "catalog_models?select=id,provider_id,upstream_id,display_name,context_window,capabilities,tier,pricing,site_paid,enabled,upstream_verified",
+      "catalog_models?select=id,provider_id,upstream_id,display_name,context_window,capabilities,tier,pricing,site_paid,model_weight,enabled,upstream_verified",
     ).catch(() =>
       sbJson<CatalogModelMinimal[]>(
         env,
-        "catalog_models?select=id,provider_id,upstream_id,display_name,context_window,capabilities,tier,site_paid,enabled,upstream_verified",
+        "catalog_models?select=id,provider_id,upstream_id,display_name,context_window,capabilities,tier,site_paid,model_weight,enabled,upstream_verified",
       ).catch(() => []),
     ),
     sbJson<Array<{ id: string; name: string; enabled: boolean; is_active_for_router?: boolean | null }>>(
@@ -997,6 +1005,7 @@ export async function resolveRouterForChat(
         providerRow: provider,
         capabilities: Array.isArray(model.capabilities) ? model.capabilities : ["text"],
         ...(model.context_window ? { contextWindow: model.context_window } : {}),
+        modelWeight: model.model_weight ?? null,
       });
     }
     return { router, billingSource: "site", members: resolved };

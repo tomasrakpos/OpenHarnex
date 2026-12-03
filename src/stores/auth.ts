@@ -611,7 +611,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   consumeLocalCredit: (amount = 1) => {
     const { profile, user, tokens, devMockSession } = get();
     if (!profile || amount <= 0) return;
-    const nextCredits = Math.max(0, Math.round((profile.credits - amount) * 100) / 100);
+    // Charges are 4dp now; never round a sub-0.01 charge down to free.
+    const nextCredits = Math.max(0, Math.round((profile.credits - amount) * 10000) / 10000);
     const nextProfile: SessionProfile = { ...profile, credits: nextCredits };
     set({ profile: nextProfile });
     if (devMockSession && user) {

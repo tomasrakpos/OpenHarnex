@@ -13,6 +13,7 @@ const en: Dict = {
 
   "common.save": "Save",
   "common.cancel": "Cancel",
+  "common.confirm": "Confirm",
   "common.close": "Close",
   "common.delete": "Delete",
   "common.edit": "Edit",
@@ -138,6 +139,7 @@ const en: Dict = {
   "chat.continueReply": "Continue",
   "chat.serverBusyTitle": "Server is busy",
   "chat.costEstimateHint": "Estimated cost for this answer based on your model pricing (BYOK)",
+  "chat.creditsChargedHint": "Credits actually charged for this answer",
   "chat.you": "You",
   "chat.assistant": "Assistant",
   "chat.exportMd": "Export as Markdown",
@@ -742,6 +744,7 @@ const fa: Dict = {
 
   "common.save": "ذخیره",
   "common.cancel": "انصراف",
+  "common.confirm": "تأیید",
   "common.close": "بستن",
   "common.delete": "حذف",
   "common.edit": "ویرایش",
@@ -867,6 +870,7 @@ const fa: Dict = {
   "chat.continueReply": "ادامه تولید",
   "chat.serverBusyTitle": "سرور شلوغ است",
   "chat.costEstimateHint": "هزینه تقریبی این پاسخ بر اساس تعرفه مدل شما (BYOK)",
+  "chat.creditsChargedHint": "اعتبار کسرشده برای این پاسخ",
   "chat.you": "شما",
   "chat.assistant": "دستیار",
   "chat.exportMd": "خروجی Markdown",
