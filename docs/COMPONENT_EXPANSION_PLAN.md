@@ -261,3 +261,58 @@ recents persistence/corruption, generateNodeCss integration, source guard).
 
 Gates (all executed): `npm run typecheck` clean; `npx vitest run` 912/95;
 `npx vitest run --config vitest.dom.config.ts` 24/8; `npm run build` ✓ 16.4s.
+
+
+---
+
+## M7 addendum — Animation parity (inspector overhaul)
+
+Audit of the animation pipeline (editor → canvas → export) against the
+`NodeAnimation` model found three real parity bugs, all fixed at the engine
+level. The editor itself already exposes every model field (preset, trigger,
+duration, delay, easing, iterations, direction, distance, stagger, keyframes).
+
+### Fixes
+
+1. **Tall-element inView bug (render.ts `RUNTIME_TRIGGER_JS`).** The exported
+   IntersectionObserver used `threshold: 0.15`; an element taller than ~6.7
+   viewports can never reach a 15% intersection ratio, so its animation stayed
+   `paused` on the invisible `from` frame **forever**. Now
+   `threshold: 0, rootMargin: "0px 0px -10% 0px"` — fires when the element's
+   top edge enters the top 90% of the viewport, at any height.
+2. **No-JS graceful degradation (`exportSite`).** With JS disabled, inView
+   elements stayed frozen invisible. Both `html` and `singleFile` exports now
+   carry `<noscript><style>[data-hs-trigger="inView"], … * { animation-play-state:
+   running !important; }</style></noscript>`.
+3. **Self-contained component export (`exportComponent` + `Dialogs`).** The
+   single-component download bundled CSS+HTML but no runtime, so inView/click
+   components exported dead. `RUNTIME_JS` was split into `RUNTIME_TRIGGER_JS`
+   (inView+click wiring, exported) + the rest; `exportComponent` now returns a
+   `js` field (the trigger snippet only when the subtree uses JS-gated
+   animations) and the download inlines it as `<script>`.
+
+### Verified parity (unchanged, now test-enforced)
+
+- Trigger CSS shapes: `load` plain shorthand; `inView` paused + `.hs-play`
+  running; `hover` pure `:hover`; `click` `.hs-play` + reflow restart in
+  runtime. `data-hs-trigger` attribute only for inView/click.
+- Stagger: `:nth-child` targets with `delay + i·stagger`; hidden children
+  excluded; canvas preview targets staggered children too.
+- `iterations: 0` → `infinite` on export; canvas preview forces 2 iterations
+  with a nonce-suffixed keyframe name so replay restarts.
+- `prefers-reduced-motion`: CSS `animation: none !important` for `[class*="hs-"]`
+  + runtime skips the observer.
+- Custom keyframes compile in stable transform order (translate → scale →
+  rotate) with opacity/blur clamping; `sanitizeAnimation` clamps all numeric
+  ranges (duration ≤ 20000, iterations ≤ 100, keyframes ≤ 12, sorted).
+
+Tests: `tests/studioAnimation.test.ts` (31 tests across keyframes, triggers,
+runtime composition, degradation, component export, canvas preview,
+sanitization).
+
+Gates (all executed): `npm run typecheck` clean; `npx vitest run` 943/96;
+`npx vitest run --config vitest.dom.config.ts` 24/8; `npm run build` ✓ 15.1s.
+
+Known limitation (documented, not fixed): `hover`-trigger animations do not
+fire on touch devices (`:hover` has no touch equivalent); the editor Play
+button remains the only touch preview.

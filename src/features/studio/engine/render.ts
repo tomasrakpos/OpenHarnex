@@ -505,7 +505,17 @@ export function generateBodyHtml(doc: StudioDocument, ctx: RenderContext): strin
 }
 
 /** Generated runtime: only wires up interactions declared in the document. */
-export const RUNTIME_JS = `(function () {
+/**
+ * JS-dependent animation trigger wiring (inView + click). Kept separate from
+ * the rest of the runtime so single-component exports can inline just this
+ * snippet when their subtree uses JS-gated animations (M7 animation parity).
+ *
+ * IO options: threshold 0 + a bottom rootMargin. The old `threshold: 0.15`
+ * could never fire for elements taller than ~6.7 viewports (their maximum
+ * intersection ratio stays below 0.15), leaving inView animations paused on
+ * the invisible `from` frame forever.
+ */
+export const RUNTIME_TRIGGER_JS = `(function () {
   "use strict";
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var inView = document.querySelectorAll('[data-hs-trigger="inView"]');
@@ -514,7 +524,7 @@ export const RUNTIME_JS = `(function () {
       entries.forEach(function (entry) {
         if (entry.isIntersecting) { entry.target.classList.add("hs-play"); io.unobserve(entry.target); }
       });
-    }, { threshold: 0.15 });
+    }, { threshold: 0, rootMargin: "0px 0px -10% 0px" });
     inView.forEach(function (el) { io.observe(el); });
   } else {
     inView.forEach(function (el) { el.classList.add("hs-play"); });
@@ -524,6 +534,11 @@ export const RUNTIME_JS = `(function () {
       el.classList.remove("hs-play"); void el.offsetWidth; el.classList.add("hs-play");
     });
   });
+})();`;
+
+export const RUNTIME_JS = `${RUNTIME_TRIGGER_JS}
+(function () {
+  "use strict";
   document.querySelectorAll("[data-hs-modal-open]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var dialog = btn.parentElement && btn.parentElement.querySelector("dialog");
@@ -622,6 +637,14 @@ export interface ExportBundle {
 
 const FONT_LINK = '<link rel="preconnect" href="https://fonts.googleapis.com">\n    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">';
 
+/**
+ * No-JS graceful degradation (M7 parity): inView elements are emitted with
+ * `animation-play-state: paused` waiting for the IntersectionObserver to add
+ * `.hs-play`. Without JS they would stay frozen on the invisible `from`
+ * frame forever — the noscript override simply lets them play.
+ */
+const NOSCRIPT_FALLBACK = `<noscript><style>[data-hs-trigger="inView"], [data-hs-trigger="inView"] * { animation-play-state: running !important; }</style></noscript>`;
+
 export function exportSite(doc: StudioDocument, sanitizeHtml: (html: string) => string): ExportBundle {
   const ctx: RenderContext = { mode: "export", sanitizeHtml };
   const body = generateBodyHtml(doc, ctx);
@@ -635,14 +658,14 @@ export function exportSite(doc: StudioDocument, sanitizeHtml: (html: string) => 
     userJs ? `\n/* ==== User JavaScript (Page settings → Custom code) ==== */\ntry {\n${userJs}\n} catch (error) { console.error("[user script]", error); }\n` : ""
   }`;
   const title = escapeHtml(doc.settings.title || doc.name);
-  const head = `<meta charset="utf-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1">\n    <title>${title}</title>\n    <meta name="generator" content="OpenHarnex Harnex Studio">\n    ${FONT_LINK}`;
+  const head = `<meta charset="utf-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1">\n    <title>${title}</title>\n    <meta name="generator" content="OpenHarnex Harnex Studio">\n    ${FONT_LINK}\n    ${NOSCRIPT_FALLBACK}`;
   const html = `<!doctype html>\n<html lang="en">\n  <head>\n    ${head}\n    <link rel="stylesheet" href="styles.css">\n  </head>\n  <body>\n${body}\n    <script src="script.js" defer></script>\n  </body>\n</html>\n`;
   const singleFile = `<!doctype html>\n<html lang="en">\n  <head>\n    ${head}\n    <style>\n${css.replace(/<\/style/gi, "<\\/style")}\n    </style>\n  </head>\n  <body>\n${body}\n    <script>\n${escapeInlineScript(js)}\n    </script>\n  </body>\n</html>\n`;
   return { html, css, js, singleFile };
 }
 
 /** Single-component export (selected subtree as an HTML fragment + its CSS). */
-export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (html: string) => string): { html: string; css: string } {
+export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (html: string) => string): { html: string; css: string; js: string } {
   const ctx: RenderContext = { mode: "export", sanitizeHtml };
   const ids = new Set<string>();
   const walk = (nid: string) => {
@@ -657,6 +680,15 @@ export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (
     rootId: id,
     nodes: Object.fromEntries(Object.entries(doc.nodes).filter(([k]) => ids.has(k))),
   };
-  return { html: nodeToHtml(doc, id, ctx, 0), css: generateNodeCss(subDoc, { mode: "export" }) };
+  // JS-gated animations (inView/click) need the trigger wiring to run; inline
+  // just that snippet so the downloaded component file is self-contained.
+  const needsTriggerJs = Object.values(subDoc.nodes).some(
+    (n) => n.animation && n.animation.preset !== "none" && (n.animation.trigger === "inView" || n.animation.trigger === "click"),
+  );
+  return {
+    html: nodeToHtml(doc, id, ctx, 0),
+    css: generateNodeCss(subDoc, { mode: "export" }),
+    js: needsTriggerJs ? RUNTIME_TRIGGER_JS : "",
+  };
 }
 

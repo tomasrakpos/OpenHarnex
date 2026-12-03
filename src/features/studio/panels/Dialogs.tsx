@@ -154,7 +154,10 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               onClick={() => {
                 void ensureIconKeys(collectDocIconKeys(doc)).then(() => {
                   const out = exportComponent(doc, selected.id, sanitizeCustomHtml);
-                  void download(`<!-- ${selected.name} — Harnex Studio component -->\n<style>\n${out.css}\n</style>\n${out.html}\n`, `${safeName(selected.name)}.html`, "text/html");
+                  // Inline the animation-trigger runtime when the subtree uses
+                  // JS-gated animations so the file works standalone (M7 parity).
+                  const script = out.js ? `\n<script>\n${out.js}\n</script>\n` : "";
+                  void download(`<!-- ${selected.name} — Harnex Studio component -->\n<style>\n${out.css}\n</style>\n${out.html}\n${script}`, `${safeName(selected.name)}.html`, "text/html");
                 });
               }}
             />
