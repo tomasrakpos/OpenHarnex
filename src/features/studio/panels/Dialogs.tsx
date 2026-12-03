@@ -2,7 +2,7 @@ import { Braces, Copy, Download, FileArchive, FileCode2, History, Monitor, Packa
 import * as React from "react";
 import { toast } from "sonner";
 import { serializeDocument, updateSettings } from "../engine/document";
-import { exportComponent, exportSite } from "../engine/render";
+import { exportComponent, exportSite, exportTwentyFirstBundle } from "../engine/render";
 import { deviceWidth, sanitizeCustomHtml } from "../canvas/Canvas";
 import { useStudioT } from "../i18n";
 import { addVersion, listVersions, loadVersion, type VersionRow } from "../state/persistence";
@@ -10,7 +10,7 @@ import { useStudioStore } from "../state/store";
 import { Row, SmallButton, TextInput, ColorInput, SelectInput } from "../ui/controls";
 import type { Breakpoint } from "../engine/types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Segmented } from "@/components/ui/segmented";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 function safeName(name: string): string {
   return name.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "site";
@@ -34,17 +34,22 @@ export function PreviewDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       <DialogContent className="hx-theme flex h-[92dvh] w-[min(1400px,calc(100vw-2rem))] max-w-none flex-col gap-3 sm:w-[min(1400px,calc(100vw-2rem))]" aria-describedby={undefined}>
         <div className="flex flex-wrap items-center gap-3 pr-10">
           <DialogTitle className="text-[15px] font-semibold">{t("studio.preview.title")}</DialogTitle>
-          <Segmented
-            size="sm"
-            value={device}
-            onChange={setDevice}
-            aria-label="Device"
-            options={[
-              { value: "base", label: t("studio.bp.base"), icon: <Monitor className="size-3.5" /> },
-              { value: "tablet", label: t("studio.bp.tablet"), icon: <Tablet className="size-3.5" /> },
-              { value: "mobile", label: t("studio.bp.mobile"), icon: <Smartphone className="size-3.5" /> },
-            ]}
-          />
+          <Tabs value={device} onValueChange={(v) => setDevice(v as Breakpoint)}>
+            <TabsList aria-label="Device" className="[&_[role=tab]]:min-h-7 [&_[role=tab]]:px-2.5 [&_[role=tab]]:py-1 [&_[role=tab]]:text-[11.5px]">
+              <TabsTrigger value="base">
+                <Monitor className="size-3.5" />
+                <span>{t("studio.bp.base")}</span>
+              </TabsTrigger>
+              <TabsTrigger value="tablet">
+                <Tablet className="size-3.5" />
+                <span>{t("studio.bp.tablet")}</span>
+              </TabsTrigger>
+              <TabsTrigger value="mobile">
+                <Smartphone className="size-3.5" />
+                <span>{t("studio.bp.mobile")}</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
           <SmallButton onClick={() => setNonce((n) => n + 1)}>↻</SmallButton>
           <span className="text-[11.5px] text-[var(--muted-foreground)]">{t("studio.preview.note")}</span>
         </div>
@@ -81,6 +86,25 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     archive.file("styles.css", bundle.css);
     archive.file("script.js", bundle.js);
     archive.file("harnex-project.json", serializeDocument(doc));
+    const tf = exportTwentyFirstBundle(doc);
+    if (tf.files.length > 0) {
+      for (const f of tf.files) archive.file(f.path, f.content);
+      archive.file(
+        "package.json",
+        JSON.stringify(
+          {
+            name: safeName(doc.name),
+            private: true,
+            version: "1.0.0",
+            type: "module",
+            dependencies: tf.dependencies,
+          },
+          null,
+          2,
+        ),
+      );
+      archive.file("ATTRIBUTION.md", tf.attribution);
+    }
     await download(await archive.generateAsync({ type: "blob" }), `${base}.zip`);
   };
   const copy = async (text: string) => {
@@ -96,7 +120,7 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     <button
       type="button"
       onClick={onClick}
-      className="flex items-center gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--surface-1)] p-3 text-left transition-all hover:-translate-y-px hover:border-[var(--primary)] hover:shadow-sm"
+      className="flex items-center gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--surface-1)] p-3 text-start transition-all hover:-translate-y-px hover:border-[var(--primary)] hover:shadow-sm"
     >
       <span className="grid size-9 place-items-center rounded-[10px] bg-[var(--primary-soft)] text-[var(--primary)]">{icon}</span>
       <span className="min-w-0 flex-1">

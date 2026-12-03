@@ -1,10 +1,10 @@
 // Binds inspector controls to the selected nodes at the active breakpoint/state.
 
 import * as React from "react";
-import { resolveDecl, setStyles, styleSource } from "../engine/document";
+import { resolveDecl, styleSource } from "../engine/document";
 import type { Breakpoint, StudioNode, StyleState } from "../engine/types";
 import { useStudioT } from "../i18n";
-import { useStudioStore } from "../state/store";
+import { applyStudioStyles, useStudioStore } from "../state/store";
 import { ColorInput, Row, SelectInput, SourceDot, TextInput, ToggleGroup, type SourceKind } from "../ui/controls";
 
 export interface StyleCtxValue {
@@ -29,9 +29,11 @@ export function useStyle(prop: string): {
   set: (value: string | null) => void;
 } {
   const { ids, node, bp, state } = useStyleCtx();
+  const responsiveOverride = useStudioStore((s) => s.responsiveOverride);
   const t = useStudioT();
   const value = resolveDecl(node, bp, state)[prop] ?? "";
-  const src = styleSource(node, bp, state, prop);
+  const effectiveBp = responsiveOverride ? bp : "base";
+  const src = styleSource(node, effectiveBp, state, prop);
   const sourceTitle =
     src.kind === "set"
       ? t("studio.src.set")
@@ -42,9 +44,11 @@ export function useStyle(prop: string): {
         : t("studio.src.unset");
   const set = React.useCallback(
     (next: string | null) => {
-      useStudioStore
-        .getState()
-        .commit((d) => setStyles(d, ids, bp, state, { [prop]: next }), { coalesce: `${ids.join(",")}|${bp}|${state}|${prop}` });
+      const store = useStudioStore.getState();
+      const targetBp = store.responsiveOverride ? bp : "base";
+      store.commit((d) => applyStudioStyles(d, ids, bp, state, { [prop]: next }, store.responsiveOverride), {
+        coalesce: `${ids.join(",")}|${targetBp}|${state}|${prop}`,
+      });
     },
     [ids, bp, state, prop],
   );
@@ -55,9 +59,12 @@ export function useSetStyles(): (decl: Record<string, string | null>, coalesce?:
   const { ids, bp, state } = useStyleCtx();
   return React.useCallback(
     (decl, coalesce) => {
-      useStudioStore
-        .getState()
-        .commit((d) => setStyles(d, ids, bp, state, decl), coalesce ? { coalesce: `${ids.join(",")}|${bp}|${state}|${coalesce}` } : undefined);
+      const store = useStudioStore.getState();
+      const targetBp = store.responsiveOverride ? bp : "base";
+      store.commit(
+        (d) => applyStudioStyles(d, ids, bp, state, decl, store.responsiveOverride),
+        coalesce ? { coalesce: `${ids.join(",")}|${targetBp}|${state}|${coalesce}` } : undefined,
+      );
     },
     [ids, bp, state],
   );

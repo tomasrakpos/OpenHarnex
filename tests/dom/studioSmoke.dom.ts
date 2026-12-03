@@ -167,7 +167,7 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     const dup = Array.from(menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => /duplicate|تکثیر/i.test(b.textContent ?? ""));
     const beforeDup = Object.keys(store().doc.nodes).length;
     await act(async () => dup!.click());
-    await flush();
+    await flush(150);
     expect(Object.keys(store().doc.nodes).length).toBeGreaterThan(beforeDup);
     expect(document.querySelector('[role="menu"]')).toBeNull();
 

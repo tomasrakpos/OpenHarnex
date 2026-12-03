@@ -56,13 +56,13 @@ export function InteractPanel() {
                   if (state !== "default") useStudioStore.getState().setRightTab("design");
                 }}
                 className={cn(
-                  "flex h-8 items-center justify-center gap-1 rounded-[8px] border text-[11.5px] font-medium transition-colors",
+                  "flex h-8 items-center justify-center gap-1 rounded-[9px] border text-[11.5px] font-medium transition-colors",
                   editState === state
                     ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
-                    : "border-[var(--border)] text-[var(--muted-foreground)] hover:text-foreground",
+                    : "border-[var(--border)] bg-[var(--surface-1)] text-[var(--muted-foreground)] hover:bg-[var(--hx-hover)] hover:text-foreground",
                 )}
               >
-                {t(`studio.state.${state}`)}
+                <span>{t(`studio.state.${state}`)}</span>
                 {count && state !== "default" ? <span className="rounded-full bg-[var(--primary)] px-1 text-[9.5px] text-white">{count}</span> : null}
               </button>
             );
@@ -125,10 +125,10 @@ function AnimationSection({ nodeId, animation, hasChildren }: { nodeId: string; 
               )
             }
             className={cn(
-              "h-8 rounded-[8px] border text-[11.5px] transition-colors",
+              "h-8 rounded-[9px] border text-[11.5px] transition-colors",
               a.preset === preset
                 ? "border-[var(--primary)] bg-[var(--primary-soft)] font-semibold text-[var(--primary)]"
-                : "border-[var(--border)] text-[var(--muted-foreground)] hover:text-foreground",
+                : "border-[var(--border)] bg-[var(--surface-1)] text-[var(--muted-foreground)] hover:bg-[var(--hx-hover)] hover:text-foreground",
             )}
           >
             {PRESET_LABEL[preset]}

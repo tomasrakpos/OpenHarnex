@@ -5,22 +5,30 @@ import {
   AlignRight,
   ArrowDown,
   ArrowRight,
+  ArrowUp,
+  ClipboardPaste,
+  Copy,
+  CopyPlus,
+  CornerUpLeft,
+  Droplets,
   Italic,
   Monitor,
+  Move,
   Plus,
   Smartphone,
   Tablet,
   Trash2,
 } from "lucide-react";
 import * as React from "react";
-import { setProps, setStyles, updateNode } from "../engine/document";
+import { GlassButton } from "@/components/ui/glass-button";
+import { resolveDecl, setProps, setStyles, updateNode } from "../engine/document";
 import { STUDIO_ICONS, STUDIO_ICON_NAMES } from "../engine/icons";
 import { getDef, readItems, type FieldDef } from "../engine/registry";
 import { isSafeAssetUrl, sanitizeClassList } from "../engine/sanitize";
 import { BREAKPOINTS, type Breakpoint, type StudioNode } from "../engine/types";
 import { useStudioT } from "../i18n";
-import { useStudioStore } from "../state/store";
-import { inputCls, NumberSlider, Row, Section, SelectInput, SmallButton, TextInput } from "../ui/controls";
+import { applyStudioStyles, useStudioStore } from "../state/store";
+import { inputCls, ColorInput, NumberSlider, Row, Section, SelectInput, SmallButton, TextInput } from "../ui/controls";
 import {
   BoxSides,
   StyleColor,
@@ -81,12 +89,14 @@ export function DesignPanel() {
   return (
     <StyleCtx.Provider value={ctx}>
       <ContextBanner />
+      <SelectionQuickBar node={node} ids={ids} />
       {ids.length > 1 ? (
         <p className="border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[11.5px] text-[var(--muted-foreground)]">
           {t("studio.multi", { n: ids.length })}
         </p>
       ) : null}
       {ids.length === 1 ? <GeneralSection node={node} /> : null}
+      {ids.length === 1 && node.type === "component-21st" ? <TwentyFirstPropsSection node={node} /> : null}
       {ids.length === 1 && def && def.fields.length ? <ContentSection node={node} fields={def.fields} /> : null}
       <LayoutSection isContainer={!!def?.container} isMedia={isMedia} />
       <Section title={t("studio.sec.position")} defaultOpen={false}>
@@ -114,14 +124,130 @@ export function DesignPanel() {
   );
 }
 
+const GRADIENT_PRESETS = [
+  "linear-gradient(135deg, #5a45f2, #0e9bab)",
+  "linear-gradient(135deg, #ff6b4a, #f59e0b)",
+  "linear-gradient(135deg, #ec4899, #8b5cf6)",
+  "linear-gradient(135deg, #10b981, #3b82f6)",
+  "linear-gradient(135deg, #0f172a, #334155)",
+];
+
+function SelectionQuickBar({ node, ids }: { node: StudioNode; ids: string[] }) {
+  const t = useStudioT();
+  const doc = useStudioStore((s) => s.doc);
+  const bp = useStudioStore((s) => s.breakpoint);
+  const copiedStyle = useStudioStore((s) => s.copiedStyle);
+  const s = useStudioStore.getState();
+  const isRoot = node.id === doc.rootId;
+  const decl = resolveDecl(node, bp, "default");
+  const isAbs = decl.position === "absolute";
+
+  const applyGlassPreset = () => {
+    const sNow = useStudioStore.getState();
+    sNow.commit((d) =>
+      applyStudioStyles(
+        d,
+        ids,
+        bp,
+        "default",
+        {
+          "background-color": "rgba(255, 255, 255, 0.55)",
+          "backdrop-filter": "blur(16px) saturate(160%)",
+          "-webkit-backdrop-filter": "blur(16px) saturate(160%)",
+          border: "1px solid rgba(255, 255, 255, 0.48)",
+          "box-shadow": "inset 0 1px 0 rgba(255,255,255,0.65), 0 12px 32px rgba(20,28,60,0.12)",
+          "border-radius": decl["border-radius"] || "18px",
+        },
+        sNow.responsiveOverride,
+      ),
+    );
+  };
+
+  const quickBtnCls =
+    "grid size-7 shrink-0 place-items-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-1)] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground disabled:pointer-events-none disabled:opacity-35";
+
+  return (
+    <div className="mx-2 mt-2 space-y-1.5 rounded-2xl border border-foreground/[0.08] bg-[var(--surface-1)]/90 p-2 shadow-xs">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="rounded-full bg-[var(--primary-soft)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--primary)]">
+            {node.type}
+          </span>
+          <span className="truncate text-[11.5px] font-medium text-foreground">{node.name}</span>
+        </div>
+        {!isRoot ? (
+          <button type="button" className={quickBtnCls} title={t("studio.ctx.selectParent")} aria-label={t("studio.ctx.selectParent")} onClick={s.selectParent}>
+            <CornerUpLeft className="size-3.5" />
+          </button>
+        ) : null}
+      </div>
+      {!isRoot ? (
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" className={quickBtnCls} title={t("studio.tool.copyStyle")} aria-label={t("studio.tool.copyStyle")} onClick={s.copyStyle}>
+            <Copy className="size-3.5" />
+          </button>
+          <button type="button" className={quickBtnCls} disabled={!copiedStyle} title={t("studio.tool.pasteStyle")} aria-label={t("studio.tool.pasteStyle")} onClick={s.pasteStyle}>
+            <ClipboardPaste className="size-3.5" />
+          </button>
+          <button type="button" className={quickBtnCls} title={t("studio.tool.moveUp")} aria-label={t("studio.tool.moveUp")} onClick={() => s.reorderSelection("up")}>
+            <ArrowUp className="size-3.5" />
+          </button>
+          <button type="button" className={quickBtnCls} title={t("studio.tool.moveDown")} aria-label={t("studio.tool.moveDown")} onClick={() => s.reorderSelection("down")}>
+            <ArrowDown className="size-3.5" />
+          </button>
+          <button type="button" className={quickBtnCls} title={t("studio.ctx.duplicate")} aria-label={t("studio.ctx.duplicate")} onClick={s.duplicateSelection}>
+            <CopyPlus className="size-3.5" />
+          </button>
+          <GlassButton variant="pill" size="xs" title={t("studio.tool.glass")} onClick={applyGlassPreset}>
+            <Droplets className="size-3" />
+            <span>{t("studio.tool.glass")}</span>
+          </GlassButton>
+          <GlassButton variant="pill" size="xs" active={isAbs} title={t("studio.tool.freePos")} onClick={s.toggleAbsolutePosition}>
+            <Move className="size-3" />
+            <span>Free</span>
+          </GlassButton>
+          <button
+            type="button"
+            className="grid size-7 shrink-0 place-items-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-1)] text-[var(--destructive)] transition-colors hover:bg-[var(--destructive-soft)]"
+            title={t("studio.ctx.delete")}
+            aria-label={t("studio.ctx.delete")}
+            onClick={s.removeSelection}
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ContextBanner() {
   const t = useStudioT();
   const { bp, state } = useStyleCtx();
+  const responsiveOverride = useStudioStore((s) => s.responsiveOverride);
+  const setResponsiveOverride = useStudioStore((s) => s.setResponsiveOverride);
   if (bp === "base" && state === "default") return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] bg-[var(--primary-soft)] px-3 py-1.5 text-[11.5px] text-[var(--primary)]">
-      {bp !== "base" ? <span>{t("studio.editingBp", { bp: t(`studio.bp.${bp}`) })}</span> : null}
-      {state !== "default" ? <span className="font-semibold">· {t("studio.editingState", { state: t(`studio.state.${state}`) })}</span> : null}
+    <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border)] bg-[var(--primary-soft)] px-3 py-1.5 text-[11.5px] text-[var(--primary)]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {bp !== "base" ? (
+          <span>
+            {responsiveOverride ? t("studio.editingBp", { bp: t(`studio.bp.${bp}`) }) : t("studio.editingAllScreens")}
+          </span>
+        ) : null}
+        {state !== "default" ? <span className="font-semibold">· {t("studio.editingState", { state: t(`studio.state.${state}`) })}</span> : null}
+      </div>
+      {bp !== "base" ? (
+        <GlassButton
+          variant="pill"
+          size="xs"
+          active={responsiveOverride}
+          onClick={() => setResponsiveOverride(!responsiveOverride)}
+          title={t("studio.bpScopeHint")}
+        >
+          {responsiveOverride ? t("studio.bpScopeThis", { bp: t(`studio.bp.${bp}`) }) : t("studio.bpScopeAll")}
+        </GlassButton>
+      ) : null}
     </div>
   );
 }
@@ -165,6 +291,133 @@ function GeneralSection({ node }: { node: StudioNode }) {
           </div>
         </>
       ) : null}
+    </Section>
+  );
+}
+
+function TwentyFirstPropsSection({ node }: { node: StudioNode }) {
+  const doc = useStudioStore((s) => s.doc);
+  const commit = useStudioStore.getState().commit;
+  const assetId = typeof node.props.assetId === "string" ? node.props.assetId : "";
+  const asset = assetId ? doc.externalComponents?.[assetId] : undefined;
+  const componentProps = (node.props.componentProps as Record<string, unknown> | undefined) ?? {};
+  const variantName = typeof node.props.variantName === "string" ? node.props.variantName : "";
+  const themeMode =
+    node.props.themeMode === "dark" || node.props.themeMode === "light" ? node.props.themeMode : "auto";
+
+  const setCompProp = (key: string, value: unknown) => {
+    commit(
+      (d) => {
+        const cur = (d.nodes[node.id]?.props.componentProps as Record<string, unknown> | undefined) ?? {};
+        return setProps(d, node.id, { componentProps: { ...cur, [key]: value } });
+      },
+      { coalesce: `21st-prop|${node.id}|${key}` },
+    );
+  };
+
+  if (!asset) {
+    return (
+      <Section title="21st.dev Component">
+        <p className="text-[11.5px] text-[var(--muted-foreground)]">
+          Component asset metadata is missing. Re-import from the 21st.dev Library.
+        </p>
+      </Section>
+    );
+  }
+
+  return (
+    <Section title="21st.dev Component">
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-2 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate font-semibold text-foreground">{asset.name}</span>
+          {asset.author ? <span className="shrink-0 text-[var(--muted-foreground)]">@{asset.author}</span> : null}
+        </div>
+        {asset.license ? <div className="mt-0.5 text-[10.5px] text-[var(--muted-foreground)]">{asset.license}</div> : null}
+      </div>
+
+      <Row label="Theme">
+        <SelectInput
+          value={themeMode}
+          ariaLabel="Component theme"
+          onChange={(v) => commit((d) => setProps(d, node.id, { themeMode: v }))}
+          options={[
+            { value: "auto", label: "Auto (Light)" },
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+          ]}
+        />
+      </Row>
+
+      {asset.variants && asset.variants.length > 0 ? (
+        <Row label="Variant">
+          <SelectInput
+            value={variantName || asset.variants[0]!}
+            ariaLabel="Component variant"
+            onChange={(v) => commit((d) => setProps(d, node.id, { variantName: v }))}
+            options={asset.variants.map((v) => ({ value: v, label: v }))}
+          />
+        </Row>
+      ) : null}
+
+      {asset.propSchema.length === 0 ? (
+        <p className="rounded-lg bg-[var(--surface-2)]/60 px-2.5 py-2 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+          No configurable TypeScript props detected in this component&apos;s interface. Use the wrapper layout, spacing, background, and border controls below.
+        </p>
+      ) : (
+        asset.propSchema.map((prop) => {
+          const val = componentProps[prop.key] ?? prop.defaultValue ?? "";
+          if (prop.type === "boolean") {
+            return (
+              <Row key={prop.key} label={prop.label}>
+                <div className="flex justify-end">
+                  <Switch checked={Boolean(val)} onCheckedChange={(v) => setCompProp(prop.key, v)} />
+                </div>
+              </Row>
+            );
+          }
+          if (prop.type === "select" && prop.options?.length) {
+            return (
+              <Row key={prop.key} label={prop.label}>
+                <SelectInput
+                  value={String(val || prop.options[0]!)}
+                  ariaLabel={prop.label}
+                  onChange={(v) => setCompProp(prop.key, v)}
+                  options={prop.options.map((o) => ({ value: o, label: o }))}
+                />
+              </Row>
+            );
+          }
+          if (prop.type === "color") {
+            return (
+              <Row key={prop.key} label={prop.label}>
+                <ColorInput
+                  value={String(val || "#5a45f2")}
+                  ariaLabel={prop.label}
+                  onCommit={(v) => setCompProp(prop.key, v)}
+                />
+              </Row>
+            );
+          }
+          if (prop.type === "textarea") {
+            return (
+              <div key={prop.key} className="space-y-1">
+                <span className="text-[11.5px] text-[var(--muted-foreground)]">{prop.label}</span>
+                <TextAreaField value={String(val)} onCommit={(v) => setCompProp(prop.key, v)} label={prop.label} />
+              </div>
+            );
+          }
+          return (
+            <Row key={prop.key} label={prop.label}>
+              <TextInput
+                value={String(val)}
+                numeric={prop.type === "number"}
+                ariaLabel={prop.label}
+                onCommit={(v) => setCompProp(prop.key, prop.type === "number" ? Number(v) || 0 : v)}
+              />
+            </Row>
+          );
+        })
+      )}
     </Section>
   );
 }
@@ -475,8 +728,20 @@ function BackgroundSection() {
         />
       </Row>
       {mode === "gradient" ? (
-        <div className="space-y-2 rounded-[10px] border border-[var(--border)] p-2">
+        <div className="space-y-2 rounded-xl border border-[var(--border)] p-2">
           <div className="h-6 rounded-[7px]" style={{ backgroundImage: image.value }} />
+          <div className="flex items-center gap-1.5">
+            {GRADIENT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                aria-label={`Apply gradient ${preset}`}
+                onClick={() => image.set(preset)}
+                className="h-5 flex-1 cursor-pointer rounded-md border border-white/30 shadow-2xs transition-transform hover:scale-105"
+                style={{ backgroundImage: preset }}
+              />
+            ))}
+          </div>
           <Row label="Type">
             <SelectInput
               value={g.kind}
@@ -519,6 +784,7 @@ function BackgroundSection() {
 function BordersSection() {
   const t = useStudioT();
   const [corners, setCorners] = React.useState(false);
+  const radius = useStyle("border-radius");
   return (
     <Section title={t("studio.sec.borders")} defaultOpen={false}>
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
@@ -528,6 +794,13 @@ function BordersSection() {
       <StyleColor prop="border-color" label="Color" />
       <StyleText prop="border" label="Shorthand" placeholder="1px solid #ddd" numeric={false} />
       <StyleText prop="border-radius" label="Radius" placeholder="0" />
+      <div className="flex flex-wrap items-center gap-1">
+        {["0px", "8px", "16px", "24px", "9999px"].map((r) => (
+          <SmallButton key={r} active={radius.value === r} onClick={() => radius.set(r)}>
+            {r === "9999px" ? "Pill" : r}
+          </SmallButton>
+        ))}
+      </div>
       <button type="button" className="text-[11px] font-medium text-[var(--primary)] hover:underline" onClick={() => setCorners((c) => !c)}>
         {corners ? "− Individual corners" : "+ Individual corners"}
       </button>

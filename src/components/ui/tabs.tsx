@@ -91,14 +91,21 @@ export function TabsList({
     const listEl = list.current;
     if (!listEl) return;
     const currentActive = activeRef.current;
+    const escapedActive =
+      currentActive && typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(currentActive)
+        : currentActive.replace(/"/g, '\\"');
     const activeTab =
       (currentActive
         ? listEl.querySelector<HTMLElement>(
-            `[role="tab"][data-value="${CSS.escape(currentActive)}"]`,
+            `[role="tab"][data-value="${escapedActive}"]`,
           )
         : null) ??
       listEl.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
-    if (!activeTab) return;
+    if (!activeTab) {
+      setPill(null);
+      return;
+    }
 
     // Local offsetLeft/offsetTop/offsetWidth/offsetHeight inside `.list`
     // are immune to ancestor CSS transforms (scale, translate, dialog zoom)
@@ -133,11 +140,16 @@ export function TabsList({
     const scroll = viewport.current;
     if (!frame || !scroll) return;
     const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-    const next = {
-      overflow: scroll.scrollWidth > frame.clientWidth + 1,
-      left: scroll.scrollLeft > 1,
-      right: scroll.scrollLeft < max - 1,
-    };
+    const overflow = scroll.scrollWidth > frame.clientWidth + 1;
+    if (!overflow) {
+      setEdges((p) => (!p.overflow && !p.left && !p.right ? p : { overflow: false, left: false, right: false }));
+      return;
+    }
+    const isRtl = getComputedStyle(scroll).direction === "rtl";
+    const pos = Math.abs(scroll.scrollLeft);
+    const next = isRtl
+      ? { overflow, left: pos < max - 1, right: pos > 1 }
+      : { overflow, left: pos > 1, right: pos < max - 1 };
     setEdges((previous) =>
       previous.overflow === next.overflow &&
       previous.left === next.left &&
@@ -150,12 +162,16 @@ export function TabsList({
   const reveal = useCallback(
     (tab: HTMLElement | null) => {
       const scroll = viewport.current;
-      if (!scroll || !tab) return;
+      if (!scroll || !tab || scroll.scrollWidth <= scroll.clientWidth + 1) return;
       const frame = scroll.getBoundingClientRect();
       const item = tab.getBoundingClientRect();
       const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-      const left = frame.left + (scroll.scrollLeft > 1 ? 34 : 0);
-      const right = frame.right - (scroll.scrollLeft < max - 1 ? 34 : 0);
+      const isRtl = getComputedStyle(scroll).direction === "rtl";
+      const pos = Math.abs(scroll.scrollLeft);
+      const hasLeft = isRtl ? pos < max - 1 : pos > 1;
+      const hasRight = isRtl ? pos > 1 : pos < max - 1;
+      const left = frame.left + (hasLeft ? 34 : 0);
+      const right = frame.right - (hasRight ? 34 : 0);
       const delta =
         item.left < left
           ? item.left - left

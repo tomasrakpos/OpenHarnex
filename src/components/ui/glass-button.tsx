@@ -299,6 +299,35 @@ const GLASS_BTN_CSS = `
   font-weight: 500;
 }
 
+/* Compact studio sizes: sm (28px) & xs (24px) */
+.ogb-wrap.ogb-sm.ogb-icon > .ogb-btn > .ogb-inner {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.ogb-wrap.ogb-sm.ogb-pill > .ogb-btn > .ogb-inner {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.ogb-wrap.ogb-xs.ogb-icon > .ogb-btn > .ogb-inner {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+.ogb-wrap.ogb-xs.ogb-pill > .ogb-btn > .ogb-inner {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  font-weight: 500;
+  gap: 4px;
+}
+
+.ogb-wrap.ogb-danger {
+  --ogb-tint: oklch(0.62 0.22 24);
+}
+
 .ogb-wrap > .ogb-btn .ppc-chev {
   flex: none;
   opacity: 0.7;
@@ -353,16 +382,20 @@ function ensureGlassButtonCss() {
 }
 
 export interface GlassButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  /** "icon" = circular icon button (36x36), "pill" = capsule button (height 36px). */
+  /** "icon" = circular icon button, "pill" = capsule button. */
   variant?: "icon" | "pill";
-  /** Boosts the warm orange glass intensity slightly when a mode/state is active. */
+  /** "md" (default 32px), "sm" (28px), "xs" (24px). */
+  size?: "xs" | "sm" | "md";
+  /** Optional semantic tint override. */
+  tone?: "default" | "danger";
+  /** Boosts the glass intensity slightly when a mode/state is active. */
   active?: boolean;
   /** Optional class on the outer perspective wrapper. */
   wrapClassName?: string;
 }
 
 export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>(function GlassButton(
-  { variant = "pill", active = false, wrapClassName, className, children, type = "button", ...props },
+  { variant = "pill", size = "md", tone = "default", active = false, wrapClassName, className, children, type = "button", ...props },
   ref,
 ) {
   ensureGlassButtonCss();
@@ -392,6 +425,9 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
       className={cn(
         "ogb-wrap",
         variant === "icon" ? "ogb-icon" : "ogb-pill",
+        size === "sm" && "ogb-sm",
+        size === "xs" && "ogb-xs",
+        tone === "danger" && "ogb-danger",
         active && "ogb-active",
         wrapClassName,
       )}

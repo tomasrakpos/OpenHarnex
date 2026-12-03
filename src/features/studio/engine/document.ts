@@ -16,6 +16,9 @@ import {
   STYLE_STATES,
   type Breakpoint,
   type DocumentSettings,
+  type ImportedComponentAsset,
+  type ImportedComponentFile,
+  type ImportedPropDef,
   type NodeAnimation,
   type NodeSpec,
   type NodeStyles,
@@ -290,6 +293,15 @@ function sanitizeProps(raw: unknown): Record<string, unknown> {
         .slice(0, 30)
         .filter((item) => item && typeof item === "object")
         .map((item) => ({ a: String((item as Record<string, unknown>).a ?? "").slice(0, 500), b: String((item as Record<string, unknown>).b ?? "").slice(0, 2000) }));
+    } else if (key === "componentProps" && value && typeof value === "object") {
+      const cleanNested: Record<string, string | number | boolean> = {};
+      for (const [nk, nv] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+        if (!/^[a-zA-Z_][\w]{0,40}$/.test(nk) || nk === "__proto__" || nk === "constructor" || nk === "prototype") continue;
+        if (typeof nv === "string") cleanNested[nk] = nv.slice(0, 4000);
+        else if (typeof nv === "number" && Number.isFinite(nv)) cleanNested[nk] = nv;
+        else if (typeof nv === "boolean") cleanNested[nk] = nv;
+      }
+      out[key] = cleanNested;
     }
   }
   return out;
@@ -570,6 +582,162 @@ export function renameDocument(doc: StudioDocument, name: string): StudioDocumen
   return clean ? { ...doc, name: clean, updatedAt: Date.now() } : doc;
 }
 
+function sanitizeImportedAsset(raw: unknown): ImportedComponentAsset | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<ImportedComponentAsset>;
+  if (typeof r.id !== "string" || !/^[\w.:/-]{1,120}$/.test(r.id)) return null;
+  if (typeof r.name !== "string" || !r.name.trim()) return null;
+  if (!Array.isArray(r.files) || r.files.length === 0) return null;
+  const files: ImportedComponentFile[] = r.files
+    .filter((f): f is ImportedComponentFile => !!f && typeof f === "object" && typeof f.path === "string" && typeof f.content === "string")
+    .slice(0, 24)
+    .map((f) => ({
+      path: f.path.replace(/^\/+/, "").slice(0, 200),
+      content: f.content.slice(0, 150_000),
+      role: f.role === "demo" || f.role === "style" || f.role === "util" ? f.role : "component",
+    }));
+  if (!files.length) return null;
+  const propSchema: ImportedPropDef[] = Array.isArray(r.propSchema)
+    ? r.propSchema
+        .filter((p): p is ImportedPropDef => !!p && typeof p === "object" && typeof p.key === "string" && typeof p.label === "string")
+        .slice(0, 40)
+        .map((p) => ({
+          key: p.key.slice(0, 64),
+          label: p.label.slice(0, 80),
+          type:
+            p.type === "number" ||
+            p.type === "boolean" ||
+            p.type === "color" ||
+            p.type === "select" ||
+            p.type === "textarea" ||
+            p.type === "url"
+              ? p.type
+              : "string",
+          ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
+          ...(Array.isArray(p.options)
+            ? { options: p.options.filter((o): o is string => typeof o === "string").slice(0, 24) }
+            : {}),
+          ...(typeof p.description === "string" ? { description: p.description.slice(0, 200) } : {}),
+        }))
+    : [];
+  const dependencies: Record<string, string> = {};
+  if (r.dependencies && typeof r.dependencies === "object") {
+    for (const [k, v] of Object.entries(r.dependencies).slice(0, 60)) {
+      if (typeof v === "string" && k.length <= 100) dependencies[k] = v.slice(0, 40);
+    }
+  }
+  const cssVars: Record<string, string> = {};
+  if (r.cssVars && typeof r.cssVars === "object") {
+    for (const [k, v] of Object.entries(r.cssVars).slice(0, 80)) {
+      const cleanVal = sanitizeCssValue(v);
+      if (cleanVal && /^--?[\w-]{1,64}$/.test(k)) cssVars[k] = cleanVal;
+    }
+  }
+  return {
+    id: r.id,
+    source:
+      r.source === "harnex-native" || r.source === "shadcn-url" || r.source === "svgl" || r.source === "manual"
+        ? r.source
+        : "21st.dev",
+    ref: typeof r.ref === "string" ? r.ref.slice(0, 200) : r.id,
+    name: r.name.trim().slice(0, 80),
+    ...(typeof r.description === "string" ? { description: r.description.slice(0, 500) } : {}),
+    ...(typeof r.author === "string" ? { author: r.author.slice(0, 80) } : {}),
+    ...(typeof r.category === "string" ? { category: r.category.slice(0, 60) } : {}),
+    ...(typeof r.url === "string" ? { url: r.url.slice(0, 300) } : {}),
+    ...(typeof r.license === "string" ? { license: r.license.slice(0, 120) } : {}),
+    files,
+    entryPath: typeof r.entryPath === "string" && r.entryPath ? r.entryPath.slice(0, 200) : files[0]!.path,
+    ...(typeof r.demoPath === "string" ? { demoPath: r.demoPath.slice(0, 200) } : {}),
+    dependencies,
+    registryDependencies: Array.isArray(r.registryDependencies)
+      ? r.registryDependencies.filter((d): d is string => typeof d === "string").slice(0, 30)
+      : [],
+    ...(Object.keys(cssVars).length ? { cssVars } : {}),
+    ...(typeof r.customCss === "string" ? { customCss: sanitizeStylesheet(r.customCss) } : {}),
+    propSchema,
+    ...(Array.isArray(r.variants) ? { variants: r.variants.filter((v): v is string => typeof v === "string").slice(0, 20) } : {}),
+    installedAt: typeof r.installedAt === "number" ? r.installedAt : Date.now(),
+  };
+}
+
+export function registerExternalComponent(doc: StudioDocument, asset: ImportedComponentAsset): StudioDocument {
+  const clean = sanitizeImportedAsset(asset);
+  if (!clean) return doc;
+  return {
+    ...doc,
+    externalComponents: {
+      ...(doc.externalComponents ?? {}),
+      [clean.id]: clean,
+    },
+    updatedAt: Date.now(),
+  };
+}
+
+function filesEqual(a: ImportedComponentFile[], b: ImportedComponentFile[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((f, idx) => f.path === b[idx]?.path && f.content === b[idx]?.content);
+}
+
+/**
+ * Registers a component asset without silently overwriting existing project component files.
+ * If an identical asset already exists, returns its id; if a different asset collides on id,
+ * allocates a versioned id (`-v2`, `-v3`, ...).
+ */
+export function registerExternalComponentSafe(
+  doc: StudioDocument,
+  asset: ImportedComponentAsset,
+): { doc: StudioDocument; assetId: string; reused: boolean } {
+  const clean = sanitizeImportedAsset(asset);
+  if (!clean) return { doc, assetId: asset.id, reused: false };
+  const existingMap = doc.externalComponents ?? {};
+  const existing = existingMap[clean.id];
+  if (existing) {
+    if (filesEqual(existing.files, clean.files)) {
+      return { doc, assetId: existing.id, reused: true };
+    }
+    let version = 2;
+    let candidate = `${clean.id}-v${version}`.slice(0, 100);
+    while (existingMap[candidate] && !filesEqual(existingMap[candidate]!.files, clean.files)) {
+      version += 1;
+      candidate = `${clean.id}-v${version}`.slice(0, 100);
+    }
+    if (existingMap[candidate]) {
+      return { doc, assetId: candidate, reused: true };
+    }
+    const versioned: ImportedComponentAsset = { ...clean, id: candidate };
+    return {
+      doc: {
+        ...doc,
+        externalComponents: { ...existingMap, [candidate]: versioned },
+        updatedAt: Date.now(),
+      },
+      assetId: candidate,
+      reused: false,
+    };
+  }
+  return {
+    doc: {
+      ...doc,
+      externalComponents: { ...existingMap, [clean.id]: clean },
+      updatedAt: Date.now(),
+    },
+    assetId: clean.id,
+    reused: false,
+  };
+}
+
+export function removeExternalComponent(doc: StudioDocument, assetId: string): StudioDocument {
+  if (!doc.externalComponents?.[assetId]) return doc;
+  const next = { ...doc.externalComponents };
+  delete next[assetId];
+  return {
+    ...doc,
+    externalComponents: Object.keys(next).length ? next : undefined,
+    updatedAt: Date.now(),
+  };
+}
+
 /** Wraps nodes (same parent) in a new container. Returns the wrapper id. */
 export function wrapNodes(doc: StudioDocument, ids: string[], type = "stack"): { doc: StudioDocument; id: string } {
   const targets = topLevelOnly(doc, ids);
@@ -663,6 +831,14 @@ export function parseDocument(json: string | unknown): StudioDocument {
     doc = applyFlags(result.doc, result.id, spec);
   }
   if (r.settings && typeof r.settings === "object") doc = updateSettings(doc, r.settings);
+  if (r.externalComponents && typeof r.externalComponents === "object") {
+    const ext: Record<string, ImportedComponentAsset> = {};
+    for (const [k, v] of Object.entries(r.externalComponents).slice(0, 100)) {
+      const clean = sanitizeImportedAsset(v);
+      if (clean && clean.id === k) ext[k] = clean;
+    }
+    if (Object.keys(ext).length) doc = { ...doc, externalComponents: ext };
+  }
   doc.createdAt = typeof r.createdAt === "number" ? r.createdAt : doc.createdAt;
   return doc;
 }
