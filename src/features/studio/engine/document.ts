@@ -573,6 +573,28 @@ export function replaceStyles(doc: StudioDocument, id: string, styles: NodeStyle
   return touch(doc, { ...doc.nodes, [id]: { ...node, styles: cleanStyles(sanitizeStyles(styles)) } });
 }
 
+/**
+ * "Reset styles" quick action: restores the selected nodes to their component
+ * definitions' default styles (including the responsive defaults baked in at
+ * insert time), discarding user edits. Nodes without a registered def are
+ * skipped; the document is returned unchanged when nothing differs.
+ */
+export function resetToDefaultStyles(doc: StudioDocument, ids: string[]): StudioDocument {
+  const nodes = { ...doc.nodes };
+  let changed = false;
+  for (const id of ids) {
+    const node = nodes[id];
+    if (!node) continue;
+    const def = getDef(node.type);
+    if (!def) continue;
+    const styles = cleanStyles(sanitizeStyles(def.defaults().styles ?? {}));
+    if (JSON.stringify(styles) === JSON.stringify(node.styles)) continue;
+    nodes[id] = { ...node, styles };
+    changed = true;
+  }
+  return changed ? touch(doc, nodes) : doc;
+}
+
 export function updateSettings(doc: StudioDocument, patch: Partial<DocumentSettings>): StudioDocument {
   const settings = { ...doc.settings, ...patch };
   settings.tabletMax = Math.round(Math.min(2000, Math.max(480, Number(settings.tabletMax) || DEFAULT_SETTINGS.tabletMax)));

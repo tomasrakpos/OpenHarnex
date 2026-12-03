@@ -75,28 +75,28 @@ function Dot({ prop }: { prop: string }) {
   return <SourceDot kind={source} title={sourceTitle} onReset={() => set(null)} />;
 }
 
-export function StyleText({ prop, label, placeholder, numeric = true }: { prop: string; label: string; placeholder?: string; numeric?: boolean }) {
+export function StyleText({ prop, label, placeholder, numeric = true, keywords }: { prop: string; label: string; placeholder?: string; numeric?: boolean; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <TextInput value={value} onCommit={(v) => set(v || null)} placeholder={placeholder ?? "auto"} numeric={numeric} ariaLabel={label} />
     </Row>
   );
 }
 
-export function StyleSelect({ prop, label, options }: { prop: string; label: string; options: { value: string; label: string }[] }) {
+export function StyleSelect({ prop, label, options, keywords }: { prop: string; label: string; options: { value: string; label: string }[]; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <SelectInput value={value} onChange={(v) => set(v || null)} options={[{ value: "", label: "—" }, ...options]} ariaLabel={label} />
     </Row>
   );
 }
 
-export function StyleColor({ prop, label }: { prop: string; label: string }) {
+export function StyleColor({ prop, label, keywords }: { prop: string; label: string; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <ColorInput value={value} onCommit={(v) => set(v || null)} ariaLabel={label} />
     </Row>
   );
@@ -106,14 +106,16 @@ export function StyleToggle({
   prop,
   label,
   options,
+  keywords,
 }: {
   prop: string;
   label: string;
   options: { value: string; label: string; icon?: React.ReactNode }[];
+  keywords?: readonly string[];
 }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <ToggleGroup value={value} options={options} onChange={(v) => set(v || null)} ariaLabel={label} />
     </Row>
   );
@@ -136,6 +138,7 @@ export function BoxSides({ base, label }: { base: "padding" | "margin"; label: s
     <div className="space-y-1">
       <Row
         label={label}
+        keywords={[base === "padding" ? "padding" : "margin", "spacing", "box model"]}
         source={
           <SourceDot
             kind={anySet ? "set" : anyInherited ? "inherited" : "unset"}

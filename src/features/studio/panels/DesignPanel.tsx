@@ -11,10 +11,15 @@ import {
   CopyPlus,
   CornerUpLeft,
   Droplets,
+  Eye,
+  EyeOff,
   Italic,
+  Lock,
+  LockOpen,
   Monitor,
   Move,
   Plus,
+  RotateCcw,
   Smartphone,
   Tablet,
   Trash2,
@@ -22,14 +27,23 @@ import {
 } from "lucide-react";
 import * as React from "react";
 import { GlassButton } from "@/components/ui/glass-button";
-import { resolveDecl, setProps, setStyles, updateNode } from "../engine/document";
-import { STUDIO_ICONS, STUDIO_ICON_NAMES } from "../engine/icons";
-import { getDef, readItems, type FieldDef } from "../engine/registry";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import { resolveDecl, resetToDefaultStyles, setProps, setStyles, updateNode } from "../engine/document";
+import { FieldEditor } from "./FieldEditor";
+import { getDef, type FieldDef } from "../engine/registry";
 import { isSafeAssetUrl, sanitizeAttributes, sanitizeClassList, sanitizeCssVars } from "../engine/sanitize";
 import { BREAKPOINTS, type Breakpoint, type StudioNode } from "../engine/types";
 import { useStudioT } from "../i18n";
 import { applyStudioStyles, useStudioStore } from "../state/store";
-import { inputCls, ColorInput, NumberSlider, Row, Section, SelectInput, SmallButton, TextInput } from "../ui/controls";
+import { ColorInput, inputCls, NumberSlider, Row, Section, SelectInput, SmallButton, TextInput } from "../ui/controls";
+import { PropSearchBar, PropSearchProvider } from "../ui/propSearch";
+import { AnimationSection } from "./AnimationSection";
+import { breadcrumbPath } from "./inspectorHelpers";
+import { IconMediaSection } from "./IconMediaSection";
+import { AccessibilitySection } from "./AccessibilitySection";
+import { StatePicker } from "./StatePicker";
+import { StructureSection } from "./StructureSection";
 import {
   BoxSides,
   StyleColor,
@@ -41,8 +55,6 @@ import {
   useStyle,
   useStyleCtx,
 } from "./styleBinding";
-import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
 
 const FONT_OPTIONS = [
   { value: "inherit", label: "Inherit (page font)" },
@@ -88,40 +100,64 @@ export function DesignPanel() {
   const isText = ["text", "heading", "paragraph", "button", "link", "tooltip", "input", "navigation", "accordion", "tabs", "dropdown"].includes(node.type);
   const isMedia = node.type === "image" || node.type === "video";
   return (
-    <StyleCtx.Provider value={ctx}>
-      <ContextBanner />
-      <SelectionQuickBar node={node} ids={ids} />
-      {ids.length > 1 ? (
-        <p className="border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[11.5px] text-[var(--muted-foreground)]">
-          {t("studio.multi", { n: ids.length })}
-        </p>
-      ) : null}
-      {ids.length === 1 ? <GeneralSection node={node} /> : null}
-      {ids.length === 1 && def && def.fields.length ? <ContentSection node={node} fields={def.fields} /> : null}
-      <LayoutSection isContainer={!!def?.container} isMedia={isMedia} />
-      <Section title={t("studio.sec.position")} defaultOpen={false}>
-        <StyleSelect
-          prop="position"
-          label="Position"
-          options={["static", "relative", "absolute", "fixed", "sticky"].map((v) => ({ value: v, label: v }))}
-        />
-        <div className="grid grid-cols-2 gap-x-2 gap-y-2">
-          <StyleText prop="top" label="Top" />
-          <StyleText prop="right" label="Right" />
-          <StyleText prop="bottom" label="Bottom" />
-          <StyleText prop="left" label="Left" />
-        </div>
-        <StyleText prop="z-index" label="Z-index" placeholder="auto" />
-      </Section>
-      <TypographySection defaultOpen={isText} />
-      <BackgroundSection />
-      <BordersSection />
-      <EffectsSection />
-      <TransformSection />
-      <TransitionSection />
-      <ResponsiveSection node={node} ids={ids} bp={bp} />
-      {ids.length === 1 ? <AdvancedSection node={node} /> : null}
-    </StyleCtx.Provider>
+    <PropSearchProvider>
+      <StyleCtx.Provider value={ctx}>
+        <PropSearchBar placeholder={t("studio.searchProps")} label={t("studio.searchProps")} />
+        <ContextBanner />
+        <SelectionQuickBar node={node} ids={ids} />
+        {ids.length > 1 ? (
+          <p className="border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[11.5px] text-[var(--muted-foreground)]">
+            {t("studio.multi", { n: ids.length })}
+          </p>
+        ) : null}
+        {ids.length === 1 ? <GeneralSection node={node} /> : null}
+        {ids.length === 1 && def && def.fields.length ? <ContentSection node={node} fields={def.fields} /> : null}
+        {ids.length === 1 && def ? (
+          <IconMediaSection
+            node={node}
+            fields={def.fields}
+            onChange={(key, value) =>
+              useStudioStore.getState().commit((d) => setProps(d, node.id, { [key]: value }), { coalesce: `prop|${node.id}|${key}` })
+            }
+          />
+        ) : null}
+        <LayoutSection isContainer={!!def?.container} isMedia={isMedia} />
+        <SpacingSection />
+        <Section title={t("studio.sec.position")} defaultOpen={false} keywords={["position", "top", "right", "bottom", "left", "z-index", "stacking", "inset", "fixed", "sticky", "absolute"]}>
+          <StyleSelect
+            prop="position"
+            label="Position"
+            options={["static", "relative", "absolute", "fixed", "sticky"].map((v) => ({ value: v, label: v }))}
+          />
+          <div className="grid grid-cols-2 gap-x-2 gap-y-2">
+            <StyleText prop="top" label="Top" />
+            <StyleText prop="right" label="Right" />
+            <StyleText prop="bottom" label="Bottom" />
+            <StyleText prop="left" label="Left" />
+          </div>
+          <StyleText prop="z-index" label="Z-index" placeholder="auto" keywords={["z-index", "stacking", "layer order", "front", "back"]} />
+        </Section>
+        <TypographySection defaultOpen={isText} />
+        <BackgroundSection />
+        <BordersSection />
+        <EffectsSection />
+        <TransformSection />
+        <TransitionSection />
+        {ids.length === 1 ? (
+          <Section title={t("studio.sec.states")} defaultOpen={false} keywords={["state", "hover", "active", "focus", "disabled", "interaction", "pseudo"]}>
+            <p className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">{t("studio.states.hint")}</p>
+            <StatePicker node={node} />
+          </Section>
+        ) : null}
+        {ids.length === 1 ? (
+          <AnimationSection key={node.id} nodeId={node.id} animation={node.animation} hasChildren={node.children.length > 0} />
+        ) : null}
+        <ResponsiveSection node={node} ids={ids} bp={bp} />
+        {ids.length === 1 ? <AccessibilitySection node={node} /> : null}
+        {ids.length === 1 ? <StructureSection node={node} /> : null}
+        {ids.length === 1 ? <AdvancedSection node={node} /> : null}
+      </StyleCtx.Provider>
+    </PropSearchProvider>
   );
 }
 
@@ -138,10 +174,12 @@ function SelectionQuickBar({ node, ids }: { node: StudioNode; ids: string[] }) {
   const doc = useStudioStore((s) => s.doc);
   const bp = useStudioStore((s) => s.breakpoint);
   const copiedStyle = useStudioStore((s) => s.copiedStyle);
+  const select = useStudioStore((s) => s.select);
   const s = useStudioStore.getState();
   const isRoot = node.id === doc.rootId;
   const decl = resolveDecl(node, bp, "default");
   const isAbs = decl.position === "absolute";
+  const crumbs = React.useMemo(() => (isRoot ? [] : breadcrumbPath(doc, node.id).slice(0, -1)), [doc, node.id, isRoot]);
 
   const applyGlassPreset = () => {
     const sNow = useStudioStore.getState();
@@ -169,6 +207,20 @@ function SelectionQuickBar({ node, ids }: { node: StudioNode; ids: string[] }) {
 
   return (
     <div className="mx-2 mt-2 space-y-1.5 rounded-2xl border border-foreground/[0.08] bg-[var(--surface-1)]/90 p-2 shadow-xs">
+      {crumbs.length ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-0.5 px-1 text-[10.5px] text-[var(--faint)]" aria-label={t("studio.structure.path")}>
+          {crumbs.map((crumb) => (
+            <button
+              key={crumb.id}
+              type="button"
+              onClick={() => select([crumb.id], "replace")}
+              className="max-w-[90px] truncate rounded px-1 py-px transition-colors hover:bg-[var(--hx-hover)] hover:text-foreground"
+            >
+              {crumb.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="flex items-center justify-between gap-2 px-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="rounded-full bg-[var(--primary-soft)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--primary)]">
@@ -176,11 +228,25 @@ function SelectionQuickBar({ node, ids }: { node: StudioNode; ids: string[] }) {
           </span>
           <span className="truncate text-[11.5px] font-medium text-foreground">{node.name}</span>
         </div>
-        {!isRoot ? (
-          <button type="button" className={quickBtnCls} title={t("studio.ctx.selectParent")} aria-label={t("studio.ctx.selectParent")} onClick={s.selectParent}>
-            <CornerUpLeft className="size-3.5" />
+        <div className="flex shrink-0 items-center gap-1">
+          {!node.hidden ? (
+            <button type="button" className={quickBtnCls} title={t("studio.tool.hideEl")} aria-label={t("studio.tool.hideEl")} onClick={() => s.commit((d) => updateNode(d, node.id, { hidden: true }))}>
+              <Eye className="size-3.5" />
+            </button>
+          ) : (
+            <button type="button" className={cn(quickBtnCls, "border-[var(--warning)]/50 text-[var(--warning)]")} title={t("studio.tool.showEl")} aria-label={t("studio.tool.showEl")} onClick={() => s.commit((d) => updateNode(d, node.id, { hidden: false }))}>
+              <EyeOff className="size-3.5" />
+            </button>
+          )}
+          <button type="button" className={cn(quickBtnCls, node.locked && "border-[var(--warning)]/50 text-[var(--warning)]")} title={node.locked ? t("studio.tool.unlockEl") : t("studio.tool.lockEl")} aria-label={node.locked ? t("studio.tool.unlockEl") : t("studio.tool.lockEl")} onClick={() => s.commit((d) => updateNode(d, node.id, { locked: !node.locked }))}>
+            {node.locked ? <Lock className="size-3.5" /> : <LockOpen className="size-3.5" />}
           </button>
-        ) : null}
+          {!isRoot ? (
+            <button type="button" className={quickBtnCls} title={t("studio.ctx.selectParent")} aria-label={t("studio.ctx.selectParent")} onClick={s.selectParent}>
+              <CornerUpLeft className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
       </div>
       {!isRoot ? (
         <div className="flex flex-wrap items-center gap-1">
@@ -189,6 +255,15 @@ function SelectionQuickBar({ node, ids }: { node: StudioNode; ids: string[] }) {
           </button>
           <button type="button" className={quickBtnCls} disabled={!copiedStyle} title={t("studio.tool.pasteStyle")} aria-label={t("studio.tool.pasteStyle")} onClick={s.pasteStyle}>
             <ClipboardPaste className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            className={quickBtnCls}
+            title={t("studio.tool.resetStyles")}
+            aria-label={t("studio.tool.resetStyles")}
+            onClick={() => s.commit((d) => resetToDefaultStyles(d, ids))}
+          >
+            <RotateCcw className="size-3.5" />
           </button>
           <button type="button" className={quickBtnCls} title={t("studio.tool.moveUp")} aria-label={t("studio.tool.moveUp")} onClick={() => s.reorderSelection("up")}>
             <ArrowUp className="size-3.5" />
@@ -258,7 +333,7 @@ function GeneralSection({ node }: { node: StudioNode }) {
   const t = useStudioT();
   const commit = useStudioStore.getState().commit;
   return (
-    <Section title={t("studio.sec.general")}>
+    <Section title={t("studio.sec.general")} keywords={["name", "id", "class", "hide", "lock", "visible", "element", "general"]}>
       <Row label={t("studio.name")}>
         <TextInput value={node.name} numeric={false} onCommit={(v) => v && commit((d) => updateNode(d, node.id, { name: v }))} ariaLabel={t("studio.name")} />
       </Row>
@@ -296,14 +371,16 @@ function GeneralSection({ node }: { node: StudioNode }) {
   );
 }
 
+const MEDIA_FIELD_KINDS = new Set(["icon", "media", "url"]);
+
 function ContentSection({ node, fields }: { node: StudioNode; fields: FieldDef[] }) {
   const t = useStudioT();
   const set = (key: string, value: unknown) =>
     useStudioStore.getState().commit((d) => setProps(d, node.id, { [key]: value }), { coalesce: `prop|${node.id}|${key}` });
-  const visible = fields.filter((f) => f.key !== "elementId");
+  const visible = fields.filter((f) => f.key !== "elementId" && !MEDIA_FIELD_KINDS.has(f.kind));
   if (!visible.length) return null;
   return (
-    <Section title={t("studio.sec.content")}>
+    <Section title={t("studio.sec.content")} keywords={["content", "text", "props", "label", "value", "items", "variant", "settings"]}>
       {visible.map((field) => (
         <FieldEditor key={field.key} field={field} value={node.props[field.key]} onChange={(v) => set(field.key, v)} />
       ))}
@@ -311,128 +388,19 @@ function ContentSection({ node, fields }: { node: StudioNode; fields: FieldDef[]
   );
 }
 
-function FieldEditor({ field, value, onChange }: { field: FieldDef; value: unknown; onChange: (value: unknown) => void }) {
+/** Spacing — padding/margin box editors plus gap controls, grouped together. */
+function SpacingSection() {
   const t = useStudioT();
-  const str = typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
-  switch (field.kind) {
-    case "textarea":
-      return (
-        <div className="space-y-1">
-          <span className="text-[11.5px] text-[var(--muted-foreground)]">{field.label}</span>
-          <TextAreaField value={str} onCommit={onChange} label={field.label} />
-        </div>
-      );
-    case "boolean":
-      return (
-        <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--muted-foreground)]">
-          {field.label}
-          <Switch checked={!!value} onCheckedChange={(v) => onChange(v)} />
-        </label>
-      );
-    case "select":
-      return (
-        <Row label={field.label}>
-          <SelectInput value={str} onChange={onChange} options={field.options ?? []} ariaLabel={field.label} />
-        </Row>
-      );
-    case "number":
-      return (
-        <Row label={field.label}>
-          <TextInput value={str} numeric onCommit={(v) => onChange(v === "" ? undefined : Number(v.replace(/[^\d.-]/g, "")) || 0)} ariaLabel={field.label} />
-        </Row>
-      );
-    case "media":
-    case "url": {
-      const invalid = field.kind === "media" && str && !isSafeAssetUrl(str);
-      return (
-        <div className="space-y-1">
-          <span className="text-[11.5px] text-[var(--muted-foreground)]">{field.label}</span>
-          <TextInput value={str} placeholder={field.placeholder ?? "https://"} onCommit={onChange} ariaLabel={field.label} />
-          {invalid && !/youtu/.test(str) ? <p className="text-[11px] text-[var(--destructive)]">{t("studio.field.invalidUrl")}</p> : null}
-        </div>
-      );
-    }
-    case "icon":
-      return (
-        <div className="space-y-1">
-          <span className="text-[11.5px] text-[var(--muted-foreground)]">{field.label}</span>
-          <div className="grid grid-cols-8 gap-1">
-            {STUDIO_ICON_NAMES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                title={name}
-                aria-label={name}
-                aria-pressed={str === name}
-                onClick={() => onChange(name)}
-                className={cn(
-                  "grid aspect-square place-items-center rounded-[7px] border text-foreground transition-colors",
-                  str === name ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]" : "border-transparent hover:bg-[var(--surface-2)]",
-                )}
-              >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  {STUDIO_ICONS[name]!.map(([tag, attrs], i) => React.createElement(tag, { key: i, ...attrs }))}
-                </svg>
-              </button>
-            ))}
-          </div>
-        </div>
-      );
-    case "items": {
-      const items = readItems(value);
-      const [ca, cb] = field.columns ?? ["Label", "Value"];
-      const update = (next: { a: string; b: string }[]) => onChange(next);
-      return (
-        <div className="space-y-1.5">
-          <span className="text-[11.5px] text-[var(--muted-foreground)]">{field.label}</span>
-          {items.map((item, i) => (
-            <div key={i} className="space-y-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-2)]/50 p-1.5">
-              <div className="flex gap-1">
-                <TextInput value={item.a} placeholder={ca} ariaLabel={ca} onCommit={(v) => update(items.map((it, j) => (j === i ? { ...it, a: v } : it)))} />
-                <SmallButton title={t("studio.field.remove")} tone="danger" onClick={() => update(items.filter((_, j) => j !== i))}>
-                  <Trash2 className="size-3" />
-                </SmallButton>
-              </div>
-              <TextInput value={item.b} placeholder={cb} ariaLabel={cb} onCommit={(v) => update(items.map((it, j) => (j === i ? { ...it, b: v } : it)))} />
-            </div>
-          ))}
-          <SmallButton onClick={() => update([...items, { a: `${ca} ${items.length + 1}`, b: "" }])}>
-            <Plus className="size-3" /> {t("studio.field.addItem")}
-          </SmallButton>
-        </div>
-      );
-    }
-    default:
-      return (
-        <Row label={field.label}>
-          <TextInput value={str} placeholder={field.placeholder} onCommit={onChange} ariaLabel={field.label} />
-        </Row>
-      );
-  }
-}
-
-function TextAreaField({ value, onCommit, label }: { value: string; onCommit: (v: string) => void; label: string }) {
-  const [draft, setDraft] = React.useState(value);
-  const focused = React.useRef(false);
-  React.useEffect(() => {
-    if (!focused.current) setDraft(value);
-  }, [value]);
   return (
-    <textarea
-      aria-label={label}
-      value={draft}
-      rows={3}
-      onFocus={() => (focused.current = true)}
-      onBlur={() => {
-        focused.current = false;
-        if (draft !== value) onCommit(draft);
-      }}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        onCommit(e.target.value);
-      }}
-      className={cn(inputCls, "h-auto resize-y py-1.5 leading-snug")}
-    />
+    <Section title={t("studio.sec.spacing")} keywords={["spacing", "padding", "margin", "gap", "row gap", "column gap", "indent"]}>
+      <BoxSides base="padding" label="Padding" />
+      <BoxSides base="margin" label="Margin" />
+      <StyleText prop="gap" label="Gap" placeholder="0" keywords={["gap", "grid gap", "flex gap"]} />
+      <div className="grid grid-cols-2 gap-x-2 gap-y-2">
+        <StyleText prop="row-gap" label="Row gap" placeholder="0" />
+        <StyleText prop="column-gap" label="Col gap" placeholder="0" />
+      </div>
+    </Section>
   );
 }
 
@@ -445,7 +413,7 @@ function LayoutSection({ isMedia }: { isContainer: boolean; isMedia: boolean }) 
   const cols = useStyle("grid-template-columns");
   const colCount = cols.value.match(/^repeat\((\d+)/)?.[1] ?? "";
   return (
-    <Section title={t("studio.sec.layout")}>
+    <Section title={t("studio.sec.layout")} keywords={["layout", "display", "flex", "grid", "width", "height", "dimensions", "size", "columns", "overflow", "wrap", "justify", "align", "object fit", "aspect", "box sizing", "resize"]}>
       <StyleToggle
         prop="display"
         label="Display"
@@ -501,7 +469,6 @@ function LayoutSection({ isMedia }: { isContainer: boolean; isMedia: boolean }) 
             label="Align"
             options={["stretch", "flex-start", "center", "flex-end", "baseline"].map((v) => ({ value: v, label: v }))}
           />
-          <StyleText prop="gap" label="Gap" placeholder="0" />
         </>
       ) : null}
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
@@ -512,9 +479,7 @@ function LayoutSection({ isMedia }: { isContainer: boolean; isMedia: boolean }) 
         <StyleText prop="min-height" label="Min H" />
         <StyleText prop="max-height" label="Max H" placeholder="none" />
       </div>
-      <BoxSides base="padding" label="Padding" />
-      <BoxSides base="margin" label="Margin" />
-      <StyleSelect prop="overflow" label="Overflow" options={["visible", "hidden", "auto", "scroll", "clip"].map((v) => ({ value: v, label: v }))} />
+      <StyleSelect prop="overflow" label="Overflow" options={["visible", "hidden", "auto", "scroll", "clip"].map((v) => ({ value: v, label: v }))} keywords={["overflow", "scroll", "clip", "auto scroll"]} />
       <StyleText prop="aspect-ratio" label="Aspect" placeholder="16 / 9" numeric={false} />
       {isMedia ? (
         <StyleSelect prop="object-fit" label="Fit" options={["cover", "contain", "fill", "none", "scale-down"].map((v) => ({ value: v, label: v }))} />
@@ -532,17 +497,17 @@ function LayoutSection({ isMedia }: { isContainer: boolean; isMedia: boolean }) 
 function TypographySection({ defaultOpen }: { defaultOpen: boolean }) {
   const t = useStudioT();
   return (
-    <Section title={t("studio.sec.typography")} defaultOpen={defaultOpen}>
+    <Section title={t("studio.sec.typography")} defaultOpen={defaultOpen} keywords={["typography", "font", "text", "size", "weight", "line height", "letter spacing", "tracking", "alignment", "color", "decoration", "case", "style", "shadow", "spacing", "indent"]}>
       <StyleSelect prop="font-family" label="Font" options={FONT_OPTIONS} />
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
-        <StyleText prop="font-size" label="Size" placeholder="16px" />
+        <StyleText prop="font-size" label="Size" placeholder="16px" keywords={["font size", "text size"]} />
         <StyleSelect
           prop="font-weight"
           label="Weight"
           options={["300", "400", "500", "600", "700", "800", "900"].map((v) => ({ value: v, label: v }))}
         />
-        <StyleText prop="line-height" label="Line h." placeholder="1.5" />
-        <StyleText prop="letter-spacing" label="Tracking" placeholder="0" />
+        <StyleText prop="line-height" label="Line h." placeholder="1.5" keywords={["line height", "leading"]} />
+        <StyleText prop="letter-spacing" label="Tracking" placeholder="0" keywords={["letter spacing", "kerning", "tracking"]} />
       </div>
       <StyleColor prop="color" label="Color" />
       <StyleToggle
@@ -558,7 +523,7 @@ function TypographySection({ defaultOpen }: { defaultOpen: boolean }) {
       <StyleToggle prop="font-style" label="Style" options={[{ value: "normal", label: "Normal" }, { value: "italic", label: "Italic", icon: <Italic className="size-3.5" /> }]} />
       <StyleSelect prop="text-transform" label="Case" options={["none", "uppercase", "lowercase", "capitalize"].map((v) => ({ value: v, label: v }))} />
       <StyleSelect prop="text-decoration" label="Decoration" options={["none", "underline", "line-through", "overline"].map((v) => ({ value: v, label: v }))} />
-      <StyleText prop="text-shadow" label="Text shadow" placeholder="none" numeric={false} />
+      <StyleText prop="text-shadow" label="Text shadow" placeholder="none" numeric={false} keywords={["text shadow", "shadow"]} />
     </Section>
   );
 }
@@ -581,7 +546,7 @@ function BackgroundSection() {
   const writeGradient = (next: typeof g) =>
     image.set(next.kind === "linear" ? `linear-gradient(${next.angle}deg, ${next.from}, ${next.to})` : `radial-gradient(circle, ${next.from}, ${next.to})`);
   return (
-    <Section title={t("studio.sec.background")} defaultOpen={false}>
+    <Section title={t("studio.sec.background")} defaultOpen={false} keywords={["background", "fill", "gradient", "image", "color", "cover", "contain", "repeat", "position", "attachment"]}>
       <StyleColor prop="background-color" label="Color" />
       <Row label="Fill">
         <SelectInput
@@ -649,7 +614,7 @@ function BackgroundSection() {
           <StyleSelect prop="background-repeat" label="Repeat" options={["no-repeat", "repeat", "repeat-x", "repeat-y"].map((v) => ({ value: v, label: v }))} />
         </>
       ) : null}
-      <StyleText prop="background-image" label="CSS value" placeholder="none" numeric={false} />
+      <StyleText prop="background-image" label="CSS value" placeholder="none" numeric={false} keywords={["background image", "bg image", "image"]} />
     </Section>
   );
 }
@@ -659,14 +624,14 @@ function BordersSection() {
   const [corners, setCorners] = React.useState(false);
   const radius = useStyle("border-radius");
   return (
-    <Section title={t("studio.sec.borders")} defaultOpen={false}>
+    <Section title={t("studio.sec.borders")} defaultOpen={false} keywords={["border", "radius", "corner", "corners", "outline", "stroke", "width", "style", "color", "dividers"]}>
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
         <StyleText prop="border-width" label="Width" placeholder="0" />
         <StyleSelect prop="border-style" label="Style" options={["none", "solid", "dashed", "dotted", "double"].map((v) => ({ value: v, label: v }))} />
       </div>
       <StyleColor prop="border-color" label="Color" />
       <StyleText prop="border" label="Shorthand" placeholder="1px solid #ddd" numeric={false} />
-      <StyleText prop="border-radius" label="Radius" placeholder="0" />
+      <StyleText prop="border-radius" label="Radius" placeholder="0" keywords={["border radius", "radius", "corner radius", "rounded"]} />
       <div className="flex flex-wrap items-center gap-1">
         {["0px", "8px", "16px", "24px", "9999px"].map((r) => (
           <SmallButton key={r} active={radius.value === r} onClick={() => radius.set(r)}>
@@ -704,8 +669,8 @@ function EffectsSection() {
   const setMany = useSetStyles();
   const knownShadow = SHADOWS.find((s) => s.value === shadow.value);
   return (
-    <Section title={t("studio.sec.effects")} defaultOpen={false}>
-      <Row label="Opacity">
+    <Section title={t("studio.sec.effects")} defaultOpen={false} keywords={["effects", "opacity", "shadow", "blur", "filter", "backdrop", "blend", "cursor", "glass", "brightness", "contrast", "saturate"]}>
+      <Row label="Opacity" keywords={["opacity", "transparency", "fade"]}>
         <NumberSlider
           value={opacity.value === "" ? 1 : Number(opacity.value)}
           min={0}
@@ -723,7 +688,7 @@ function EffectsSection() {
           onChange={(v) => v !== "__custom" && shadow.set(v || null)}
         />
       </Row>
-      <StyleText prop="box-shadow" label="Shadow CSS" placeholder="none" numeric={false} />
+      <StyleText prop="box-shadow" label="Shadow CSS" placeholder="none" numeric={false} keywords={["shadow", "box shadow", "elevation", "drop shadow"]} />
       <Row label="Blur">
         <NumberSlider
           value={blurValue(filter.value)}
@@ -749,7 +714,7 @@ function EffectsSection() {
           }
         />
       </Row>
-      <StyleText prop="filter" label="Filter CSS" placeholder="none" numeric={false} />
+      <StyleText prop="filter" label="Filter CSS" placeholder="none" numeric={false} keywords={["filter", "blur", "brightness", "contrast", "saturate", "grayscale"]} />
       <StyleSelect
         prop="mix-blend-mode"
         label="Blend"
@@ -767,7 +732,7 @@ function TransformSection() {
   const scale = useStyle("scale");
   const [tx = "", ty = ""] = translate.value.split(/\s+/);
   return (
-    <Section title={t("studio.sec.transform")} defaultOpen={false}>
+    <Section title={t("studio.sec.transform")} defaultOpen={false} keywords={["transform", "move", "translate", "rotate", "rotation", "scale", "origin", "skew", "perspective"]}>
       <Row label="Move X / Y">
         <TextInput value={tx === "none" ? "" : tx} numeric placeholder="0px" ariaLabel="Translate X" onCommit={(v) => translate.set(v || ty ? `${v || "0px"} ${ty || "0px"}` : null)} />
         <TextInput value={ty} numeric placeholder="0px" ariaLabel="Translate Y" onCommit={(v) => translate.set(tx || v ? `${tx && tx !== "none" ? tx : "0px"} ${v || "0px"}` : null)} />
@@ -790,7 +755,7 @@ function TransformSection() {
         label="Origin"
         options={["center", "top left", "top", "top right", "left", "right", "bottom left", "bottom", "bottom right"].map((v) => ({ value: v, label: v }))}
       />
-      <StyleText prop="transform" label="Transform CSS" placeholder="none" numeric={false} />
+      <StyleText prop="transform" label="Transform CSS" placeholder="none" numeric={false} keywords={["transform", "skew", "matrix", "3d"]} />
     </Section>
   );
 }
@@ -803,7 +768,7 @@ function TransitionSection() {
   const cur = parsed ?? { prop: "all", duration: 200, easing: "ease", delay: 0 };
   const write = (next: typeof cur) => transition.set(`${next.prop} ${next.duration}ms ${next.easing}${next.delay ? ` ${next.delay}ms` : ""}`);
   return (
-    <Section title={t("studio.sec.transitions")} defaultOpen={false}>
+    <Section title={t("studio.sec.transitions")} defaultOpen={false} keywords={["transition", "duration", "easing", "delay", "motion", "timing", "animate on hover"]}>
       {transition.value && !parsed ? null : (
         <>
           <Row label="Property">
@@ -825,7 +790,7 @@ function TransitionSection() {
           </Row>
         </>
       )}
-      <StyleText prop="transition" label="Transition CSS" placeholder="none" numeric={false} />
+      <StyleText prop="transition" label="Transition CSS" placeholder="none" numeric={false} keywords={["transition", "duration", "easing"]} />
     </Section>
   );
 }
@@ -841,7 +806,7 @@ function ResponsiveSection({ node, ids, bp }: { node: StudioNode; ids: string[];
     mobile: <Smartphone className="size-3.5" />,
   };
   return (
-    <Section title={t("studio.sec.responsive")} defaultOpen={bp !== "base"}>
+    <Section title={t("studio.sec.responsive")} defaultOpen={bp !== "base"} keywords={["responsive", "breakpoint", "mobile", "tablet", "desktop", "visibility", "hidden", "overrides", "screens", "device"]}>
       <Row label={t("studio.visibleOn")}>
         <div className="flex gap-1">
           {BREAKPOINTS.map((b) => {
@@ -946,7 +911,7 @@ function AdvancedSection({ node }: { node: StudioNode }) {
     "grid size-7 shrink-0 place-items-center rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)]/50 hover:text-[var(--primary)] disabled:opacity-40";
 
   return (
-    <Section title={t("studio.sec.advanced")} defaultOpen={false} right={<Wrench className="size-3.5 text-[var(--muted-foreground)]" />}>
+    <Section title={t("studio.sec.advanced")} defaultOpen={false} keywords={["advanced", "css", "variables", "attributes", "html", "aria", "data", "class", "id", "custom", "developer"]}>
       <p className="px-0.5 text-[11px] leading-snug text-[var(--muted-foreground)]">{t("studio.attrHint")}</p>
       {attrEntries.map(([key, value]) => (
         <Row key={key} label={key}>
