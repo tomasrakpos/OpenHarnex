@@ -7,8 +7,11 @@ permissions:
 jobs:
   p:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - run: |
+      - name: probe
+        run: |
           B=https://openharnex.pages.dev
           echo "config: $(curl -sS -w ' %{http_code}' $B/api/config)"
           echo "session: $(curl -sS -o /tmp/s -w '%{http_code}' $B/api/session) $(head -c 120 /tmp/s)"
