@@ -381,6 +381,15 @@ export function sanitizeScratchpadLeakage(
   }
 
   // Still inside leading scratchpad (or model emitted nothing except scratchpad).
+  //
+  // FINAL SAFETY NET (only for a COMPLETED stream, `isStreaming: false`): a real
+  // reply must never come back empty. Everything the stripper classified as
+  // "scratchpad" here was never followed by a line it recognises as the answer,
+  // so the raw text is all the model produced. Returning "" would make the chat
+  // store treat a finished reply as a failed one — the bubble stayed on the
+  // "response interrupted" error while the server had already generated (and
+  // billed) a perfectly good answer.
+  if (!isStreaming) return text.trim() ? stripTrailingSuggestionScratchpad(text) : "";
   return "";
 }
 

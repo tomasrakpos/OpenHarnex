@@ -2427,8 +2427,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         } else if (partial) {
           window.setTimeout(() => void useAuthStore.getState().refresh(), 300);
         }
-        const isMidStream = Boolean(partial.trim() || controller.signal.aborted);
-        const errMessage = isMidStream ? "error.interrupted" : (apiError.message ?? "error.serverBusy");
+        // An interruption is a stream that was cut while it was still producing
+        // text (Stop button, dropped network, refresh). A finished stream that
+        // simply produced nothing must say so instead of blaming the connection.
+        const aborted = controller.signal.aborted || apiError.message === "aborted";
+        const isMidStream = Boolean(partial.trim()) && aborted;
+        const errMessage = isMidStream
+          ? "error.interrupted"
+          : apiError.message && apiError.message !== "aborted"
+            ? apiError.message
+            : partial.trim()
+              ? "error.interrupted"
+              : "error.empty";
         const persisted = get().messages.find((m) => m.id === assistantId);
         if (persisted) {
           const failed: Message = {
