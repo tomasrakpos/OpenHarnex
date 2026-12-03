@@ -117,6 +117,23 @@ export function sanitizeClassList(raw: unknown): string[] {
   return out;
 }
 
+const CSS_VAR_NAME_RE = /^--(?!hs-)[a-z][a-z0-9-]{0,40}$/;
+const CSS_VAR_COUNT_MAX = 40;
+/** Custom CSS variables on a node — --name keys only, engine's own --hs-* names blocked. */
+export function sanitizeCssVars(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const name = key.trim().toLowerCase();
+    if (!CSS_VAR_NAME_RE.test(name)) continue;
+    if (typeof value !== "string" || value.length > 300) continue;
+    if (!sanitizeCssValue(value)) continue;
+    out[name] = value;
+    if (Object.keys(out).length >= CSS_VAR_COUNT_MAX) break;
+  }
+  return out;
+}
+
 const ATTR_NAME_RE = /^(data-[a-z][\w-]{0,40}|aria-[a-z]{2,30}|role|title|lang|dir|tabindex)$/;
 export function sanitizeAttributes(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};

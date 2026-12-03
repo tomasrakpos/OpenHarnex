@@ -6,7 +6,6 @@
 import { getDef, type RenderContext } from "./registry";
 import { escapeHtml, escapeInlineScript, sanitizeStylesheet } from "./sanitize";
 import type { Breakpoint, NodeAnimation, StudioDocument, StudioNode, StyleDecl, StyleState } from "./types";
-import { compileTwentyFirstSandboxHtml } from "../twentyfirst/sandboxCompiler";
 import { isRaw, isSlot, VOID_TAGS, type VChild, type VNode } from "./vnode";
 
 export const nodeClass = (id: string) => `hs-${id}`;
@@ -171,6 +170,8 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
 
   for (const node of nodes) {
     const cls = nodeClass(node.id);
+    const varBlock = node.cssVars && Object.keys(node.cssVars).length ? declBlock(node.cssVars) : "";
+    if (varBlock) base.push(`.${cls} { ${varBlock} }`);
     for (const bp of ["base", "tablet", "mobile"] as const) {
       const states = node.styles[bp];
       if (!states) continue;
@@ -307,6 +308,91 @@ img, video { max-width: 100%; }
 .hs-drawer-head { display: flex; align-items: center; justify-content: space-between; }
 .hs-drawer-close { border: 0; background: rgba(9,12,25,0.06); width: 28px; height: 28px; border-radius: 9999px; font-size: 16px; cursor: pointer; }
 .hs-marquee-pill { padding: 8px 16px; border-radius: 9999px; background: rgba(255,255,255,0.78); border: 1px solid rgba(9,12,25,0.1); font-size: 13px; font-weight: 600; color: #2a3147; }
+
+/* ---- catalog expansion runtime classes (variants; element styles win) ---- */
+.hs-tag.hs-tag-soft { background: rgba(90,69,242,0.09); color: #5a45f2; border-color: transparent; }
+.hs-tag.hs-tag-solid { background: #5a45f2; color: #fff; border-color: transparent; }
+.hs-tag.hs-tag-outline { background: transparent; color: #2a3147; border-color: rgba(9,12,25,0.14); }
+.hs-tag.hs-tag-success { background: rgba(15,157,105,0.12); color: #0b6e4a; border-color: transparent; }
+.hs-tag.hs-tag-warning { background: rgba(245,158,11,0.14); color: #92400e; border-color: transparent; }
+.hs-tag.hs-tag-danger { background: rgba(239,68,68,0.12); color: #991b1b; border-color: transparent; }
+.hs-counter.hs-counter-primary { background: #5a45f2; }
+.hs-counter.hs-counter-success { background: #0f9d69; }
+.hs-counter.hs-counter-danger { background: #ef4444; }
+.hs-counter.hs-counter-neutral { background: #5c6478; }
+.hs-announce { color: #fff; }
+.hs-announce.hs-announce-primary { background: linear-gradient(90deg, #5a45f2, #7c3aed); }
+.hs-announce.hs-announce-dark { background: #0b1020; }
+.hs-announce.hs-announce-soft { background: rgba(90,69,242,0.09); color: #2d2380; }
+.hs-announce a { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.hs-announce.hs-announce-soft a { color: #5a45f2; }
+.hs-announce-close { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); opacity: 0.7; display: inline-flex; }
+.hs-pricing.is-highlighted { border: 1.5px solid #5a45f2 !important; box-shadow: 0 20px 48px -16px rgba(90,69,242,0.35) !important; }
+.hs-toast { display: flex; gap: 11px; align-items: flex-start; padding: 14px 16px; border-radius: 14px; border: 1px solid transparent; box-shadow: 0 8px 24px rgba(20,28,60,0.08); }
+.hs-toast.hs-toast-info { background: rgba(90,69,242,0.07); border-color: rgba(90,69,242,0.25); color: #2d2380; }
+.hs-toast.hs-toast-success { background: rgba(15,157,105,0.08); border-color: rgba(15,157,105,0.28); color: #0b6e4a; }
+.hs-toast.hs-toast-warning { background: rgba(245,158,11,0.1); border-color: rgba(245,158,11,0.32); color: #92400e; }
+.hs-toast.hs-toast-danger { background: rgba(239,68,68,0.08); border-color: rgba(239,68,68,0.3); color: #991b1b; }
+.hs-toast strong, .hs-toast p { margin: 0; color: inherit; }
+.hs-toast-ico { display: inline-flex; flex: none; padding-top: 1px; }
+.hs-toast-info .hs-toast-ico, .hs-toast-info .hs-toast-action { color: #5a45f2; }
+.hs-toast-success .hs-toast-ico, .hs-toast-success .hs-toast-action { color: #0f9d69; }
+.hs-toast-warning .hs-toast-ico, .hs-toast-warning .hs-toast-action { color: #d97706; }
+.hs-toast-danger .hs-toast-ico, .hs-toast-danger .hs-toast-action { color: #ef4444; }
+.hs-toast .hs-toast-action { border: 0; background: transparent; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; padding: 2px 0; align-self: flex-start; }
+.hs-toast .hs-toast-close { margin-inline-start: auto; opacity: 0.5; display: inline-flex; align-self: flex-start; color: inherit; }
+.hs-glass { border: 1px solid rgba(255,255,255,0.55); box-shadow: 0 18px 44px rgba(20,28,60,0.18), inset 0 1px 0 rgba(255,255,255,0.5); color: #0b1020; }
+.hs-glass.hs-glass-light { background-color: rgba(255,255,255,0.55); }
+.hs-glass.hs-glass-dark { background-color: rgba(11,16,32,0.45); border-color: rgba(255,255,255,0.16); color: #fff; }
+.hs-glass.hs-glass-primary { background-color: rgba(90,69,242,0.28); border-color: rgba(255,255,255,0.3); color: #fff; }
+.hs-msg { display: flex; gap: 10px; width: 100%; justify-content: flex-start; }
+.hs-msg.hs-msg-user { justify-content: flex-end; }
+.hs-msg.hs-msg-system { justify-content: center; }
+.hs-msg.hs-msg-system span { padding: 5px 13px; border-radius: 9999px; background: #f2f4fa; color: #5c6478; font-size: 12px; font-weight: 500; }
+.hs-msg-col { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 82%; }
+.hs-msg-col-user { align-items: flex-end; }
+.hs-msg-meta { display: flex; gap: 8px; align-items: baseline; }
+.hs-msg-meta strong { font-size: 12px; font-weight: 700; color: #0b1020; }
+.hs-msg-meta span { font-size: 11px; color: #8b92a6; }
+.hs-msg-bubble { max-width: 100%; padding: 12px 16px; border-radius: 18px 18px 18px 4px; background: #fff; border: 1px solid rgba(9,12,25,0.1); color: #2a3147; font-size: 14px; line-height: 1.55; box-shadow: 0 4px 14px rgba(20,28,60,0.06); white-space: pre-wrap; }
+.hs-msg-bubble-user { border-radius: 18px 18px 4px 18px; background: #5a45f2; border-color: transparent; color: #fff; box-shadow: 0 6px 18px rgba(90,69,242,0.25); }
+.hs-msg-avatar { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9999px; flex: none; align-self: flex-end; background: linear-gradient(135deg, #0e9bab, #5a45f2); color: #fff; }
+.hs-msg-avatar-user { background: linear-gradient(135deg, #5a45f2, #7c3aed); }
+.hs-prompt { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 20px; border: 1.5px solid rgba(9,12,25,0.1); background: #fff; box-shadow: 0 12px 32px rgba(20,28,60,0.1); }
+.hs-prompt-input { border: 0; outline: none; resize: none; background: transparent; font: inherit; font-size: 14px; line-height: 1.5; color: #0b1020; min-height: 48px; }
+.hs-prompt-model { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 9999px; background: #f2f4fa; color: #2a3147; font-size: 12px; font-weight: 600; }
+.hs-prompt-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; border: 1px solid rgba(9,12,25,0.1); background: #fff; color: #5c6478; cursor: pointer; flex: none; }
+.hs-prompt-send { display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 11px; border: 0; background: #5a45f2; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 6px 16px rgba(90,69,242,0.3); flex: none; }
+.hs-thinking { display: inline-flex; align-items: center; gap: 10px; padding: 9px 15px; border-radius: 9999px; background: #f2f4fa; }
+.hs-thinking-dark { background: rgba(255,255,255,0.08); }
+.hs-thinking-dot { width: 7px; height: 7px; border-radius: 9999px; background: #5a45f2; display: inline-block; animation: hs-thinking 1.2s infinite ease-in-out; }
+.hs-thinking-dark .hs-thinking-dot { background: #fff; }
+.hs-thinking-label { font-size: 12.5px; font-weight: 500; color: #5c6478; }
+.hs-thinking-dark .hs-thinking-label { color: rgba(255,255,255,0.85); }
+@keyframes hs-thinking { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+.hs-tool { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px; border-radius: 12px; border: 1px solid transparent; }
+.hs-tool.hs-tool-running { background: rgba(90,69,242,0.09); border-color: rgba(90,69,242,0.22); color: #2d2380; }
+.hs-tool.hs-tool-done { background: rgba(15,157,105,0.09); border-color: rgba(15,157,105,0.25); color: #0b6e4a; }
+.hs-tool.hs-tool-error { background: rgba(239,68,68,0.08); border-color: rgba(239,68,68,0.26); color: #991b1b; }
+.hs-tool-ico { display: inline-flex; flex: none; }
+.hs-spin { animation: hs-spin 1s linear infinite; }
+@keyframes hs-spin { to { transform: rotate(360deg); } }
+.hs-dock { display: inline-flex; align-items: flex-end; gap: 6px; padding: 10px 14px; border-radius: 22px; background: rgba(17,20,40,0.78); border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 20px 50px rgba(8,10,25,0.45); backdrop-filter: blur(14px); }
+.hs-dock button { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 14px; border: 0; cursor: pointer; color: rgba(255,255,255,0.65); background: rgba(255,255,255,0.06); transition: transform 150ms ease, background 150ms ease; }
+.hs-dock button:hover { transform: translateY(-4px) scale(1.08); color: #fff; }
+.hs-dock button.is-active { background: linear-gradient(135deg, #5a45f2, #7c3aed); color: #fff; box-shadow: 0 8px 20px rgba(90,69,242,0.45); }
+.hs-dock-dot { position: absolute; bottom: -7px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 9999px; background: #fff; }
+.hs-tabbar { display: flex; align-items: center; justify-content: space-around; padding: 10px 8px; border-radius: 20px; background: #fff; border: 1px solid rgba(9,12,25,0.1); box-shadow: 0 14px 34px rgba(20,28,60,0.14); }
+.hs-tabbar button { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 14px; border: 0; background: transparent; cursor: pointer; color: #8b92a6; border-radius: 12px; font: inherit; }
+.hs-tabbar button.is-active { color: #5a45f2; }
+.hs-tabbar button span { font-size: 10.5px; font-weight: 500; }
+.hs-tabbar button.is-active span { font-weight: 700; }
+.hs-spotlight::before { content: ""; position: absolute; inset: -40%; background: radial-gradient(circle at 30% 20%, rgba(124,58,237,0.4), transparent 45%), radial-gradient(circle at 75% 70%, rgba(14,155,171,0.3), transparent 45%); pointer-events: none; }
+.hs-spotlight:hover::before { opacity: 1; }
+.hs-border-glow { position: relative; border: 1px solid transparent; background: linear-gradient(#12142b, #12142b) padding-box, linear-gradient(120deg, #5a45f2, #0e9bab 45%, #f59e0b 90%) border-box; color: #fff; }
+.hs-shimmer-text { display: inline-block; font-weight: 800; letter-spacing: -0.02em; background: linear-gradient(100deg, #5a45f2 20%, #0e9bab 40%, #f59e0b 60%, #5a45f2 80%); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hs-shimmer-text 3.2s linear infinite; }
+@keyframes hs-shimmer-text { to { background-position: 200% center; } }
+.hs-gradient-text { display: inline-block; font-weight: 800; letter-spacing: -0.02em; -webkit-background-clip: text; background-clip: text; color: transparent; }
 `.trim();
 }
 
@@ -352,25 +438,6 @@ function nodeToHtml(doc: StudioDocument, id: string, ctx: RenderContext, depth: 
   const extra: Record<string, string | boolean> = { ...(node.attributes ?? {}), class: classes.join(" ") };
   if (node.animation && node.animation.preset !== "none" && (node.animation.trigger === "inView" || node.animation.trigger === "click")) {
     extra["data-hs-trigger"] = node.animation.trigger;
-  }
-  if (ctx.mode === "export" && node.type === "component-21st") {
-    const assetId = typeof node.props.assetId === "string" ? node.props.assetId : "";
-    const asset = assetId ? doc.externalComponents?.[assetId] : undefined;
-    if (asset) {
-      const minH = Math.max(48, Number(node.props.minHeight) || 160);
-      const srcDoc = compileTwentyFirstSandboxHtml({
-        asset,
-        instanceId: node.id,
-        componentProps: (node.props.componentProps as Record<string, unknown> | undefined) ?? {},
-        variantName: typeof node.props.variantName === "string" ? node.props.variantName : "",
-        themeMode: node.props.themeMode === "dark" || node.props.themeMode === "light" ? node.props.themeMode : "auto",
-        preferDemo: true,
-        interactive: true,
-      });
-      const frameHtml = `<iframe title="${escapeHtml(asset.name)}" sandbox="allow-scripts" data-hs-21st-frame="${escapeHtml(node.id)}" srcdoc="${escapeHtml(srcDoc)}" style="width:100%;min-height:${minH}px;height:${minH}px;border:0;display:block;background:transparent;"></iframe>`;
-      const open = `<${vnode.tag}${attrsToHtml({ ...vnode.attrs, ...extra })}>`;
-      return `${open}${frameHtml}</${vnode.tag}>`;
-    }
   }
   void slot;
   return vnodeToHtml(vnode, slot, indent, extra);
@@ -440,13 +507,6 @@ export const RUNTIME_JS = `(function () {
       form.replaceWith(msg);
     });
   });
-  window.addEventListener("message", function (ev) {
-    if (!ev.data || ev.data.__hx21 !== true || ev.data.type !== "height") return;
-    var f = document.querySelector('[data-hs-21st-frame="' + String(ev.data.instanceId || "").replace(/"/g, "") + '"]');
-    if (f && typeof ev.data.height === "number" && ev.data.height >= 40) {
-      f.style.height = Math.round(ev.data.height) + "px";
-    }
-  });
 })();`;
 
 export interface ExportBundle {
@@ -497,47 +557,3 @@ export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (
   return { html: nodeToHtml(doc, id, ctx, 0), css: generateNodeCss(subDoc, { mode: "export" }) };
 }
 
-/** Exports imported 21st.dev component source files, dependencies, and license attribution for ZIP bundles. */
-export function exportTwentyFirstBundle(doc: StudioDocument): {
-  files: Array<{ path: string; content: string }>;
-  dependencies: Record<string, string>;
-  attribution: string;
-} {
-  const assets = Object.values(doc.externalComponents ?? {});
-  if (!assets.length) return { files: [], dependencies: {}, attribution: "" };
-
-  const files: Array<{ path: string; content: string }> = [];
-  const dependencies: Record<string, string> = {
-    react: "^18.3.1",
-    "react-dom": "^18.3.1",
-  };
-  const attributionLines = [
-    "# Third-Party Component Attribution (21st.dev Ecosystem)",
-    "",
-    "This project includes React/Tailwind components imported via Harnex Studio:",
-    "",
-  ];
-
-  for (const asset of assets) {
-    const folder = asset.id.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase();
-    for (const f of asset.files) {
-      const cleanRel = f.path.replace(/^\/+/, "");
-      files.push({
-        path: `components/21st/${folder}/${cleanRel}`,
-        content: f.content,
-      });
-    }
-    for (const [pkg, ver] of Object.entries(asset.dependencies ?? {})) {
-      if (!dependencies[pkg]) dependencies[pkg] = ver;
-    }
-    attributionLines.push(
-      `- **${asset.name}** (${asset.ref})${asset.author ? ` by ${asset.author}` : ""} — ${asset.license || "See 21st.dev listing"}${asset.url ? ` (${asset.url})` : ""}`,
-    );
-  }
-
-  return {
-    files,
-    dependencies,
-    attribution: attributionLines.join("\n") + "\n",
-  };
-}

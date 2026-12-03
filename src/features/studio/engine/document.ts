@@ -6,6 +6,7 @@
 import { canAccept, COMPONENTS, getDef } from "./registry";
 import {
   sanitizeAttributes,
+  sanitizeCssVars,
   sanitizeClassList,
   sanitizeCssProperty,
   sanitizeCssValue,
@@ -358,6 +359,8 @@ function instantiate(nodes: Record<string, StudioNode>, spec: NodeSpec, parent: 
   if (Object.keys(attrs).length) node.attributes = attrs;
   const classes = sanitizeClassList(spec.classes);
   if (classes.length) node.classes = classes;
+  const cssVars = sanitizeCssVars(spec.cssVars);
+  if (Object.keys(cssVars).length) node.cssVars = cssVars;
   nodes[id] = node;
   const childSpecs = spec.children ?? (spec.props === undefined && spec.styles === undefined ? defaults.children : undefined) ?? [];
   for (const child of childSpecs) {
@@ -394,6 +397,7 @@ export function toSpec(doc: StudioDocument, id: string): NodeSpec | null {
   if (node.responsiveHidden) spec.responsiveHidden = { ...node.responsiveHidden };
   if (node.attributes) spec.attributes = { ...node.attributes };
   if (node.classes) spec.classes = [...node.classes];
+  if (node.cssVars) spec.cssVars = { ...node.cssVars };
   spec.children = node.children.map((child) => toSpec(doc, child)).filter((c): c is NodeSpec => !!c);
   return spec;
 }
@@ -500,7 +504,7 @@ export function moveNodes(doc: StudioDocument, ids: string[], targetParentId: st
 export function updateNode(
   doc: StudioDocument,
   id: string,
-  patch: Partial<Pick<StudioNode, "name" | "hidden" | "locked" | "responsiveHidden" | "animation" | "attributes" | "classes">>,
+  patch: Partial<Pick<StudioNode, "name" | "hidden" | "locked" | "responsiveHidden" | "animation" | "attributes" | "classes" | "cssVars">>,
 ): StudioDocument {
   const node = doc.nodes[id];
   if (!node) return doc;
@@ -512,6 +516,10 @@ export function updateNode(
   if ("animation" in patch) next.animation = patch.animation ? sanitizeAnimation(patch.animation) : undefined;
   if ("attributes" in patch) next.attributes = patch.attributes ? sanitizeAttributes(patch.attributes) : undefined;
   if ("classes" in patch) next.classes = patch.classes ? sanitizeClassList(patch.classes) : undefined;
+  if ("cssVars" in patch) {
+    const vars = patch.cssVars ? sanitizeCssVars(patch.cssVars) : undefined;
+    next.cssVars = vars && Object.keys(vars).length ? vars : undefined;
+  }
   return touch(doc, { ...doc.nodes, [id]: next });
 }
 
@@ -638,7 +646,7 @@ function sanitizeImportedAsset(raw: unknown): ImportedComponentAsset | null {
     source:
       r.source === "harnex-native" || r.source === "shadcn-url" || r.source === "svgl" || r.source === "manual"
         ? r.source
-        : "21st.dev",
+        : "manual",
     ref: typeof r.ref === "string" ? r.ref.slice(0, 200) : r.id,
     name: r.name.trim().slice(0, 80),
     ...(typeof r.description === "string" ? { description: r.description.slice(0, 500) } : {}),
@@ -658,72 +666,6 @@ function sanitizeImportedAsset(raw: unknown): ImportedComponentAsset | null {
     propSchema,
     ...(Array.isArray(r.variants) ? { variants: r.variants.filter((v): v is string => typeof v === "string").slice(0, 20) } : {}),
     installedAt: typeof r.installedAt === "number" ? r.installedAt : Date.now(),
-  };
-}
-
-export function registerExternalComponent(doc: StudioDocument, asset: ImportedComponentAsset): StudioDocument {
-  const clean = sanitizeImportedAsset(asset);
-  if (!clean) return doc;
-  return {
-    ...doc,
-    externalComponents: {
-      ...(doc.externalComponents ?? {}),
-      [clean.id]: clean,
-    },
-    updatedAt: Date.now(),
-  };
-}
-
-function filesEqual(a: ImportedComponentFile[], b: ImportedComponentFile[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((f, idx) => f.path === b[idx]?.path && f.content === b[idx]?.content);
-}
-
-/**
- * Registers a component asset without silently overwriting existing project component files.
- * If an identical asset already exists, returns its id; if a different asset collides on id,
- * allocates a versioned id (`-v2`, `-v3`, ...).
- */
-export function registerExternalComponentSafe(
-  doc: StudioDocument,
-  asset: ImportedComponentAsset,
-): { doc: StudioDocument; assetId: string; reused: boolean } {
-  const clean = sanitizeImportedAsset(asset);
-  if (!clean) return { doc, assetId: asset.id, reused: false };
-  const existingMap = doc.externalComponents ?? {};
-  const existing = existingMap[clean.id];
-  if (existing) {
-    if (filesEqual(existing.files, clean.files)) {
-      return { doc, assetId: existing.id, reused: true };
-    }
-    let version = 2;
-    let candidate = `${clean.id}-v${version}`.slice(0, 100);
-    while (existingMap[candidate] && !filesEqual(existingMap[candidate]!.files, clean.files)) {
-      version += 1;
-      candidate = `${clean.id}-v${version}`.slice(0, 100);
-    }
-    if (existingMap[candidate]) {
-      return { doc, assetId: candidate, reused: true };
-    }
-    const versioned: ImportedComponentAsset = { ...clean, id: candidate };
-    return {
-      doc: {
-        ...doc,
-        externalComponents: { ...existingMap, [candidate]: versioned },
-        updatedAt: Date.now(),
-      },
-      assetId: candidate,
-      reused: false,
-    };
-  }
-  return {
-    doc: {
-      ...doc,
-      externalComponents: { ...existingMap, [clean.id]: clean },
-      updatedAt: Date.now(),
-    },
-    assetId: clean.id,
-    reused: false,
   };
 }
 
@@ -790,6 +732,7 @@ export function parseDocument(json: string | unknown): StudioDocument {
       responsiveHidden: n.responsiveHidden,
       attributes: n.attributes,
       classes: n.classes,
+      cssVars: n.cssVars,
       children: Array.isArray(n.children)
         ? n.children
             .map((c) => (typeof c === "string" ? toNodeSpec(c, depth + 1) : null))

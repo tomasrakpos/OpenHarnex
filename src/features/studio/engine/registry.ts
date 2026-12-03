@@ -2,13 +2,75 @@
 //
 // Each definition declares: library metadata, nesting rules, default subtree,
 // inspector content fields, and a renderer that returns a neutral VNode.
+//
+// The catalog is assembled from the base definitions below plus the focused
+// catalog modules under `catalog/` (extended components & section templates).
+// Every catalog entry has a stable unique id (`comp:<type>` / `tpl:<id>`) and
+// is exposed through `CATALOG` — the single source for the library count.
 
-import { STUDIO_ICONS } from "./icons";
-import { escapeHtml, sanitizeElementId, sanitizeHref, sanitizeMediaSrc } from "./sanitize";
+import {
+  TOKENS,
+  baseAttrs,
+  button,
+  buttonSpec,
+  card,
+  containerAttrs,
+  eyebrow,
+  grid,
+  gridSpec,
+  heading,
+  iconSvg,
+  iconTile as icon,
+  LEAF_FIELDS_ID,
+  num,
+  para,
+  readItems,
+  section,
+  sectionSpec,
+  stack,
+  str,
+  youtubeId,
+  type ItemRow,
+} from "./catalog/helpers";
+import { ADVANCED_DEFS } from "./catalog/defs-advanced";
+import { AI_DEFS } from "./catalog/defs-ai";
+import { BASIC_DEFS } from "./catalog/defs-basic";
+import { CARD_DEFS } from "./catalog/defs-cards";
+import { DASHBOARD_DEFS } from "./catalog/defs-dashboard";
+import { ECOMMERCE_DEFS } from "./catalog/defs-ecommerce";
+import { EFFECTS_DEFS } from "./catalog/defs-effects";
+import { FEEDBACK_DEFS } from "./catalog/defs-feedback";
+import { FORMS_DEFS } from "./catalog/defs-forms";
+import { HERO_DEFS } from "./catalog/defs-hero";
+import { LAYOUT_DEFS } from "./catalog/defs-layout";
+import { MARKETING_DEFS } from "./catalog/defs-marketing";
+import { MEDIA_DEFS } from "./catalog/defs-media";
+import { NAVIGATION_DEFS } from "./catalog/defs-navigation";
+import { escapeHtml, sanitizeHref, sanitizeMediaSrc } from "./sanitize";
 import type { NodeSpec, StudioNode } from "./types";
 import { h, SLOT, type VChild, type VNode } from "./vnode";
 
-export type ComponentCategory = "layout" | "basic" | "forms" | "data" | "interactive" | "advanced" | "media" | "custom";
+// Re-exported for the inspector and AI patch validator.
+export { TOKENS, readItems };
+export type { ItemRow };
+
+export type ComponentCategory =
+  | "layout"
+  | "buttons"
+  | "cards"
+  | "navigation"
+  | "forms"
+  | "basic"
+  | "hero"
+  | "marketing"
+  | "ai"
+  | "dashboard"
+  | "feedback"
+  | "media"
+  | "effects"
+  | "ecommerce"
+  | "advanced"
+  | "custom";
 
 export type FieldKind = "text" | "textarea" | "url" | "media" | "select" | "number" | "boolean" | "icon" | "items";
 
@@ -45,6 +107,8 @@ export interface ComponentDef {
   render: (node: StudioNode, ctx: RenderContext) => VNode;
   /** Prop edited inline on double-click. */
   textProp?: string;
+  /** Extra search terms for the library panel (not rendered). */
+  keywords?: string[];
 }
 
 /** A library entry that inserts a prebuilt subtree of primitives. */
@@ -54,94 +118,12 @@ export interface TemplateDef {
   category: ComponentCategory;
   icon: string;
   description: string;
+  /** Extra search terms for the library panel (not rendered). */
+  keywords?: string[];
   build: () => NodeSpec;
 }
 
-// ---------------------------------------------------------------------------
-// Design tokens inherited from the OpenHarnex design system (src/index.css)
-// ---------------------------------------------------------------------------
-export const TOKENS = {
-  primary: "#5a45f2",
-  primarySoft: "rgba(90, 69, 242, 0.09)",
-  accent: "#0e9bab",
-  foreground: "#0b1020",
-  foregroundSoft: "#2a3147",
-  muted: "#5c6478",
-  faint: "#8b92a6",
-  background: "#f6f7fb",
-  surface1: "#ffffff",
-  surface2: "#f2f4fa",
-  border: "rgba(9, 12, 25, 0.1)",
-  radius: "16px",
-  radiusSm: "12px",
-  font: "\"Inter Variable\", Inter, ui-sans-serif, system-ui, sans-serif",
-  shadow: "0 8px 24px rgba(20, 28, 60, 0.12)",
-  glass: "rgba(255, 255, 255, 0.62)",
-  success: "#0f9d69",
-} as const;
-
-const str = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
-const num = (value: unknown, fallback: number): number => {
-  const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) ? n : fallback;
-};
-
-export interface ItemRow {
-  a: string;
-  b: string;
-}
-
-export function readItems(value: unknown): ItemRow[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
-    .slice(0, 30)
-    .map((item) => ({ a: str(item.a).slice(0, 500), b: str(item.b).slice(0, 2000) }));
-}
-
-function baseAttrs(node: StudioNode): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const elementId = sanitizeElementId(node.props.elementId);
-  if (elementId) attrs.id = elementId;
-  return attrs;
-}
-
-function iconSvg(name: string, size = 24): VNode {
-  const geometry = STUDIO_ICONS[name] ?? STUDIO_ICONS.sparkles ?? [];
-  return h(
-    "svg",
-    {
-      xmlns: "http://www.w3.org/2000/svg",
-      width: String(size),
-      height: String(size),
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "2",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-    },
-    geometry.map(([tag, attrs]) => h(tag, { ...attrs })),
-  );
-}
-
-function youtubeId(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:") return null;
-    if (/(^|\.)youtube\.com$/.test(parsed.hostname)) return parsed.searchParams.get("v");
-    if (parsed.hostname === "youtu.be") return parsed.pathname.slice(1) || null;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-const containerAttrs = (node: StudioNode, tag = "div"): VNode => h(tag, baseAttrs(node), [SLOT]);
-
 const INLINE_ONLY = new Set(["button", "link"]);
-const LEAF_FIELDS_ID: FieldDef = { key: "elementId", label: "Element ID", kind: "text", placeholder: "hero" };
 
 // ---------------------------------------------------------------------------
 // Component definitions
@@ -167,22 +149,7 @@ const defs: ComponentDef[] = [
     container: true,
     allowedParents: ["page", "modal"],
     fields: [LEAF_FIELDS_ID, { key: "backgroundVideo", label: "Background video (https .mp4)", kind: "media" }],
-    defaults: () => ({
-      type: "section",
-      styles: {
-        base: {
-          default: {
-            position: "relative",
-            padding: "72px 24px",
-            display: "flex",
-            "flex-direction": "column",
-            "align-items": "center",
-            gap: "24px",
-          },
-        },
-        mobile: { default: { padding: "48px 16px" } },
-      },
-    }),
+    defaults: () => sectionSpec(),
     render: (node) => {
       const video = sanitizeMediaSrc(node.props.backgroundVideo);
       const children: VChild[] = [];
@@ -245,14 +212,7 @@ const defs: ComponentDef[] = [
     description: "CSS grid",
     container: true,
     fields: [LEAF_FIELDS_ID],
-    defaults: () => ({
-      type: "grid",
-      styles: {
-        base: { default: { display: "grid", "grid-template-columns": "repeat(3, minmax(0, 1fr))", gap: "16px", width: "100%" } },
-        tablet: { default: { "grid-template-columns": "repeat(2, minmax(0, 1fr))" } },
-        mobile: { default: { "grid-template-columns": "minmax(0, 1fr)" } },
-      },
-    }),
+    defaults: () => gridSpec(),
     render: (node) => containerAttrs(node),
   },
   {
@@ -377,7 +337,7 @@ const defs: ComponentDef[] = [
   {
     type: "button",
     label: "Button",
-    category: "basic",
+    category: "buttons",
     icon: "RectangleEllipsis",
     description: "Call-to-action button",
     container: false,
@@ -389,35 +349,7 @@ const defs: ComponentDef[] = [
       { key: "disabled", label: "Disabled", kind: "boolean" },
       LEAF_FIELDS_ID,
     ],
-    defaults: () => ({
-      type: "button",
-      props: { text: "Get started", href: "" },
-      styles: {
-        base: {
-          default: {
-            display: "inline-flex",
-            "align-items": "center",
-            "justify-content": "center",
-            gap: "8px",
-            padding: "12px 22px",
-            "border-radius": "9999px",
-            border: "0",
-            "background-color": TOKENS.primary,
-            color: "#ffffff",
-            "font-size": "15px",
-            "font-weight": "600",
-            cursor: "pointer",
-            "text-decoration": "none",
-            transition: "transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease",
-            "box-shadow": "0 6px 18px rgba(90, 69, 242, 0.28)",
-          },
-          hover: { transform: "translateY(-1px) scale(1.02)", "box-shadow": "0 10px 26px rgba(90, 69, 242, 0.34)" },
-          active: { transform: "scale(0.98)" },
-          focusVisible: { outline: "3px solid rgba(90, 69, 242, 0.45)", "outline-offset": "2px" },
-          disabled: { opacity: "0.5", cursor: "not-allowed" },
-        },
-      },
-    }),
+    defaults: () => buttonSpec(),
     render: (node, ctx) => {
       const href = str(node.props.href).trim();
       const attrs: Record<string, string | boolean> = { ...baseAttrs(node) };
@@ -472,7 +404,7 @@ const defs: ComponentDef[] = [
   {
     type: "image",
     label: "Image",
-    category: "basic",
+    category: "media",
     icon: "Image",
     description: "Responsive image",
     container: false,
@@ -593,7 +525,7 @@ const defs: ComponentDef[] = [
   {
     type: "dropdown",
     label: "Dropdown",
-    category: "interactive",
+    category: "navigation",
     icon: "ChevronDown",
     description: "Disclosure menu",
     container: false,
@@ -619,7 +551,7 @@ const defs: ComponentDef[] = [
   {
     type: "modal",
     label: "Modal",
-    category: "interactive",
+    category: "feedback",
     icon: "PanelTop",
     description: "Dialog opened by a button",
     container: true,
@@ -649,7 +581,7 @@ const defs: ComponentDef[] = [
   {
     type: "accordion",
     label: "Accordion",
-    category: "interactive",
+    category: "navigation",
     icon: "ListCollapse",
     description: "Expandable FAQ items",
     container: false,
@@ -677,7 +609,7 @@ const defs: ComponentDef[] = [
   {
     type: "tabs",
     label: "Tabs",
-    category: "interactive",
+    category: "navigation",
     icon: "PanelsTopLeft",
     description: "Tabbed panels",
     container: false,
@@ -717,7 +649,7 @@ const defs: ComponentDef[] = [
   {
     type: "tooltip",
     label: "Tooltip",
-    category: "interactive",
+    category: "basic",
     icon: "MessageSquareText",
     description: "Text with hover hint",
     container: false,
@@ -739,7 +671,7 @@ const defs: ComponentDef[] = [
   {
     type: "navigation",
     label: "Navigation",
-    category: "interactive",
+    category: "navigation",
     icon: "Menu",
     description: "Brand + links bar",
     container: false,
@@ -954,7 +886,7 @@ const defs: ComponentDef[] = [
   {
     type: "glass-button",
     label: "Glass Button",
-    category: "basic",
+    category: "buttons",
     icon: "MousePointerClick",
     description: "Frosted liquid-glass CTA button",
     container: false,
@@ -1007,7 +939,7 @@ const defs: ComponentDef[] = [
   {
     type: "icon-button",
     label: "Icon Button",
-    category: "basic",
+    category: "buttons",
     icon: "CircleDot",
     description: "Circular action button",
     container: false,
@@ -1051,7 +983,7 @@ const defs: ComponentDef[] = [
   {
     type: "button-group",
     label: "Button Group",
-    category: "basic",
+    category: "buttons",
     icon: "MoreHorizontal",
     description: "Primary & secondary actions",
     container: true,
@@ -1570,7 +1502,7 @@ const defs: ComponentDef[] = [
   {
     type: "table",
     label: "Table",
-    category: "data",
+    category: "dashboard",
     icon: "Table",
     description: "Structured data table",
     container: false,
@@ -1631,7 +1563,7 @@ const defs: ComponentDef[] = [
   {
     type: "stat-card",
     label: "Stat / KPI",
-    category: "data",
+    category: "dashboard",
     icon: "BarChart3",
     description: "Metric card with trend",
     container: false,
@@ -1675,7 +1607,7 @@ const defs: ComponentDef[] = [
   {
     type: "progress",
     label: "Progress Bar",
-    category: "data",
+    category: "feedback",
     icon: "Activity",
     description: "Percentage progress indicator",
     container: false,
@@ -1702,7 +1634,7 @@ const defs: ComponentDef[] = [
   {
     type: "alert",
     label: "Alert Banner",
-    category: "data",
+    category: "feedback",
     icon: "AlertCircle",
     description: "Info, success, or warning callout",
     container: false,
@@ -1737,7 +1669,7 @@ const defs: ComponentDef[] = [
   {
     type: "timeline",
     label: "Timeline",
-    category: "data",
+    category: "advanced",
     icon: "GitCommitVertical",
     description: "Vertical steps or roadmap",
     container: false,
@@ -1768,7 +1700,7 @@ const defs: ComponentDef[] = [
   {
     type: "skeleton",
     label: "Skeleton Loader",
-    category: "data",
+    category: "feedback",
     icon: "Loader",
     description: "Placeholder loading shimmer block",
     container: false,
@@ -1783,7 +1715,7 @@ const defs: ComponentDef[] = [
   {
     type: "sidebar-nav",
     label: "Sidebar Menu",
-    category: "interactive",
+    category: "navigation",
     icon: "PanelLeft",
     description: "Vertical navigation menu",
     container: false,
@@ -1829,7 +1761,7 @@ const defs: ComponentDef[] = [
   {
     type: "breadcrumb",
     label: "Breadcrumb",
-    category: "interactive",
+    category: "navigation",
     icon: "ChevronsRight",
     description: "Page hierarchy trail",
     container: false,
@@ -1856,7 +1788,7 @@ const defs: ComponentDef[] = [
   {
     type: "pagination",
     label: "Pagination",
-    category: "interactive",
+    category: "navigation",
     icon: "Navigation",
     description: "Page number controls",
     container: false,
@@ -1885,7 +1817,7 @@ const defs: ComponentDef[] = [
   {
     type: "drawer",
     label: "Drawer / Sheet",
-    category: "interactive",
+    category: "feedback",
     icon: "PanelRightOpen",
     description: "Slide-over side drawer",
     container: true,
@@ -1918,7 +1850,7 @@ const defs: ComponentDef[] = [
   {
     type: "popover",
     label: "Popover",
-    category: "interactive",
+    category: "feedback",
     icon: "MessageCircle",
     description: "Toggleable floating card",
     container: false,
@@ -1945,7 +1877,7 @@ const defs: ComponentDef[] = [
   {
     type: "carousel",
     label: "Carousel Strip",
-    category: "interactive",
+    category: "media",
     icon: "GalleryHorizontal",
     description: "Horizontal scrollable cards",
     container: true,
@@ -1995,7 +1927,7 @@ const defs: ComponentDef[] = [
   {
     type: "marquee",
     label: "Tag Strip",
-    category: "interactive",
+    category: "effects",
     icon: "ArrowLeftRight",
     description: "Row of highlight pills",
     container: false,
@@ -2015,7 +1947,7 @@ const defs: ComponentDef[] = [
   {
     type: "footer-nav",
     label: "Footer Bar",
-    category: "interactive",
+    category: "navigation",
     icon: "PanelBottom",
     description: "Compact copyright + links footer",
     container: false,
@@ -2082,7 +2014,7 @@ const defs: ComponentDef[] = [
   {
     type: "svg-shape",
     label: "Shape / Blob",
-    category: "media",
+    category: "effects",
     icon: "Shapes",
     description: "Decorative geometric SVG shape",
     container: false,
@@ -2170,59 +2102,32 @@ const defs: ComponentDef[] = [
     }),
     render: (node, ctx) => h("div", baseAttrs(node), [{ html: ctx.sanitizeHtml(str(node.props.html)) }]),
   },
-  {
-    type: "component-21st",
-    label: "21st.dev Component",
-    category: "custom",
-    icon: "Blocks",
-    description: "Isolated React & Tailwind component imported from 21st.dev",
-    container: false,
-    fields: [],
-    defaults: () => ({
-      type: "component-21st",
-      name: "21st.dev Component",
-      props: {
-        assetId: "",
-        componentProps: {},
-        variantName: "",
-        themeMode: "auto",
-        minHeight: 160,
-      },
-      styles: {
-        base: {
-          default: {
-            width: "100%",
-            position: "relative",
-          },
-        },
-      },
-    }),
-    render: (node) => {
-      const assetId = str(node.props.assetId);
-      const minH = Math.max(48, num(node.props.minHeight, 160));
-      return h(
-        "div",
-        {
-          ...baseAttrs(node),
-          "data-hs-21st-node": "1",
-          "data-hs-21st-asset": assetId,
-          style: `position: relative; width: 100%; min-height: ${minH}px;`,
-        },
-        [
-          h(
-            "div",
-            {
-              "data-hs-21st-fallback": "1",
-              style:
-                "display: flex; align-items: center; justify-content: center; min-height: inherit; padding: 16px; border-radius: 12px; border: 1px dashed rgba(90, 69, 242, 0.28); background: rgba(90, 69, 242, 0.03); color: #5c6478; font-size: 12.5px; font-weight: 500;",
-            },
-            [assetId ? `${node.name} (${assetId})` : "Select a component from the 21st.dev Library"],
-          ),
-        ],
-      );
-    },
-  },
+  // ---- catalog modules (see engine/catalog/*.ts) --------------------------
+  ...BASIC_DEFS,
+  ...CARD_DEFS,
+  ...FORMS_DEFS,
+  ...AI_DEFS,
+  ...DASHBOARD_DEFS,
+  ...LAYOUT_DEFS,
+  ...NAVIGATION_DEFS,
+  ...HERO_DEFS,
+  ...MARKETING_DEFS,
+  ...EFFECTS_DEFS,
+  ...MEDIA_DEFS,
+  ...ECOMMERCE_DEFS,
+  ...FEEDBACK_DEFS,
+  ...ADVANCED_DEFS,
 ];
+
+// Fail fast on duplicate component types — the library counts by unique id,
+// so a collision would silently hide a component.
+{
+  const seen = new Set<string>();
+  for (const def of defs) {
+    if (seen.has(def.type)) throw new Error(`Duplicate component type in registry: "${def.type}"`);
+    seen.add(def.type);
+  }
+}
 
 export const COMPONENTS: Record<string, ComponentDef> = Object.fromEntries(defs.map((def) => [def.type, def]));
 
@@ -2246,120 +2151,11 @@ export function canAccept(parentType: string, childType: string): boolean {
 // ---------------------------------------------------------------------------
 // Templates (prebuilt editable subtrees)
 // ---------------------------------------------------------------------------
-const heading = (text: string, size: string, extra: Record<string, string> = {}, level = "2"): NodeSpec => ({
-  type: "heading",
-  props: { text, level },
-  styles: {
-    base: { default: { "font-size": size, "font-weight": "700", "line-height": "1.15", "letter-spacing": "-0.02em", color: TOKENS.foreground, margin: "0", ...extra } },
-  },
-});
-const para = (text: string, extra: Record<string, string> = {}): NodeSpec => ({
-  type: "paragraph",
-  props: { text },
-  styles: { base: { default: { "font-size": "16px", "line-height": "1.6", color: TOKENS.muted, margin: "0", ...extra } } },
-});
-const card = (children: NodeSpec[], extra: Record<string, string> = {}, name = "Card"): NodeSpec => ({
-  type: "stack",
-  name,
-  styles: {
-    base: {
-      default: {
-        display: "flex",
-        "flex-direction": "column",
-        gap: "12px",
-        padding: "24px",
-        "border-radius": TOKENS.radius,
-        "background-color": TOKENS.surface1,
-        border: `1px solid ${TOKENS.border}`,
-        "box-shadow": TOKENS.shadow,
-        transition: "transform 200ms ease, box-shadow 200ms ease",
-        ...extra,
-      },
-      hover: { transform: "translateY(-2px)", "box-shadow": "0 14px 32px rgba(20, 28, 60, 0.16)" },
-    },
-  },
-  children,
-});
-const icon = (name: string): NodeSpec => ({
-  type: "icon",
-  props: { icon: name, size: 22 },
-  styles: {
-    base: {
-      default: {
-        color: TOKENS.primary,
-        display: "inline-flex",
-        "align-items": "center",
-        "justify-content": "center",
-        width: "44px",
-        height: "44px",
-        "border-radius": TOKENS.radiusSm,
-        "background-color": TOKENS.primarySoft,
-      },
-    },
-  },
-});
-const button = (text: string, variant: "primary" | "ghost" = "primary"): NodeSpec => {
-  const base = COMPONENTS.button!.defaults();
-  if (variant === "ghost") {
-    const styles = structuredClone(base.styles ?? {});
-    styles.base = styles.base ?? {};
-    styles.base.default = {
-      ...(styles.base.default ?? {}),
-      "background-color": "transparent",
-      color: TOKENS.foreground,
-      border: `1px solid ${TOKENS.border}`,
-      "box-shadow": "none",
-    };
-    styles.base.hover = { "background-color": TOKENS.surface2 };
-    return { ...base, props: { text, href: "" }, styles };
-  }
-  return { ...base, props: { text, href: "" } };
-};
-const section = (children: NodeSpec[], extra: Record<string, string> = {}, name = "Section"): NodeSpec => {
-  const base = COMPONENTS.section!.defaults();
-  return {
-    ...base,
-    name,
-    styles: { ...base.styles, base: { default: { ...(base.styles?.base?.default ?? {}), ...extra } } },
-    children,
-  };
-};
-const grid = (children: NodeSpec[], cols = 3, name = "Grid"): NodeSpec => {
-  const base = COMPONENTS.grid!.defaults();
-  return {
-    ...base,
-    name,
-    styles: {
-      ...base.styles,
-      base: { default: { ...(base.styles?.base?.default ?? {}), "grid-template-columns": `repeat(${cols}, minmax(0, 1fr))`, "max-width": "1120px" } },
-    },
-    children,
-  };
-};
-const eyebrow = (text: string): NodeSpec => ({
-  type: "text",
-  props: { text },
-  styles: {
-    base: {
-      default: {
-        "font-size": "13px",
-        "font-weight": "600",
-        "letter-spacing": "0.08em",
-        "text-transform": "uppercase",
-        color: TOKENS.primary,
-        padding: "6px 12px",
-        "border-radius": "9999px",
-        "background-color": TOKENS.primarySoft,
-      },
-    },
-  },
-});
-
 export const TEMPLATES: TemplateDef[] = [
   {
     id: "hero",
     label: "Hero section",
-    category: "advanced",
+    category: "hero",
     icon: "Sparkles",
     description: "Headline, copy and CTAs",
     build: () =>
@@ -2382,7 +2178,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "features",
     label: "Feature section",
-    category: "advanced",
+    category: "marketing",
     icon: "LayoutGrid",
     description: "Three feature cards",
     build: () =>
@@ -2403,7 +2199,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "cards",
     label: "Cards",
-    category: "advanced",
+    category: "cards",
     icon: "SquareStack",
     description: "Grid of image cards",
     build: () =>
@@ -2430,7 +2226,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "pricing",
     label: "Pricing table",
-    category: "advanced",
+    category: "marketing",
     icon: "BadgeDollarSign",
     description: "Three pricing tiers",
     build: () =>
@@ -2472,7 +2268,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "testimonials",
     label: "Testimonials",
-    category: "advanced",
+    category: "marketing",
     icon: "Quote",
     description: "Customer quotes",
     build: () =>
@@ -2496,7 +2292,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "stats",
     label: "Statistics",
-    category: "advanced",
+    category: "marketing",
     icon: "ChartColumn",
     description: "Key numbers row",
     build: () =>
@@ -2516,7 +2312,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "product-grid",
     label: "Product grid",
-    category: "advanced",
+    category: "ecommerce",
     icon: "ShoppingBag",
     description: "Shop items with price",
     build: () =>
@@ -2544,7 +2340,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "dashboard",
     label: "Dashboard",
-    category: "advanced",
+    category: "dashboard",
     icon: "LayoutDashboard",
     description: "KPI cards + panel",
     build: () => ({
@@ -2589,7 +2385,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "background-image",
     label: "Background image",
-    category: "media",
+    category: "effects",
     icon: "ImagePlus",
     description: "Section with photo background",
     build: () =>
@@ -2607,7 +2403,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "background-video",
     label: "Background video",
-    category: "media",
+    category: "effects",
     icon: "Film",
     description: "Section with looping video",
     build: () => {
@@ -2624,7 +2420,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "navbar-glass",
     label: "Glass Navbar",
-    category: "interactive",
+    category: "navigation",
     icon: "PanelTop",
     description: "Floating frosted navigation header",
     build: () => ({
@@ -2663,7 +2459,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "hero-split",
     label: "Split Hero",
-    category: "advanced",
+    category: "hero",
     icon: "PanelsTopLeft",
     description: "Two-column hero with visual card",
     build: () =>
@@ -2723,7 +2519,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "faq-section",
     label: "FAQ Section",
-    category: "advanced",
+    category: "marketing",
     icon: "HelpCircle",
     description: "Heading + expandable questions",
     build: () =>
@@ -2749,7 +2545,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "cta-banner",
     label: "CTA Banner",
-    category: "advanced",
+    category: "marketing",
     icon: "Megaphone",
     description: "Gradient call-to-action card",
     build: () =>
@@ -2829,7 +2625,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "team-grid",
     label: "Team Grid",
-    category: "advanced",
+    category: "marketing",
     icon: "Users",
     description: "3-column team member cards",
     build: () =>
@@ -2863,7 +2659,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "comparison-table",
     label: "Plan Matrix",
-    category: "data",
+    category: "marketing",
     icon: "Table",
     description: "Feature comparison table section",
     build: () =>
@@ -2879,7 +2675,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "newsletter",
     label: "Newsletter Box",
-    category: "forms",
+    category: "marketing",
     icon: "Mail",
     description: "Compact email signup card",
     build: () =>
@@ -2897,7 +2693,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "social-proof",
     label: "Metrics Strip",
-    category: "data",
+    category: "marketing",
     icon: "Award",
     description: "4-column KPI showcase",
     build: () =>
@@ -2918,7 +2714,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "kanban-preview",
     label: "Board Columns",
-    category: "data",
+    category: "advanced",
     icon: "Kanban",
     description: "3-column task board layout",
     build: () =>
@@ -2966,7 +2762,7 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "footer-full",
     label: "Full Footer",
-    category: "advanced",
+    category: "marketing",
     icon: "PanelBottom",
     description: "Multi-column footer with links",
     build: () =>
@@ -3006,14 +2802,78 @@ export const TEMPLATES: TemplateDef[] = [
 
 export const LIBRARY_CATEGORIES: { id: ComponentCategory; label: string }[] = [
   { id: "layout", label: "Layout" },
-  { id: "basic", label: "Basic" },
+  { id: "buttons", label: "Buttons" },
+  { id: "cards", label: "Cards" },
+  { id: "navigation", label: "Navigation" },
   { id: "forms", label: "Forms" },
-  { id: "data", label: "Data" },
-  { id: "interactive", label: "Interactive" },
-  { id: "advanced", label: "Sections" },
+  { id: "basic", label: "Basic UI" },
+  { id: "hero", label: "Hero Sections" },
+  { id: "marketing", label: "Marketing" },
+  { id: "ai", label: "AI & Chat" },
+  { id: "dashboard", label: "Dashboards" },
+  { id: "feedback", label: "Feedback" },
   { id: "media", label: "Media" },
+  { id: "effects", label: "Effects" },
+  { id: "ecommerce", label: "E-commerce" },
+  { id: "advanced", label: "Advanced" },
   { id: "custom", label: "Custom" },
 ];
+
+// ---------------------------------------------------------------------------
+// CATALOG — single source for the library count.
+//
+// Every insertable entry has a stable unique id: `comp:<type>` for component
+// definitions and `tpl:<id>` for section templates. The displayed count is
+// always `CATALOG.length`, and duplicate ids fail fast at module load.
+// ---------------------------------------------------------------------------
+export interface CatalogEntry {
+  id: string;
+  kind: "component" | "template";
+  category: ComponentCategory;
+  label: string;
+  icon: string;
+  description: string;
+  keywords: string[];
+  def?: ComponentDef;
+  template?: TemplateDef;
+}
+
+export const CATALOG: CatalogEntry[] = [
+  ...defs.map(
+    (def): CatalogEntry => ({
+      id: `comp:${def.type}`,
+      kind: "component",
+      category: def.category,
+      label: def.label,
+      icon: def.icon,
+      description: def.description,
+      keywords: def.keywords ?? [],
+      def,
+    }),
+  ),
+  ...TEMPLATES.map(
+    (template): CatalogEntry => ({
+      id: `tpl:${template.id}`,
+      kind: "template",
+      category: template.category,
+      label: template.label,
+      icon: template.icon,
+      description: template.description,
+      keywords: template.keywords ?? [],
+      template,
+    }),
+  ),
+];
+
+{
+  const seen = new Set<string>();
+  for (const entry of CATALOG) {
+    if (seen.has(entry.id)) throw new Error(`Duplicate catalog id: "${entry.id}"`);
+    seen.add(entry.id);
+  }
+}
+
+export const CATALOG_COUNT = CATALOG.length;
 
 /** Escaped plain-text fallback used where DOMPurify is unavailable (tests, SSR). */
 export function escapeOnlySanitizer(html: string): string {

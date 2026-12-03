@@ -20,7 +20,6 @@ import type { StudioDocument } from "../engine/types";
 import { useStudioT } from "../i18n";
 import { applyStudioStyles, useDisplayedDoc, useStudioStore } from "../state/store";
 import { CanvasNode, CanvasRenderContext } from "./CanvasNode";
-import { TwentyFirstCanvasIslands } from "./TwentyFirstIslands";
 import { canvasPad, fitZoom } from "./fit";
 import { computeDrop, elementFor, getDragPayload, rectOf, setDragPayload, type DropTarget, type Rect } from "./dnd";
 
@@ -643,7 +642,6 @@ export function Canvas({
                   idoc.body,
                 )
               : null}
-            <TwentyFirstCanvasIslands idoc={idoc} doc={doc} tick={layoutTick} />
             <Overlay idoc={idoc} doc={doc} zoom={zoom} tick={layoutTick} drop={drop} isPageEmpty={isPageEmpty} />
           </div>
         </div>

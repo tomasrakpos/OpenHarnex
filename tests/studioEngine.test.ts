@@ -12,6 +12,7 @@ import {
   setProps,
   setStyles,
   styleSource,
+  toSpec,
   updateNode,
   updateSettings,
   withDefaults,
@@ -21,7 +22,7 @@ import { applyAiPatch, extractJson, parseAiPatch } from "../src/features/studio/
 import { applyStudioStyles } from "../src/features/studio/state/store";
 import { canAccept, COMPONENTS, TEMPLATES } from "../src/features/studio/engine/registry";
 import { exportComponent, exportSite, generateNodeCss } from "../src/features/studio/engine/render";
-import { parseDeclarations, sanitizeCssValue, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
+import { escapeOnlySanitizer, parseDeclarations, sanitizeCssValue, sanitizeCssVars, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
 import type { StudioDocument } from "../src/features/studio/engine/types";
 
 const escape = (html: string) => html.replace(/</g, "&lt;");
@@ -310,5 +311,33 @@ describe("studio sanitizers", () => {
     expect(resolveDecl(updated, "mobile", "default")["font-size"]).toBe("13px");
     expect(resolveDecl(updated, "tablet", "default")["font-size"]).toBe("15px");
     expect(resolveDecl(updated, "base", "default")["font-size"]).toBe("15px");
+  });
+});
+
+describe("studio advanced node fields (cssVars / attributes)", () => {
+  it("sanitizes custom CSS variables and blocks engine internals", () => {
+    expect(sanitizeCssVars({ "--brand": "#5a45f2", "--shadow-x": "2px", "--hs-x": "no", "brand": "no", "--1bad": "x", "--ok;": "x" })).toEqual({
+      "--brand": "#5a45f2",
+      "--shadow-x": "2px",
+    });
+    expect(sanitizeCssVars({ "--evil": "red; } body { display:none" })).toEqual({});
+    expect(sanitizeCssVars(null)).toEqual({});
+  });
+
+  it("emits node cssVars in generated CSS and round-trips through toSpec", () => {
+    const { doc, heading } = docWithSection();
+    const patched = updateNode(doc, heading, { cssVars: { "--brand": "#5a45f2" }, attributes: { "data-testid": "hero-title" } });
+    expect(patched.nodes[heading]!.cssVars).toEqual({ "--brand": "#5a45f2" });
+    const cls = `.hs-${heading}`;
+    const css = generateNodeCss(patched, { mode: "export" });
+    expect(css).toContain(`${cls} { --brand: #5a45f2; }`);
+    const spec = toSpec(patched, heading);
+    expect(spec?.cssVars).toEqual({ "--brand": "#5a45f2" });
+    expect(spec?.attributes).toEqual({ "data-testid": "hero-title" });
+    // invalid names never persist
+    const cleared = updateNode(patched, heading, { cssVars: { "--hs-no": "x" } });
+    expect(cleared.nodes[heading]!.cssVars).toBeUndefined();
+    const { html } = exportComponent(patched, heading, escapeOnlySanitizer);
+    expect(html).toContain("data-testid");
   });
 });
