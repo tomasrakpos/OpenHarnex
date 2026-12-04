@@ -1,0 +1,63 @@
+name: live-probe
+
+# On-demand deploy verification (audit rule 5): builds the EXACT commit and
+# compares the sha256 of the entry bundle against https://openharnex.pages.dev/.
+# Run from the Actions tab (workflow_dispatch) after a deploy, or via
+# `gh workflow run live-probe`. Results are posted as a commit comment.
+#
+# For byte-equality the build must see the same PUBLIC VITE_* values Cloudflare
+# Pages inlines. Set repository secrets VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
+# (public client values) to match the Pages build environment. Without them the
+# probe still reports both hashes and the live entry name, but a hash mismatch
+# then only proves the env differs, not that the deploy is stale.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the exact commit
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: npm run build
+      - name: Compare with live
+        run: |
+          B=https://openharnex.pages.dev
+          OUT=/tmp/probe.md
+          echo "| check | result |" > $OUT; echo "|---|---|" >> $OUT
+          echo "| commit | $GITHUB_SHA |" >> $OUT
+          LOCAL_ENTRY=$(grep -oE 'assets/index-[A-Za-z0-9._-]+\.js' dist/index.html | head -1)
+          LOCAL_SHA=$(sha256sum "dist/$LOCAL_ENTRY" | cut -d' ' -f1)
+          echo "| local entry | $LOCAL_ENTRY |" >> $OUT
+          echo "| local entry sha256 | $LOCAL_SHA |" >> $OUT
+          curl -sS -o /tmp/live.html "$B/"
+          LIVE_ENTRY=$(grep -oE 'assets/index-[A-Za-z0-9._-]+\.js' /tmp/live.html | head -1)
+          echo "| live entry | $LIVE_ENTRY |" >> $OUT
+          curl -sS -o /tmp/live.js "$B/$LIVE_ENTRY"
+          LIVE_SHA=$(sha256sum /tmp/live.js | cut -d' ' -f1)
+          echo "| live entry sha256 | $LIVE_SHA |" >> $OUT
+          if [ "$LOCAL_SHA" = "$LIVE_SHA" ]; then
+            echo "| RESULT | MATCH — live bundle is this commit |" >> $OUT
+          else
+            echo "| RESULT | MISMATCH — live bundle is NOT this commit (or build env differs) |" >> $OUT
+          fi
+          echo "| /api/health | $(curl -sS -o /dev/null -w '%{http_code}' $B/api/health) |" >> $OUT
+          echo "| /api/session (no auth) | $(curl -sS -o /dev/null -w '%{http_code}' $B/api/session) |" >> $OUT
+          sed -i 's/|/¦/g' $OUT
+          cat $OUT
+          gh api -X POST repos/${{ github.repository }}/commits/$GITHUB_SHA/comments -f body="$(cat $OUT)" > /dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

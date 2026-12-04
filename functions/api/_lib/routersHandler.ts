@@ -47,6 +47,12 @@ export interface RouterRow {
   name: string;
   type: "free";
   enabled: boolean;
+  /**
+   * Rule 4.4: only a router with agent_mode = true presents the Harnex identity
+   * ("سلام، من Harnex هستم"). Decided server-side from this row; default ON for
+   * admin public routers. Live column added by migration 0020 (select=* reads it).
+   */
+  agent_mode?: boolean | null;
   created_at: string;
   updated_at: string;
 }

@@ -13,6 +13,11 @@ import {
   executeReadSkillTool,
   CONTINUITY_MARKER,
   CONTINUITY_RULES_BLOCK,
+  HARNEX_IDENTITY_MARKER,
+  HARNEX_IDENTITY_BLOCK,
+  stripClientIdentityClaims,
+  PLAIN_CHAT_MARKER,
+  PLAIN_CHAT_SYSTEM_BLOCK,
   FOLLOW_UP_SUGGESTIONS_BLOCK,
   injectSkillSystemPrompt,
   SKILL_INJECTION_MARKER,
@@ -57,6 +62,11 @@ export {
   buildReadSkillToolDefinition,
   CONTINUITY_MARKER,
   CONTINUITY_RULES_BLOCK,
+  HARNEX_IDENTITY_MARKER,
+  HARNEX_IDENTITY_BLOCK,
+  stripClientIdentityClaims,
+  PLAIN_CHAT_MARKER,
+  PLAIN_CHAT_SYSTEM_BLOCK,
   FOLLOW_UP_SUGGESTIONS_BLOCK,
   classifyRequestCategory,
   clearSkillContentCache,
@@ -91,6 +101,7 @@ export type {
   SkillRegistry,
   SkillToolDefinition,
 };
+export type { InjectionContext } from "./injection";
 
 export interface ResolvedSkillExecution {
   classification: ClassificationResult;

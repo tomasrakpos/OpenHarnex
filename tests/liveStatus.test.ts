@@ -126,12 +126,15 @@ describe("<status> tag protocol — never shown in chat", () => {
     expect(s.getLiveStatus()).toBeNull();
   });
 
-  it("the model is instructed to send the tag on server AND BYOK paths", () => {
+  it("the model is instructed to send the tag on server AND BYOK BUILD paths", () => {
     expect(CORE_SYSTEM_BLOCK).toContain(LIVE_STATUS_RULE);
-    const server = injectSkillSystemPrompt([{ role: "user" as const, content: "hi" }], "");
+    // B7: the live-status protocol is a BUILD contract; plain chat does not get it.
+    const server = injectSkillSystemPrompt([{ role: "user" as const, content: "یک سایت بساز" }], "");
     expect(String(server[0]?.content)).toContain(LIVE_STATUS_RULE);
-    const byok = enrichChatInputsWithCodeState([{ role: "user", content: "hi" }], null);
+    const byok = enrichChatInputsWithCodeState([{ role: "user", content: "یک سایت بساز" }], null);
     expect(String(byok[0]?.content)).toContain(LIVE_STATUS_RULE);
     expect(LIVE_STATUS_RULE).toMatch(/<status>.*<\/status>/);
+    const chat = injectSkillSystemPrompt([{ role: "user" as const, content: "سلام" }], "", { intent: "chat" });
+    expect(String(chat[0]?.content)).not.toContain(LIVE_STATUS_RULE);
   });
 });

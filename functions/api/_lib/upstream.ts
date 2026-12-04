@@ -2,6 +2,7 @@
 import type { ApiFormat, ProviderRow } from "./providerKeys";
 import { normalizeProviderBaseUrl } from "./urlGuard";
 import { adaptUsage, StreamUsageTracker, type NormalizedUsage } from "./usageAdapters";
+import { createChatChannelFilter } from "../../../src/lib/chatChannels";
 
 export interface UpstreamToolDefinition {
   name: string;
@@ -772,10 +773,18 @@ export function pipeNormalizedStream(
   upstream: ReadableStream<Uint8Array>,
   onDone: (stats: StreamStats) => void | Promise<void | StreamSettlement | null>,
   ctx?: UsageContext,
+  channelOptions?: { buildMode?: boolean },
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const stats: StreamStats = { textChars: 0 };
+  // B3: strict channel separation. The model's raw content mixes user-facing
+  // prose, internal planning, and file fences. The filter keeps fences
+  // byte-identical (the Studio extracts them) and drops planning/reasoning
+  // prose BEFORE it leaves the edge, for every provider format. Billing still
+  // counts RAW upstream chars — the provider charges for everything generated.
+  const channelFilter = createChatChannelFilter({ buildMode: channelOptions?.buildMode });
+  let openAiDoneEmitted = false;
   // Provider-specific usage is adapted per event; a provider that never sends
   // a usage frame simply leaves the tracker empty (never a silent zero).
   const usageTracker = new StreamUsageTracker(format, ctx);
@@ -822,6 +831,63 @@ export function pipeNormalizedStream(
     controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
   };
 
+  /**
+   * B3 (openai/custom-compatible): re-emit each SSE block with the content
+   * channel filtered, preserving id/model/created/usage/finish_reason/tool_calls
+   * and any non-data lines (event:/id:/retry:/comments). Previously the openai
+   * path was a RAW passthrough, so planning prose leaked straight to the bubble.
+   */
+  const transformOpenAiBlock = (controller: ReadableStreamDefaultController<Uint8Array>, raw: string) => {
+    const out: string[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) {
+        if (line) out.push(line);
+        continue;
+      }
+      const data = line.slice(5).trim();
+      if (!data) continue;
+      if (data === "[DONE]") {
+        const tail = channelFilter.flush();
+        if (tail) out.push(`data: ${JSON.stringify({ choices: [{ delta: { content: tail } }] })}`);
+        out.push("data: [DONE]");
+        openAiDoneEmitted = true;
+        continue;
+      }
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(data) as Record<string, unknown>;
+      } catch {
+        out.push(line); // forward unparseable frames verbatim
+        continue;
+      }
+      usageTracker.observe(format, parsed);
+      if (parsed.type === "error" || parsed.error) {
+        const errMsg = extractStreamErrorMessage(parsed) ?? "The upstream provider terminated the stream with an error.";
+        stats.streamError = errMsg;
+        out.push(`data: ${JSON.stringify({ error: { message: errMsg } })}`);
+        continue;
+      }
+      const usage = parsed.usage as OpenAICompatibleUsage | undefined;
+      if (usage) {
+        if (typeof usage.prompt_tokens === "number" && usage.prompt_tokens > 0) stats.promptTokens = usage.prompt_tokens;
+        if (typeof usage.completion_tokens === "number" && usage.completion_tokens > 0) stats.completionTokens = usage.completion_tokens;
+        const cached = cachedTokensFromUsage(usage);
+        if (cached !== undefined) stats.cachedTokens = cached;
+      }
+      const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+      const delta = (choices[0] as { delta?: { content?: unknown; reasoning_content?: unknown } } | undefined)?.delta;
+      if (delta && typeof delta.content === "string") {
+        stats.textChars += delta.content.length; // RAW chars for billing
+        delta.content = channelFilter.push(delta.content);
+      }
+      if (delta && typeof delta.reasoning_content === "string") {
+        stats.textChars += delta.reasoning_content.length;
+      }
+      out.push(`data: ${JSON.stringify(parsed)}`);
+    }
+    if (out.length > 0) controller.enqueue(encoder.encode(out.join("\n") + "\n\n"));
+  };
+
   const handleEvent = (controller: ReadableStreamDefaultController<Uint8Array>, data: string) => {
     if (!data || data === "[DONE]") return;
     let parsed: Record<string, unknown>;
@@ -857,7 +923,8 @@ export function pipeNormalizedStream(
         const delta = parsed.delta as { type?: string; text?: string; thinking?: string } | undefined;
         if (delta?.text) {
           stats.textChars += delta.text.length;
-          emit(controller, { choices: [{ delta: { content: delta.text } }] });
+          const filtered = channelFilter.push(delta.text);
+          if (filtered) emit(controller, { choices: [{ delta: { content: filtered } }] });
         } else if (delta?.thinking) {
           stats.textChars += delta.thinking.length;
           emit(controller, { choices: [{ delta: { reasoning_content: delta.thinking } }] });
@@ -894,11 +961,12 @@ export function pipeNormalizedStream(
       }
       if (text || reasoning) {
         stats.textChars += text.length + reasoning.length;
+        const filteredText = text ? channelFilter.push(text) : "";
         emit(controller, {
           choices: [
             {
               delta: {
-                ...(text ? { content: text } : {}),
+                ...(filteredText ? { content: filteredText } : {}),
                 ...(reasoning ? { reasoning_content: reasoning } : {}),
               },
             },
@@ -935,13 +1003,18 @@ export function pipeNormalizedStream(
 
     if (format === "custom") {
       if (choices.length > 0 || usage) {
+        if (delta && typeof delta.content === "string") {
+          delta.content = channelFilter.push(delta.content);
+        }
         emit(controller, parsed);
       } else if (typeof parsed.text === "string" && parsed.text) {
         stats.textChars += parsed.text.length;
-        emit(controller, { choices: [{ delta: { content: parsed.text } }] });
+        const filtered = channelFilter.push(parsed.text);
+        if (filtered) emit(controller, { choices: [{ delta: { content: filtered } }] });
       } else if (typeof parsed.content === "string" && parsed.content) {
         stats.textChars += parsed.content.length;
-        emit(controller, { choices: [{ delta: { content: parsed.content } }] });
+        const filtered = channelFilter.push(parsed.content);
+        if (filtered) emit(controller, { choices: [{ delta: { content: filtered } }] });
       }
     }
   };
@@ -957,42 +1030,61 @@ export function pipeNormalizedStream(
         return;
       }
       try {
-        const { done, value } = await reader.read();
-        if (done) {
-          buffer += decoder.decode();
-          const tail = buffer.trim();
-          if (tail) {
-            for (const line of tail.split(/\r?\n/)) {
-              if (line.startsWith("data:")) handleEvent(controller, line.slice(5).trim());
+        // Read until we produce output (the queue fills) or the upstream ends.
+        // A chunk that yields NO downstream bytes (Anthropic message_start /
+        // ping / content_block_stop, or a fully-suppressed planning delta) must
+        // not stall the stream: keep reading the next chunk immediately instead
+        // of returning empty and waiting for a pull that never comes.
+        while (controller.desiredSize !== null && controller.desiredSize > 0) {
+          const { done, value } = await reader.read();
+          if (done) {
+            buffer += decoder.decode();
+            const tail = buffer.trim();
+            if (tail) {
+              if (format === "openai") {
+                transformOpenAiBlock(controller, tail);
+              } else {
+                for (const line of tail.split(/\r?\n/)) {
+                  if (line.startsWith("data:")) handleEvent(controller, line.slice(5).trim());
+                }
+              }
+            }
+            // Release any held legitimate prose before the terminal markers.
+            const flushed = channelFilter.flush();
+            if (flushed) emit(controller, { choices: [{ delta: { content: flushed } }] });
+            if (format === "openai") {
+              if (!openAiDoneEmitted) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            } else {
+              if (!stats.streamError) {
+                const usage = {
+                  ...(stats.promptTokens !== undefined ? { prompt_tokens: stats.promptTokens } : {}),
+                  ...(stats.completionTokens !== undefined ? { completion_tokens: stats.completionTokens } : {}),
+                };
+                emit(controller, { choices: [{ delta: {}, finish_reason: "stop" }], usage });
+              }
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            }
+            await finalize(Boolean(stats.streamError));
+            maybeEmitSettlement(controller);
+            controller.close();
+            return;
+          }
+          if (value) {
+            buffer += decoder.decode(value, { stream: true });
+            let match = /\r?\n\r?\n/.exec(buffer);
+            while (match) {
+              const raw = buffer.slice(0, match.index);
+              buffer = buffer.slice(match.index + match[0].length);
+              if (format === "openai") {
+                transformOpenAiBlock(controller, raw);
+              } else {
+                for (const line of raw.split(/\r?\n/)) {
+                  if (line.startsWith("data:")) handleEvent(controller, line.slice(5).trim());
+                }
+              }
+              match = /\r?\n\r?\n/.exec(buffer);
             }
           }
-          if (format !== "openai") {
-            if (!stats.streamError) {
-              const usage = {
-                ...(stats.promptTokens !== undefined ? { prompt_tokens: stats.promptTokens } : {}),
-                ...(stats.completionTokens !== undefined ? { completion_tokens: stats.completionTokens } : {}),
-              };
-              emit(controller, { choices: [{ delta: {}, finish_reason: "stop" }], usage });
-            }
-            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          }
-          await finalize(Boolean(stats.streamError));
-          maybeEmitSettlement(controller);
-          controller.close();
-          return;
-        }
-        if (value) {
-          buffer += decoder.decode(value, { stream: true });
-          let match = /\r?\n\r?\n/.exec(buffer);
-          while (match) {
-            const raw = buffer.slice(0, match.index);
-            buffer = buffer.slice(match.index + match[0].length);
-            for (const line of raw.split(/\r?\n/)) {
-              if (line.startsWith("data:")) handleEvent(controller, line.slice(5).trim());
-            }
-            match = /\r?\n\r?\n/.exec(buffer);
-          }
-          if (format === "openai") controller.enqueue(value);
         }
       } catch (err) {
         await finalize(true);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTINUITY_RULES_BLOCK } from "../functions/api/_lib/skills/injection";
+import { CONTINUITY_RULES_BLOCK, HARNEX_IDENTITY_BLOCK } from "../functions/api/_lib/skills/injection";
 import {
   extractDynamicStreamStatus,
   generateActionStatus,
@@ -140,13 +140,18 @@ describe("Core Bugfixes Engineering Pass (Mobile Scroll + 7 Bugs + Identity Poli
     ).toBe("در حال کدنویسی src/components/ChatRoom.tsx…");
   });
 
-  it("Core Identity & Anti-Leak Policy: enforces Harnex Agent identity and forbids base model leaks", () => {
-    expect(CONTINUITY_RULES_BLOCK).toContain("Harnex Agent");
-    expect(CONTINUITY_RULES_BLOCK).toContain(
+  it("Rule 4.4: Harnex identity lives ONLY in the gated identity block, never in continuity or the client directive", () => {
+    // The identity + anti-leak policy is enforced, but isolated so it can be
+    // injected server-side ONLY for a router with agent_mode = true.
+    expect(HARNEX_IDENTITY_BLOCK).toContain("Harnex Agent");
+    expect(HARNEX_IDENTITY_BLOCK).toContain(
       "من هارنکس ایجنت (Harnex Agent) هستم، هوش مصنوعی اختصاصی پلتفرم OpenHarnex که برای توسعه وب و کدنویسی طراحی شده‌ام.",
     );
-    expect(ITERATIVE_SYSTEM_DIRECTIVE).toContain("Harnex Agent");
-    expect(ITERATIVE_SYSTEM_DIRECTIVE).toContain("پلتفرم OpenHarnex");
+    expect(HARNEX_IDENTITY_BLOCK).toContain("سلام، من Harnex هستم");
+    // BYOK / direct / chat paths must NEVER carry the identity claim.
+    expect(CONTINUITY_RULES_BLOCK).not.toContain("Harnex Agent");
+    expect(ITERATIVE_SYSTEM_DIRECTIVE).not.toContain("Harnex Agent");
+    expect(ITERATIVE_SYSTEM_DIRECTIVE).not.toContain("هارنکس ایجنت");
   });
 });
 

@@ -134,25 +134,62 @@ export interface ChatArtifactSplit {
   completedSteps: number;
 }
 
+/**
+ * B4 (file-sprawl root fix): a repeated path inside one reply is the model
+ * re-emitting the SAME file, not a request for a sibling. The newest non-empty
+ * content wins; unnamed CSS fragments are additive and concatenate. Empty
+ * blocks never create or wipe a file. `-N` role duplicates (`styles-2.css`)
+ * collapse onto their existing base file (`styles.css`).
+ */
+const ROLE_DUPLICATE_RE = /^(.*)-\d+(\.[A-Za-z0-9]+)$/;
+
+/** Redirects `base-N.ext` onto `base.ext` when that base exists in the project. */
+export function redirectRoleDuplicatePath(path: string, existingPaths: ReadonlySet<string>): string {
+  const match = ROLE_DUPLICATE_RE.exec(path);
+  if (!match) return path;
+  const base = `${match[1]}${match[2]}`;
+  return existingPaths.has(base) ? base : path;
+}
+
 function blocksToVirtualFiles(blocks: CodeBlock[]): VirtualFile[] {
-  const used = new Map<string, number>();
-  const files: VirtualFile[] = [];
+  const byPath = new Map<string, VirtualFile>();
   blocks.forEach((block, index) => {
     // A fence with no language info (or `text`) that is plainly an HTML document
     // is HTML — the preview must be able to mount it as index.html.
     const htmlish = block.language === "text" && /<!doctype html|<html[\s>]/i.test(block.content);
     const effective = htmlish ? { ...block, language: "html" } : block;
-    let path = (effective.filename ?? DEFAULT_NAMES[effective.language] ?? `snippet-${index + 1}.txt`).replace(/^\.?\//, "");
-    if (used.has(path)) {
-      const next = (used.get(path) ?? 1) + 1;
-      used.set(path, next);
-      const dot = path.lastIndexOf(".");
-      path = dot > 0 ? `${path.slice(0, dot)}-${next}${path.slice(dot)}` : `${path}-${next}`;
-    } else {
-      used.set(path, 1);
+    const path = (effective.filename ?? DEFAULT_NAMES[effective.language] ?? `snippet-${index + 1}.txt`).replace(/^\.?\//, "");
+    // An empty emission is never a file: it must not create one or wipe a good one.
+    if (!effective.content.trim()) return;
+    const existing = byPath.get(path);
+    if (existing) {
+      // Unnamed CSS fragments are additive (the model split one stylesheet
+      // across fences); everything else is a full replacement of the same file.
+      const additive = !effective.filename && effective.language === "css";
+      existing.content = additive ? `${existing.content}\n${effective.content}` : effective.content;
+      return;
     }
-    files.push({ path, language: effective.language, content: effective.content });
+    byPath.set(path, { path, language: effective.language, content: effective.content });
   });
+  // Collapse model-emitted `-N` siblings onto their base file (newest wins).
+  const ordered = [...byPath.values()];
+  const paths = new Set(byPath.keys());
+  const files: VirtualFile[] = [];
+  const indexByPath = new Map<string, number>();
+  for (const file of ordered) {
+    const target = redirectRoleDuplicatePath(file.path, paths);
+    if (target !== file.path && byPath.has(target)) {
+      const baseIdx = indexByPath.get(target);
+      // Only a LATER `-N` emission replaces the base; when the base comes
+      // later it is itself the newest content and wins on its own turn.
+      if (baseIdx !== undefined) {
+        files[baseIdx] = { ...files[baseIdx]!, content: file.content };
+      }
+      continue;
+    }
+    indexByPath.set(file.path, files.length);
+    files.push(file);
+  }
   return files;
 }
 
@@ -218,16 +255,27 @@ function basename(path: string): string {
  * stale entry files behind.
  */
 export function mergeProjectFileVersions(previous: readonly VirtualFile[], next: readonly VirtualFile[]): VirtualFile[] {
-  if (next.length === 0) return [...previous];
-  if (previous.length === 0) return [...next];
-  const nextByPath = new Map(next.map((f) => [f.path, f] as const));
-  const completePage = next.some((f) => isHtmlFile(f) && HTML_DOCUMENT_RE.test(f.content));
-  const pageSource = completePage ? next.filter(isHtmlFile).map((f) => f.content).join("\n") : "";
+  // B4: normalize the incoming turn before merging — empty emissions never
+  // wipe a good file, and a model-emitted `styles-N.css` updates the existing
+  // `styles.css` instead of accumulating siblings.
+  const existingPaths = new Set([...previous.map((f) => f.path), ...next.map((f) => f.path)]);
+  const normalizedByPath = new Map<string, VirtualFile>();
+  for (const file of next) {
+    if (!file.content.trim()) continue;
+    const path = redirectRoleDuplicatePath(file.path, existingPaths);
+    normalizedByPath.set(path, { ...file, path });
+  }
+  const normalized = [...normalizedByPath.values()];
+  if (normalized.length === 0) return [...previous];
+  if (previous.length === 0) return normalized;
+  const nextByPath = new Map(normalized.map((f) => [f.path, f] as const));
+  const completePage = normalized.some((f) => isHtmlFile(f) && HTML_DOCUMENT_RE.test(f.content));
+  const pageSource = completePage ? normalized.filter(isHtmlFile).map((f) => f.content).join("\n") : "";
   const base = completePage
     ? previous.filter((f) => nextByPath.has(f.path) || pageSource.includes(basename(f.path)))
     : previous;
   const seen = new Set(base.map((f) => f.path));
-  return [...base.map((f) => nextByPath.get(f.path) ?? f), ...next.filter((f) => !seen.has(f.path))];
+  return [...base.map((f) => nextByPath.get(f.path) ?? f), ...normalized.filter((f) => !seen.has(f.path))];
 }
 
 export function extractProjectFiles(markdown: string): VirtualFile[] {

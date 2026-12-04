@@ -53,3 +53,25 @@ export const CORE_SYSTEM_BLOCK = `${CORE_PROMPT_MARKER}\n${LEAN_CORE_SYSTEM_PROM
 export function hasCoreSystemPrompt(text: string | null | undefined): boolean {
   return typeof text === "string" && text.includes(CORE_PROMPT_MARKER);
 }
+
+/**
+ * B7 — Plain-chat base prompt. Chat is the DEFAULT intent: a greeting, small
+ * talk, a general question, or a question ABOUT a thing ("یه سایت چیه؟"). It
+ * gets this short prompt only — NOT the builder file protocol, NOT the preview
+ * contract, NOT forced follow-up chips, and NOT the anti-greeting rule (a
+ * greeting deserves a greeting). The Harnex identity is added separately and
+ * ONLY for a router with agent_mode = true (rule 4.4), never here.
+ */
+export const PLAIN_CHAT_MARKER = "[OPENHARNEX_CHAT_V1]";
+
+export const PLAIN_CHAT_SYSTEM_PROMPT = `You are a helpful, friendly assistant. Reply naturally in the user's language (Persian/فارسی or English).
+
+- Answer the user's actual question or message directly and concisely. A greeting like "سلام" gets a warm, normal greeting back — do NOT ask "what do you want, a website or…?" and do NOT steer the conversation toward building websites unless the user explicitly asks to build something.
+- Do NOT output project code, HTML, CSS, or file blocks for an ordinary chat message. Only write code when the user explicitly asks you to build or edit something.
+- Be accurate and honest. If you are unsure, say so. Keep replies short and useful.`;
+
+export const PLAIN_CHAT_SYSTEM_BLOCK = `${PLAIN_CHAT_MARKER}\n${PLAIN_CHAT_SYSTEM_PROMPT}`;
+
+export function hasPlainChatPrompt(text: string | null | undefined): boolean {
+  return typeof text === "string" && text.includes(PLAIN_CHAT_MARKER);
+}

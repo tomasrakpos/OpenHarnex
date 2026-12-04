@@ -221,7 +221,9 @@ describe("server chat — history + continuity reach the upstream", () => {
         },
         body: JSON.stringify({
           model: "site-model-1",
-          skillMode: "chat",
+          // B7: continuity (anti-greeting + iterative) is a BUILD contract.
+          // A manual website override is a build, so the rules reach upstream.
+          skillMode: "website",
           messages: [
             { role: "user", content: "name our startup OpenBeni" },
             { role: "assistant", content: "Noted — OpenBeni it is." },

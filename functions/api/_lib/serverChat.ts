@@ -75,6 +75,7 @@ import {
   ROUTER_MAX_FAILOVER_ATTEMPTS,
   RouterScheduler,
 } from "../../../src/lib/routerEngine";
+import { filterChatText } from "../../../src/lib/chatChannels";
 
 const serverRouterScheduler = new RouterScheduler();
 
@@ -694,7 +695,10 @@ async function executeByokChat(
   }
 
   // Mode A (default direct system-prompt injection, and automatic fallback from Mode B)
-  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
+  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt, {
+    intent: skillCtx.needsPreview ? "build" : "chat",
+    agentMode: false, // BYOK never claims the Harnex identity (rule 4.4)
+  });
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
 
   let upstreamReq: { url: string; init: RequestInit };
@@ -809,7 +813,7 @@ async function executeByokChat(
         status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
-    });
+    }, undefined, { buildMode: skillCtx.needsPreview });
     return new Response(stream, {
       status: 200,
       headers: apiHeaders(request, env, {
@@ -832,6 +836,10 @@ async function executeByokChat(
     latency_ms: Date.now() - started,
   });
 
+  // B3: strip planning/reasoning prose from the non-streamed reply too.
+  if (normalized.choices[0]?.message) {
+    normalized.choices[0].message.content = filterChatText(text, { buildMode: skillCtx.needsPreview });
+  }
   return new Response(JSON.stringify(normalized), {
     status: 200,
     headers: apiHeaders(request, env, {
@@ -994,7 +1002,11 @@ async function executeRouterChat(
             ),
         }),
   });
-  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
+  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt, {
+    intent: skillCtx.needsPreview ? "build" : "chat",
+    // Rule 4.4: only a router with agent_mode = true gets the Harnex identity.
+    agentMode: resolved.router.agent_mode === true,
+  });
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
   const previewHeaders = skillResponseHeaders(skillCtx, "direct");
   // ---- Dynamic billing: every site member must have its own price ---------
@@ -1384,6 +1396,7 @@ async function executeRouterChat(
         };
       },
       { baseUrl: member.providerRow?.base_url ?? member.userProviderRow?.base_url ?? null },
+      { buildMode: skillCtx.needsPreview },
     );
     return new Response(stream, {
       status: 200,
@@ -1415,6 +1428,10 @@ async function executeRouterChat(
   const charged = summary ? summary.charged.toNumber() : 0;
   const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
 
+  // B3: strip planning/reasoning prose from the non-streamed reply too.
+  if (normalized.choices[0]?.message) {
+    normalized.choices[0].message.content = filterChatText(text, { buildMode: skillCtx.needsPreview });
+  }
   const responsePayload = {
     ...(isPublicAdminRouter ? { ...normalized, model: resolved.router.name } : normalized),
     // The UI renders the exact charge under the message from this value.
@@ -2007,7 +2024,10 @@ export async function handleServerChat(
   }
 
   // Mode A (default direct system-prompt injection, and automatic fallback from Mode B)
-  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
+  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt, {
+    intent: skillCtx.needsPreview ? "build" : "chat",
+    agentMode: false, // direct admin model never claims the Harnex identity (rule 4.4)
+  });
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
   const modeBRounds: AuxiliaryCall[] = modeBUsages.map((usage) => ({
     providerId: provider.id,
@@ -2072,6 +2092,7 @@ export async function handleServerChat(
         };
       },
       { baseUrl: provider.base_url },
+      { buildMode: skillCtx.needsPreview },
     );
     return new Response(stream, {
       status: 200,
@@ -2101,6 +2122,10 @@ export async function handleServerChat(
   const charged = summary ? summary.charged.toNumber() : 0;
   const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
 
+  // B3: strip planning/reasoning prose from the non-streamed reply too.
+  if (normalized.choices[0]?.message) {
+    normalized.choices[0].message.content = filterChatText(text, { buildMode: skillCtx.needsPreview });
+  }
   return new Response(
     JSON.stringify({
       ...normalized,

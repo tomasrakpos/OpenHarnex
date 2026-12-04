@@ -385,7 +385,7 @@ describe("dynamic token-based credit billing: acceptance", () => {
     // No skillMode: the request also runs the skill classifier (120 in / 8 out
     // on the same model), and that call is part of the bill.
     const res = await handleServerChat(
-      chatRequest({ model: "site-model-1", messages: [{ role: "user", content: "Hello" }], stream: false }),
+      chatRequest({ model: "site-model-1", messages: [{ role: "user", content: "Explain the trade-offs between SQL and NoSQL databases." }], stream: false }),
       ENV,
     );
 
@@ -422,6 +422,36 @@ describe("dynamic token-based credit billing: acceptance", () => {
       upstream_model_id: "gpt-4o-mini",
     });
     expectCredits(billing.balance, "4.961720");
+  });
+
+  it("1b. B7/C5: a plain greeting skips the paid classifier — only the answer is billed", async () => {
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+    const { billing, upstreamCalls } = installFetchMock(siteCiphertext, {
+      balance: 5,
+      pricing: defaultPricing(),
+      upstream: { kind: "json", usage: { prompt_tokens: 1200, completion_tokens: 300 } },
+    });
+
+    // "سلام" is a greeting → the heuristic routes it to chat WITHOUT an upstream
+    // classifier call, so the bill is the answer alone (no 120/8 classifier tax).
+    const res = await handleServerChat(
+      chatRequest({ model: "site-model-1", messages: [{ role: "user", content: "سلام" }], stream: false }),
+      ENV,
+    );
+
+    expect(res.status).toBe(200);
+    expect(upstreamCalls).toHaveLength(1); // answer only — no classifier call
+    const payload = (await res.json()) as { billing: { charged: number; balance: number } };
+    const expected = priceUsage(1200, 300);
+    expect(expected).toBe("0.036000");
+    expectCredits(payload.billing.charged, expected);
+    expectCredits(payload.billing.balance, "4.964000");
+    expect(billing.settleCalls).toHaveLength(1);
+    expect(billing.settleCalls[0]?.usage).toMatchObject({
+      prompt_tokens: 1200,
+      completion_tokens: 300,
+      credits_charged: "0.036000",
+    });
   });
 
   it("2. bills cached prompt tokens at the cached price, not the fresh-input price", async () => {
@@ -898,7 +928,7 @@ describe("dynamic token-based credit billing: acceptance", () => {
 
     // No skillMode: the classifier runs on the first member's key, on its own model.
     const res = await handleServerChat(
-      chatRequest({ routerId: "router-1", messages: [{ role: "user", content: "pick one" }], stream: false }),
+      chatRequest({ routerId: "router-1", messages: [{ role: "user", content: "Explain the trade-offs between SQL and NoSQL databases." }], stream: false }),
       { ...ENV, SKILL_CLASSIFIER_MODEL: "classifier-model" },
     );
     expect(res.status).toBe(200);
@@ -940,7 +970,7 @@ describe("dynamic token-based credit billing: acceptance", () => {
     const env = { ...ENV, SKILL_CLASSIFIER_MODEL: "gpt-4o-mini" };
     // No skillMode: the request runs the classifier (120 in / 8 out) on the
     // cheaper model, through the same site key.
-    const body = { model: "site-model-1", messages: [{ role: "user", content: "Hello" }], stream: false };
+    const body = { model: "site-model-1", messages: [{ role: "user", content: "Explain the trade-offs between SQL and NoSQL databases." }], stream: false };
 
     const priced = installFetchMock(siteCiphertext, {
       balance: 50,

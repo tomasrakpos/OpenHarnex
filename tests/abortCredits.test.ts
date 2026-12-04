@@ -300,10 +300,15 @@ async function drain(response: Response): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
+// B7: a plain greeting now skips the paid classifier. These billing tests
+// exercise the classifier-inclusive bill, so they use a non-trivial question
+// that still routes through the LLM classifier (chat cheapness is covered in
+// buildIntent.test.ts and the dedicated greeting test in dynamicBilling).
+const CLASSIFYING_PROMPT = "Explain the trade-offs between SQL and NoSQL databases.";
 const chat = (body: Record<string, unknown> = {}) =>
   chatRequest({
     model: "site-model-1",
-    messages: [{ role: "user", content: "Hello" }],
+    messages: [{ role: "user", content: CLASSIFYING_PROMPT }],
     stream: true,
     ...body,
   });

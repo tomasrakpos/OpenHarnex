@@ -3,6 +3,7 @@
 // and privacy-safe logging (logs category metadata only, never user text).
 
 import type { ApiFormat, ProviderRow } from "../providerKeys";
+import { detectBuildIntent, isSimpleChatTurn } from "../../../../src/lib/buildIntent";
 import { buildUpstreamRequest, normalizeJson } from "../upstream";
 import { emptyUsage, type NormalizedUsage } from "../usageAdapters";
 import { getSkillRegistry } from "./registry";
@@ -329,6 +330,29 @@ export async function classifyRequestCategory(
       reason: "manual_override",
     };
     log(`[skills] category=${result.category} source=manual`);
+    return result;
+  }
+
+  // B7 / B-2 / C5: route intent first. An obvious chat turn (greeting, small
+  // talk, short simple question) with NO build signal is answered from the lean
+  // chat prompt without paying for an upstream classifier call. Build requests
+  // and complex/analytical questions still fall through to the LLM classifier so
+  // website/game/deep_thinking keep their nuance.
+  const latestUserText = (() => {
+    for (let i = options.messages.length - 1; i >= 0; i -= 1) {
+      const m = options.messages[i];
+      if (m && m.role === "user") return extractPlainText(m.content);
+    }
+    return "";
+  })();
+  if (!detectBuildIntent(options.messages) && isSimpleChatTurn(latestUserText)) {
+    const result: ClassificationResult = {
+      category: "chat",
+      source: "heuristic",
+      confidence: 1,
+      reason: "simple_chat_heuristic",
+    };
+    log(`[skills] category=chat source=heuristic reason=simple_chat`);
     return result;
   }
 
