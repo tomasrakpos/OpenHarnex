@@ -1,10 +1,46 @@
 // Harnex Studio UI shell: fit-to-width zoom, closable panels, editor theme.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { canvasPad, fitZoom } from "@/features/studio/canvas/fit";
+import { canvasPad, deviceWidth, fitZoom } from "@/features/studio/canvas/fit";
 import { useStudioStore } from "@/features/studio/state/store";
 
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
+
+describe("device width (M8 responsive polish)", () => {
+  const settings = (tabletMax = 991, mobileMax = 640) => ({ tabletMax, mobileMax });
+
+  it("defaults: desktop 1280, tablet 768, mobile 390", () => {
+    expect(deviceWidth(settings(), "base")).toBe(1280);
+    expect(deviceWidth(settings(), "tablet")).toBe(768);
+    expect(deviceWidth(settings(), "mobile")).toBe(390);
+  });
+
+  it("a narrow tabletMax caps the tablet frame", () => {
+    expect(deviceWidth(settings(500, 400), "tablet")).toBe(500);
+    expect(deviceWidth(settings(500, 400), "mobile")).toBe(390);
+    expect(deviceWidth(settings(500, 400), "base")).toBe(1280);
+  });
+
+  it("a very narrow mobileMax shrinks the mobile frame", () => {
+    expect(deviceWidth(settings(991, 300), "mobile")).toBe(300);
+    expect(deviceWidth(settings(991, 300), "tablet")).toBe(768);
+  });
+
+  it("a wide tabletMax pushes the desktop frame out", () => {
+    expect(deviceWidth(settings(2000, 640), "base")).toBe(2001);
+    expect(deviceWidth(settings(2000, 640), "tablet")).toBe(768);
+  });
+
+  it("keeps the cascade sane at sanitizer boundaries", () => {
+    // document.ts enforces mobileMax <= tabletMax - 1.
+    const s = settings(300, 299);
+    expect(deviceWidth(s, "mobile")).toBe(299);
+    expect(deviceWidth(s, "tablet")).toBe(300);
+    expect(deviceWidth(s, "base")).toBe(1280);
+    const wide = settings(991, 5000);
+    expect(deviceWidth(wide, "mobile")).toBe(390);
+  });
+});
 
 describe("Canvas fit-to-width", () => {
   it("fits wide frames into the available width and never upscales", () => {

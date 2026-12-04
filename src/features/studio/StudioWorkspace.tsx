@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Canvas, type CanvasContextMenuRequest } from "./canvas/Canvas";
 import { createDocument } from "./engine/document";
+import { collectDocIconKeys, ensureIconKeys, registerCustomIcons, subscribeIcons } from "./engine/iconRegistry";
 import { useStudioT } from "./i18n";
 import { AiDraftCard, AiPanel } from "./panels/AiPanel";
 import { CodePanel } from "./panels/CodePanel";
@@ -60,6 +61,10 @@ function handleShortcut(e: KeyboardEvent, actions: { fit: () => void }): void {
     if (key === "v") return run(() => s.setCanvasTool("select"));
     if (key === "m") return run(() => s.setCanvasTool("move"));
     if (key === "h") return run(() => s.setCanvasTool("pan"));
+    // M8: breakpoint shortcuts — 1 desktop, 2 tablet, 3 mobile.
+    if (key === "1") return run(() => s.setBreakpoint("base"));
+    if (key === "2") return run(() => s.setBreakpoint("tablet"));
+    if (key === "3") return run(() => s.setBreakpoint("mobile"));
   }
   if (s.aiDraft) return; // structural edits are paused while an AI draft is previewed
   if (mod && key === "d") return run(s.duplicateSelection);
@@ -226,6 +231,25 @@ export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
   const leftTab = useStudioStore((s) => s.leftTab);
   const rightTab = useStudioStore((s) => s.rightTab);
   const aiDraft = useStudioStore((s) => !!s.aiDraft);
+
+  // Universal icons: keep the custom-icon cache in sync and preload the set
+  // chunks this document references. Non-reactive on purpose — the workspace
+  // must not re-render on every doc change; only chunk arrivals re-render.
+  const [, setIconTick] = React.useState(0);
+  React.useEffect(() => {
+    const sync = () => {
+      const d = useStudioStore.getState().doc;
+      registerCustomIcons(d.customIcons);
+      void ensureIconKeys(collectDocIconKeys(d));
+    };
+    sync();
+    const unsub = useStudioStore.subscribe(sync);
+    const unsubIcons = subscribeIcons(() => setIconTick((n) => n + 1));
+    return () => {
+      unsub();
+      unsubIcons();
+    };
+  }, []);
   const fit = React.useCallback(() => {
     useStudioStore.getState().setAutoFit(true);
     setFitSignal((n) => n + 1);

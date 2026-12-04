@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Breakpoint } from "../engine/types";
 import { useStudioT } from "../i18n";
 import { useStudioStore, type CanvasTool } from "../state/store";
+import { deviceWidth } from "../canvas/fit";
 import { stepZoom, ZOOM_STEPS } from "./Toolbar";
 import { cn } from "@/lib/utils";
 
@@ -62,10 +63,11 @@ export function ViewportBar({ onFit }: { onFit: () => void }) {
   const canRedo = useStudioStore((s) => s.future.length > 0 && !s.aiDraft);
   const s = useStudioStore.getState();
 
-  const devices: { bp: Breakpoint; icon: React.ReactNode }[] = [
-    { bp: "base", icon: <Monitor className="size-3.5" /> },
-    { bp: "tablet", icon: <Tablet className="size-3.5" /> },
-    { bp: "mobile", icon: <Smartphone className="size-3.5" /> },
+  const doc = useStudioStore((st) => st.doc);
+  const devices: { bp: Breakpoint; shortcut: string; icon: React.ReactNode }[] = [
+    { bp: "base", shortcut: "1", icon: <Monitor className="size-3.5" /> },
+    { bp: "tablet", shortcut: "2", icon: <Tablet className="size-3.5" /> },
+    { bp: "mobile", shortcut: "3", icon: <Smartphone className="size-3.5" /> },
   ];
 
   return (
@@ -107,12 +109,24 @@ export function ViewportBar({ onFit }: { onFit: () => void }) {
       <Tabs value={bp} onValueChange={(v) => s.setBreakpoint(v as Breakpoint)}>
         <TabsList aria-label="Breakpoint" className="[&_[role=tab]]:min-h-6 [&_[role=tab]]:px-2 [&_[role=tab]]:py-0.5">
           {devices.map((d) => (
-            <TabsTrigger key={d.bp} value={d.bp} title={t(`studio.bp.${d.bp}`)} aria-label={t(`studio.bp.${d.bp}`)}>
+            <TabsTrigger
+              key={d.bp}
+              value={d.bp}
+              title={`${t(`studio.bp.${d.bp}`)} · ${deviceWidth(doc.settings, d.bp)}px · ${d.shortcut}`}
+              aria-label={t(`studio.bp.${d.bp}`)}
+            >
               {d.icon}
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
+      {/* M8: live frame-width feedback (hidden on phones to keep the bar compact). */}
+      <span
+        className="hidden shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted-foreground)] sm:inline"
+        aria-hidden="true"
+      >
+        {deviceWidth(doc.settings, bp)}px
+      </span>
       {bp !== "base" ? (
         <GlassButton
           variant="pill"

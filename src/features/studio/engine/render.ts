@@ -5,6 +5,8 @@
 
 import { getDef, type RenderContext } from "./registry";
 import { escapeHtml, escapeInlineScript, sanitizeStylesheet } from "./sanitize";
+import { STYLE_STATES } from "./types";
+import { tokensRootCss } from "./tokens";
 import type { Breakpoint, NodeAnimation, StudioDocument, StudioNode, StyleDecl, StyleState } from "./types";
 import { isRaw, isSlot, VOID_TAGS, type VChild, type VNode } from "./vnode";
 
@@ -16,6 +18,14 @@ const STATE_SELECTOR: Record<Exclude<StyleState, "default">, (cls: string) => st
   focus: (c) => `.${c}:focus`,
   focusVisible: (c) => `.${c}:focus-visible`,
   disabled: (c) => `.${c}:disabled, .${c}[aria-disabled="true"]`,
+  // Semantic states have no CSS pseudo-class; they target ARIA/data-state
+  // conventions so authors can also trigger them from real markup.
+  selected: (c) => `.${c}[data-state="selected"], .${c}[aria-selected="true"], .${c}[aria-current]`,
+  expanded: (c) => `.${c}[data-state="expanded"], .${c}[aria-expanded="true"], .${c}[open]`,
+  collapsed: (c) => `.${c}[data-state="collapsed"], .${c}[aria-expanded="false"]`,
+  loading: (c) => `.${c}[data-state="loading"], .${c}[aria-busy="true"]`,
+  error: (c) => `.${c}[data-state="error"], .${c}[aria-invalid="true"]`,
+  success: (c) => `.${c}[data-state="success"]`,
 };
 
 const STATE_ATTR: Record<StyleState, string> = {
@@ -25,6 +35,12 @@ const STATE_ATTR: Record<StyleState, string> = {
   focus: "focus",
   focusVisible: "focus-visible",
   disabled: "disabled",
+  selected: "selected",
+  expanded: "expanded",
+  collapsed: "collapsed",
+  loading: "loading",
+  error: "error",
+  success: "success",
 };
 
 function declBlock(decl: StyleDecl, important = false): string {
@@ -160,6 +176,32 @@ export function visibleNodes(doc: StudioDocument): StudioNode[] {
   return out;
 }
 
+/**
+ * CSS for a node's iconStyle. Only nodes whose component actually owns an
+ * icon field are styled, so decorative svgs elsewhere are never touched.
+ * Presentation attributes lose to CSS rules, which is what makes size/color/
+ * stroke overrides work on third-party icon bodies.
+ */
+function iconStyleCss(node: StudioNode): string {
+  const style = node.iconStyle;
+  if (!style || !Object.keys(style).length) return "";
+  const def = getDef(node.type);
+  const hasIconField = !!def?.fields.some((f) => f.kind === "icon");
+  if (!hasIconField) return "";
+  const svgRules: string[] = [];
+  if (style.size) svgRules.push(`width: ${style.size}px`, `height: ${style.size}px`);
+  if (style.color) svgRules.push(`color: ${style.color}`);
+  if (style.pad) svgRules.push(`padding: ${style.pad}px`, "box-sizing: content-box");
+  if (style.bg) svgRules.push(`background: ${style.bg}`);
+  if (style.radius !== undefined) svgRules.push(`border-radius: ${style.radius}px`);
+  const transforms = `${style.rotate ? `rotate(${style.rotate}deg)` : ""}${style.flipH ? " scaleX(-1)" : ""}${style.flipV ? " scaleY(-1)" : ""}`;
+  if (transforms) svgRules.push(`transform: ${transforms.trim()}`);
+  const parts: string[] = [];
+  if (svgRules.length) parts.push(`svg { ${svgRules.join("; ")} }`);
+  if (style.strokeWidth) parts.push(`svg [stroke-width] { stroke-width: ${style.strokeWidth}; }`);
+  return parts.join(" ");
+}
+
 export function generateNodeCss(doc: StudioDocument, options: CssOptions): string {
   const nodes = visibleNodes(doc);
   const base: string[] = [];
@@ -172,12 +214,15 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
     const cls = nodeClass(node.id);
     const varBlock = node.cssVars && Object.keys(node.cssVars).length ? declBlock(node.cssVars) : "";
     if (varBlock) base.push(`.${cls} { ${varBlock} }`);
+    const iconCss = iconStyleCss(node);
+    if (iconCss) base.push(`.${cls} ${iconCss}`);
     for (const bp of ["base", "tablet", "mobile"] as const) {
       const states = node.styles[bp];
       if (!states) continue;
       const target = bp === "base" ? base : media[bp];
       if (states.default && Object.keys(states.default).length) target.push(`.${cls} { ${declBlock(states.default)} }`);
-      for (const state of ["hover", "active", "focus", "focusVisible", "disabled"] as const) {
+      for (const state of STYLE_STATES) {
+        if (state === "default") continue;
         const decl = states[state];
         if (!decl || !Object.keys(decl).length) continue;
         if (options.mode === "export") {
@@ -186,7 +231,9 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
           // Editor: site-interaction states never fire from the editor cursor;
           // they are previewed explicitly via data-hs-state (state editor).
           target.push(`.${cls}[data-hs-state="${STATE_ATTR[state]}"] { ${declBlock(decl)} }`);
-          if (state === "disabled") target.push(`.${cls}:disabled, .${cls}[aria-disabled="true"] { ${declBlock(decl)} }`);
+          if (state === "disabled") {
+            target.push(`.${cls}:disabled, .${cls}[aria-disabled="true"] { ${declBlock(decl)} }`);
+          }
         }
       }
     }
@@ -198,7 +245,8 @@ export function generateNodeCss(doc: StudioDocument, options: CssOptions): strin
   }
   void forced;
 
-  const parts = [base.join("\n")];
+  const tokenBlock = tokensRootCss(doc);
+  const parts = [tokenBlock, base.join("\n")].filter(Boolean);
   for (const bp of ["tablet", "mobile"] as const) {
     if (media[bp].length) parts.push(`${mediaFor(doc, bp)} {\n${media[bp].join("\n")}\n}`);
   }
@@ -393,6 +441,15 @@ img, video { max-width: 100%; }
 .hs-shimmer-text { display: inline-block; font-weight: 800; letter-spacing: -0.02em; background: linear-gradient(100deg, #5a45f2 20%, #0e9bab 40%, #f59e0b 60%, #5a45f2 80%); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hs-shimmer-text 3.2s linear infinite; }
 @keyframes hs-shimmer-text { to { background-position: 200% center; } }
 .hs-gradient-text { display: inline-block; font-weight: 800; letter-spacing: -0.02em; -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* ---- M5 expansion runtime classes ---- */
+.hs-skip-link { position: absolute; left: -9999px; top: 12px; z-index: 9999; padding: 10px 18px; border-radius: 10px; background: #0b1020; color: #fff; font-weight: 600; text-decoration: none; }
+.hs-skip-link:focus { left: 12px; }
+.hs-gallery-thumbs img { transition: transform 150ms ease; }
+.hs-gallery-thumbs button:hover img { transform: translateY(-2px); }
+.hs-gallery-thumb.is-active { outline: 2px solid #5a45f2; outline-offset: 2px; }
+@keyframes hs-typing { from { width: 0; } }
+@keyframes hs-caret-blink { 50% { border-color: transparent; } }
 `.trim();
 }
 
@@ -448,7 +505,17 @@ export function generateBodyHtml(doc: StudioDocument, ctx: RenderContext): strin
 }
 
 /** Generated runtime: only wires up interactions declared in the document. */
-export const RUNTIME_JS = `(function () {
+/**
+ * JS-dependent animation trigger wiring (inView + click). Kept separate from
+ * the rest of the runtime so single-component exports can inline just this
+ * snippet when their subtree uses JS-gated animations (M7 animation parity).
+ *
+ * IO options: threshold 0 + a bottom rootMargin. The old `threshold: 0.15`
+ * could never fire for elements taller than ~6.7 viewports (their maximum
+ * intersection ratio stays below 0.15), leaving inView animations paused on
+ * the invisible `from` frame forever.
+ */
+export const RUNTIME_TRIGGER_JS = `(function () {
   "use strict";
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var inView = document.querySelectorAll('[data-hs-trigger="inView"]');
@@ -457,7 +524,7 @@ export const RUNTIME_JS = `(function () {
       entries.forEach(function (entry) {
         if (entry.isIntersecting) { entry.target.classList.add("hs-play"); io.unobserve(entry.target); }
       });
-    }, { threshold: 0.15 });
+    }, { threshold: 0, rootMargin: "0px 0px -10% 0px" });
     inView.forEach(function (el) { io.observe(el); });
   } else {
     inView.forEach(function (el) { el.classList.add("hs-play"); });
@@ -467,6 +534,11 @@ export const RUNTIME_JS = `(function () {
       el.classList.remove("hs-play"); void el.offsetWidth; el.classList.add("hs-play");
     });
   });
+})();`;
+
+export const RUNTIME_JS = `${RUNTIME_TRIGGER_JS}
+(function () {
+  "use strict";
   document.querySelectorAll("[data-hs-modal-open]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var dialog = btn.parentElement && btn.parentElement.querySelector("dialog");
@@ -507,6 +579,52 @@ export const RUNTIME_JS = `(function () {
       form.replaceWith(msg);
     });
   });
+  // ---- M5: reading progress bar ----
+  var rpBar = document.querySelector("[data-hs-reading-progress]");
+  if (rpBar) {
+    var rpUpdate = function () {
+      var scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      var pct = scrollable > 0 ? Math.min(100, Math.max(0, (window.scrollY / scrollable) * 100)) : 0;
+      rpBar.style.width = pct + "%";
+    };
+    window.addEventListener("scroll", rpUpdate, { passive: true });
+    rpUpdate();
+  }
+  // ---- M5: product gallery thumbnails ----
+  document.querySelectorAll("[data-hs-gallery]").forEach(function (gallery) {
+    var main = gallery.querySelector("[data-hs-gallery-main]");
+    var thumbs = gallery.querySelectorAll("[data-hs-gallery-thumb]");
+    thumbs.forEach(function (thumb) {
+      thumb.addEventListener("click", function () {
+        var src = thumb.getAttribute("data-src");
+        if (main && src) main.setAttribute("src", src);
+        thumbs.forEach(function (other) { other.classList.remove("is-active"); });
+        thumb.classList.add("is-active");
+      });
+    });
+  });
+  // ---- M5: countdown timer ----
+  document.querySelectorAll("[data-hs-countdown]").forEach(function (root) {
+    var target = Date.parse(root.getAttribute("data-hs-countdown") || "");
+    if (!isFinite(target)) return;
+    var cells = {
+      days: root.querySelector('[data-hs-cd="days"]'),
+      hours: root.querySelector('[data-hs-cd="hours"]'),
+      mins: root.querySelector('[data-hs-cd="mins"]'),
+      secs: root.querySelector('[data-hs-cd="secs"]')
+    };
+    var pad = function (n) { return n < 10 ? "0" + n : String(n); };
+    var tick = function () {
+      var left = Math.max(0, target - Date.now());
+      var total = Math.floor(left / 1000);
+      if (cells.days) cells.days.textContent = pad(Math.floor(total / 86400));
+      if (cells.hours) cells.hours.textContent = pad(Math.floor((total % 86400) / 3600));
+      if (cells.mins) cells.mins.textContent = pad(Math.floor((total % 3600) / 60));
+      if (cells.secs) cells.secs.textContent = pad(total % 60);
+    };
+    tick();
+    setInterval(tick, 1000);
+  });
 })();`;
 
 export interface ExportBundle {
@@ -518,6 +636,14 @@ export interface ExportBundle {
 }
 
 const FONT_LINK = '<link rel="preconnect" href="https://fonts.googleapis.com">\n    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">';
+
+/**
+ * No-JS graceful degradation (M7 parity): inView elements are emitted with
+ * `animation-play-state: paused` waiting for the IntersectionObserver to add
+ * `.hs-play`. Without JS they would stay frozen on the invisible `from`
+ * frame forever — the noscript override simply lets them play.
+ */
+const NOSCRIPT_FALLBACK = `<noscript><style>[data-hs-trigger="inView"], [data-hs-trigger="inView"] * { animation-play-state: running !important; }</style></noscript>`;
 
 export function exportSite(doc: StudioDocument, sanitizeHtml: (html: string) => string): ExportBundle {
   const ctx: RenderContext = { mode: "export", sanitizeHtml };
@@ -532,14 +658,14 @@ export function exportSite(doc: StudioDocument, sanitizeHtml: (html: string) => 
     userJs ? `\n/* ==== User JavaScript (Page settings → Custom code) ==== */\ntry {\n${userJs}\n} catch (error) { console.error("[user script]", error); }\n` : ""
   }`;
   const title = escapeHtml(doc.settings.title || doc.name);
-  const head = `<meta charset="utf-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1">\n    <title>${title}</title>\n    <meta name="generator" content="OpenHarnex Harnex Studio">\n    ${FONT_LINK}`;
+  const head = `<meta charset="utf-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1">\n    <title>${title}</title>\n    <meta name="generator" content="OpenHarnex Harnex Studio">\n    ${FONT_LINK}\n    ${NOSCRIPT_FALLBACK}`;
   const html = `<!doctype html>\n<html lang="en">\n  <head>\n    ${head}\n    <link rel="stylesheet" href="styles.css">\n  </head>\n  <body>\n${body}\n    <script src="script.js" defer></script>\n  </body>\n</html>\n`;
   const singleFile = `<!doctype html>\n<html lang="en">\n  <head>\n    ${head}\n    <style>\n${css.replace(/<\/style/gi, "<\\/style")}\n    </style>\n  </head>\n  <body>\n${body}\n    <script>\n${escapeInlineScript(js)}\n    </script>\n  </body>\n</html>\n`;
   return { html, css, js, singleFile };
 }
 
 /** Single-component export (selected subtree as an HTML fragment + its CSS). */
-export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (html: string) => string): { html: string; css: string } {
+export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (html: string) => string): { html: string; css: string; js: string } {
   const ctx: RenderContext = { mode: "export", sanitizeHtml };
   const ids = new Set<string>();
   const walk = (nid: string) => {
@@ -554,6 +680,15 @@ export function exportComponent(doc: StudioDocument, id: string, sanitizeHtml: (
     rootId: id,
     nodes: Object.fromEntries(Object.entries(doc.nodes).filter(([k]) => ids.has(k))),
   };
-  return { html: nodeToHtml(doc, id, ctx, 0), css: generateNodeCss(subDoc, { mode: "export" }) };
+  // JS-gated animations (inView/click) need the trigger wiring to run; inline
+  // just that snippet so the downloaded component file is self-contained.
+  const needsTriggerJs = Object.values(subDoc.nodes).some(
+    (n) => n.animation && n.animation.preset !== "none" && (n.animation.trigger === "inView" || n.animation.trigger === "click"),
+  );
+  return {
+    html: nodeToHtml(doc, id, ctx, 0),
+    css: generateNodeCss(subDoc, { mode: "export" }),
+    js: needsTriggerJs ? RUNTIME_TRIGGER_JS : "",
+  };
 }
 

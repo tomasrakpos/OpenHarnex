@@ -1,9 +1,11 @@
 import { Braces, Copy, Download, FileArchive, FileCode2, History, Monitor, Package, Smartphone, Tablet } from "lucide-react";
+import { collectDocIconKeys, ensureIconKeys } from "../engine/iconRegistry";
 import * as React from "react";
 import { toast } from "sonner";
 import { serializeDocument, updateSettings } from "../engine/document";
 import { exportComponent, exportSite } from "../engine/render";
-import { deviceWidth, sanitizeCustomHtml } from "../canvas/Canvas";
+import { deviceWidth } from "../canvas/fit";
+import { sanitizeCustomHtml } from "../canvas/Canvas";
 import { useStudioT } from "../i18n";
 import { addVersion, listVersions, loadVersion, type VersionRow } from "../state/persistence";
 import { useStudioStore } from "../state/store";
@@ -27,8 +29,19 @@ export function PreviewDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const doc = useStudioStore((s) => s.doc);
   const [device, setDevice] = React.useState<Breakpoint>(useStudioStore.getState().breakpoint);
   const [nonce, setNonce] = React.useState(0);
-  const html = React.useMemo(() => (open ? exportSite(doc, sanitizeCustomHtml).singleFile : ""), [doc, open, nonce]); // eslint-disable-line react-hooks/exhaustive-deps
-  const width = device === "base" ? "100%" : `${deviceWidth(doc, device)}px`;
+  const [iconsReady, setIconsReady] = React.useState(0);
+  React.useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void ensureIconKeys(collectDocIconKeys(doc)).then(() => {
+      if (alive) setIconsReady((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [doc, open]);
+  const html = React.useMemo(() => (open ? exportSite(doc, sanitizeCustomHtml).singleFile : ""), [doc, open, nonce, iconsReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  const width = device === "base" ? "100%" : `${deviceWidth(doc.settings, device)}px`;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="hx-theme flex h-[92dvh] w-[min(1400px,calc(100vw-2rem))] max-w-none flex-col gap-3 sm:w-[min(1400px,calc(100vw-2rem))]" aria-describedby={undefined}>
@@ -50,6 +63,11 @@ export function PreviewDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               </TabsTrigger>
             </TabsList>
           </Tabs>
+          {device !== "base" ? (
+            <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
+              {deviceWidth(doc.settings, device)}px
+            </span>
+          ) : null}
           <SmallButton onClick={() => setNonce((n) => n + 1)}>↻</SmallButton>
           <span className="text-[11.5px] text-[var(--muted-foreground)]">{t("studio.preview.note")}</span>
         </div>
@@ -79,6 +97,7 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const base = safeName(doc.name);
 
   const zip = async () => {
+    await ensureIconKeys(collectDocIconKeys(doc));
     const bundle = exportSite(doc, sanitizeCustomHtml);
     const { default: JSZip } = await import("jszip");
     const archive = new JSZip();
@@ -123,7 +142,9 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             icon={<FileCode2 className="size-4" />}
             title={t("studio.export.single")}
             desc={t("studio.export.singleDesc")}
-            onClick={() => void download(exportSite(doc, sanitizeCustomHtml).singleFile, `${base}.html`, "text/html")}
+            onClick={() =>
+              void ensureIconKeys(collectDocIconKeys(doc)).then(() => download(exportSite(doc, sanitizeCustomHtml).singleFile, `${base}.html`, "text/html"))
+            }
           />
           <Option
             icon={<Braces className="size-4" />}
@@ -137,18 +158,31 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               title={`${t("studio.export.component")}: ${selected.name}`}
               desc={t("studio.export.componentDesc")}
               onClick={() => {
-                const out = exportComponent(doc, selected.id, sanitizeCustomHtml);
-                void download(`<!-- ${selected.name} — Harnex Studio component -->\n<style>\n${out.css}\n</style>\n${out.html}\n`, `${safeName(selected.name)}.html`, "text/html");
+                void ensureIconKeys(collectDocIconKeys(doc)).then(() => {
+                  const out = exportComponent(doc, selected.id, sanitizeCustomHtml);
+                  // Inline the animation-trigger runtime when the subtree uses
+                  // JS-gated animations so the file works standalone (M7 parity).
+                  const script = out.js ? `\n<script>\n${out.js}\n</script>\n` : "";
+                  void download(`<!-- ${selected.name} — Harnex Studio component -->\n<style>\n${out.css}\n</style>\n${out.html}\n${script}`, `${safeName(selected.name)}.html`, "text/html");
+                });
               }}
             />
           ) : null}
         </div>
         {selected ? (
           <div className="flex gap-2">
-            <SmallButton onClick={() => void copy(exportComponent(doc, selected.id, sanitizeCustomHtml).html)}>
+            <SmallButton
+              onClick={() =>
+                void ensureIconKeys(collectDocIconKeys(doc)).then(() => copy(exportComponent(doc, selected.id, sanitizeCustomHtml).html))
+              }
+            >
               <Copy className="size-3" /> {t("studio.export.copyHtml")}
             </SmallButton>
-            <SmallButton onClick={() => void copy(exportComponent(doc, selected.id, sanitizeCustomHtml).css)}>
+            <SmallButton
+              onClick={() =>
+                void ensureIconKeys(collectDocIconKeys(doc)).then(() => copy(exportComponent(doc, selected.id, sanitizeCustomHtml).css))
+              }
+            >
               <Copy className="size-3" /> {t("studio.export.copyCss")}
             </SmallButton>
           </div>

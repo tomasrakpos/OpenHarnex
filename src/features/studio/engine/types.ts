@@ -7,7 +7,20 @@
 export const BREAKPOINTS = ["base", "tablet", "mobile"] as const;
 export type Breakpoint = (typeof BREAKPOINTS)[number];
 
-export const STYLE_STATES = ["default", "hover", "active", "focus", "focusVisible", "disabled"] as const;
+export const STYLE_STATES = [
+  "default",
+  "hover",
+  "active",
+  "focus",
+  "focusVisible",
+  "disabled",
+  "selected",
+  "expanded",
+  "collapsed",
+  "loading",
+  "error",
+  "success",
+] as const;
 export type StyleState = (typeof STYLE_STATES)[number];
 
 /** CSS declarations keyed by kebab-case property name. */
@@ -59,6 +72,35 @@ export interface NodeAnimation {
 
 export type ResponsiveHidden = Partial<Record<Breakpoint, boolean>>;
 
+/** Per-node icon appearance, emitted as CSS on the node's svg(s). */
+export interface IconStyle {
+  /** Pixel size (8–96). */
+  size?: number;
+  /** CSS color (currentColor-friendly; var() allowed). */
+  color?: string;
+  /** Stroke width for stroke-based sets (0.25–8). */
+  strokeWidth?: number;
+  /** Rotation in degrees (-180–180). */
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  /** Container padding in px (0–32). */
+  pad?: number;
+  /** Container background CSS color. */
+  bg?: string;
+  /** Container corner radius in px (0–48). */
+  radius?: number;
+}
+
+/** User-uploaded SVG icon, stored document-level and reused by key. */
+export interface CustomIcon {
+  id: string;
+  name: string;
+  /** Sanitized inline SVG markup (root <svg> stripped of unsafe content). */
+  svg: string;
+  createdAt: number;
+}
+
 export interface StudioNode {
   id: string;
   type: string;
@@ -78,6 +120,8 @@ export interface StudioNode {
   classes?: string[];
   /** Custom CSS variables applied on the node (validated, --name keys only). */
   cssVars?: Record<string, string>;
+  /** Icon appearance for icon-bearing nodes (universal styling). */
+  iconStyle?: IconStyle;
 }
 
 export interface DocumentSettings {
@@ -141,8 +185,26 @@ export interface StudioDocument {
   nodes: Record<string, StudioNode>;
   settings: DocumentSettings;
   externalComponents?: Record<string, ImportedComponentAsset>;
+  /** Design tokens — emitted as engine-reserved --hs-tok-* CSS variables. */
+  tokens?: DesignToken[];
+  /** User-uploaded custom SVG icons, referenced by "custom:<id>" keys. */
+  customIcons?: CustomIcon[];
   createdAt: number;
   updatedAt: number;
+}
+
+export const TOKEN_KINDS = ["color", "fontFamily", "fontSize", "spacing", "radius", "shadow", "border"] as const;
+export type TokenKind = (typeof TOKEN_KINDS)[number];
+
+export interface DesignToken {
+  id: string;
+  /** Human-facing name, e.g. "brand-primary". Drives the CSS variable slug. */
+  name: string;
+  kind: TokenKind;
+  /** Raw CSS value, e.g. "#5a45f2", "16px", "0 4px 12px rgba(0,0,0,.1)". */
+  value: string;
+  /** Engine-reserved variable name, e.g. "--hs-tok-brand-primary". */
+  varName: string;
 }
 
 /** Portable subtree: used for templates, clipboard, saved components and AI inserts. */
@@ -156,5 +218,6 @@ export interface NodeSpec {
   attributes?: Record<string, string>;
   classes?: string[];
   cssVars?: Record<string, string>;
+  iconStyle?: IconStyle;
   children?: NodeSpec[];
 }

@@ -4,8 +4,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { StudioColorStudio } from "@/features/preview/StudioColorStudio";
+import { StudioColorStudio, type ColorTokenSwatch } from "@/features/preview/StudioColorStudio";
 import { cn } from "@/lib/utils";
+import { matchesQuery, usePropSearch } from "./propSearch";
 
 export const inputCls =
   "h-7 w-full min-w-0 rounded-[9px] border border-[var(--border)] bg-[var(--surface-1)] px-2 text-[12px] text-foreground outline-none transition-colors placeholder:text-[var(--faint)] hover:border-[var(--border-strong)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]/30";
@@ -15,13 +16,18 @@ export function Section({
   children,
   defaultOpen = true,
   right,
+  keywords,
 }: {
   title: string;
   children: React.ReactNode;
   defaultOpen?: boolean;
   right?: React.ReactNode;
+  /** Extra terms the property-search matches against for this section. */
+  keywords?: readonly string[];
 }) {
   const storageKey = `openharnex.studio.section.${title}`;
+  const { query } = usePropSearch();
+  const searching = query.trim() !== "";
   const [open, setOpen] = React.useState(() => {
     try {
       const v = localStorage.getItem(storageKey);
@@ -30,6 +36,10 @@ export function Section({
       return defaultOpen;
     }
   });
+  // While searching, sections whose title/keywords do not match hide entirely
+  // and matching sections force open; rows inside filter themselves.
+  if (searching && !matchesQuery(query, title, keywords)) return null;
+  const effectiveOpen = searching || open;
   const toggle = () => {
     setOpen((o) => {
       try {
@@ -46,16 +56,16 @@ export function Section({
         <button
           type="button"
           onClick={toggle}
-          aria-expanded={open}
+          aria-expanded={effectiveOpen}
           className="flex h-9 flex-1 items-center gap-1.5 px-3 text-left text-[12px] font-semibold text-foreground transition-colors hover:bg-[var(--surface-2)]/40"
         >
-          <ChevronDown className={cn("size-3.5 text-[var(--muted-foreground)] transition-transform duration-200", !open && "-rotate-90 rtl:rotate-90")} />
+          <ChevronDown className={cn("size-3.5 text-[var(--muted-foreground)] transition-transform duration-200", !effectiveOpen && "-rotate-90 rtl:rotate-90")} />
           {title}
         </button>
         {right ? <div className="pr-2">{right}</div> : null}
       </div>
       <AnimatePresence initial={false}>
-        {open ? (
+        {effectiveOpen ? (
           <motion.div
             key="body"
             initial={{ height: 0, opacity: 0 }}
@@ -95,12 +105,17 @@ export function Row({
   children,
   source,
   className,
+  keywords,
 }: {
   label: string;
   children: React.ReactNode;
   source?: React.ReactNode;
   className?: string;
+  /** Extra terms the property-search matches against (e.g. synonyms). */
+  keywords?: readonly string[];
 }) {
+  const { query } = usePropSearch();
+  if (!matchesQuery(query, label, keywords)) return null;
   return (
     <div className={cn("grid grid-cols-[84px_minmax(0,1fr)] items-center gap-2", className)}>
       <div className="flex min-w-0 items-center gap-1.5">
@@ -224,11 +239,25 @@ export function ToggleGroup<T extends string>({
   onChange: (value: T | "") => void;
   ariaLabel: string;
 }) {
+  // Radix selects a trigger on mousedown (and on Enter/Space keydown), and
+  // React flushes that update before the browser fires the follow-up click —
+  // so inside `click` the `value` prop already reflects the fresh selection.
+  // Comparing against it there made every select-then-click look like
+  // "clicking the active option" and immediately toggled the selection back
+  // off (the control appeared dead). Remember whether the pressed option was
+  // active *at press time*; the click handler only clears in that case, which
+  // keeps the "click the active option to unset" behaviour working.
+  const pressedRef = React.useRef<{ option: T; wasActive: boolean } | null>(null);
+  const markPress = (option: T) => {
+    pressedRef.current = { option, wasActive: value === option };
+  };
   return (
     <Tabs
       value={value || "__none__"}
       onValueChange={(next) => {
         if (next === "__none__") return;
+        // Radix dedupes same-value changes, so this only fires for fresh
+        // selections; the guard keeps toggle-off semantics if that ever ends.
         onChange(next === value ? "" : (next as T));
       }}
       className="w-full"
@@ -242,11 +271,14 @@ export function ToggleGroup<T extends string>({
             key={o.value}
             value={o.value}
             title={o.label}
-            onClick={(e) => {
-              if (value === o.value) {
-                e.preventDefault();
-                onChange("");
-              }
+            onMouseDown={() => markPress(o.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") markPress(o.value);
+            }}
+            onClick={() => {
+              const press = pressedRef.current;
+              pressedRef.current = null;
+              if (press && press.option === o.value && press.wasActive && value !== "") onChange("");
             }}
           >
             {o.icon ?? <span className="truncate">{o.label}</span>}
@@ -257,7 +289,7 @@ export function ToggleGroup<T extends string>({
   );
 }
 
-export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCommit: (value: string) => void; ariaLabel: string }) {
+export function ColorInput({ value, onCommit, ariaLabel, tokenColors, resolvedSwatch }: { value: string; onCommit: (value: string) => void; ariaLabel: string; tokenColors?: ColorTokenSwatch[]; resolvedSwatch?: string }) {
   const [open, setOpen] = React.useState(false);
   const initialRef = React.useRef(value);
   React.useEffect(() => {
@@ -274,12 +306,12 @@ export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCo
           title={ariaLabel}
           className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--border-strong)] shadow-xs transition-transform hover:scale-105"
           style={{
-            background: value
-              ? value
+            background: resolvedSwatch || value
+              ? resolvedSwatch || value
               : "repeating-conic-gradient(var(--surface-3) 0% 25%, var(--surface-1) 0% 50%) 50% / 8px 8px",
           }}
         />
-        <TextInput value={value} onCommit={onCommit} placeholder="#000000 / rgba()" ariaLabel={ariaLabel} />
+        <TextInput value={value} onCommit={onCommit} placeholder="#000000 / rgb() / hsl() / var()" ariaLabel={ariaLabel} />
       </div>
       <AnimatePresence initial={false}>
         {open ? (
@@ -294,6 +326,7 @@ export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCo
             <StudioColorStudio
               title={ariaLabel}
               value={value || "#5a45f2"}
+              tokenColors={tokenColors}
               allowTransparent
               onChange={(cssColor) => onCommit(cssColor)}
               onConfirm={(cssColor) => {
