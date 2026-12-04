@@ -351,6 +351,42 @@ describe.skipIf(!sqlEnabled)("0018: settle_credit_reservation", () => {
     const partial = await reserve(c, user, 4.9, null, 0.01);
     expect(partial).toMatchObject({ ok: true, reserved: 4.876543, available: 0 });
   });
+
+  it("a small balance is not locked out: the hold is capped at what is available and the real cost is charged", async () => {
+    const user = await createUser(c, "capped");
+    // 2 credits left (the signup grant is 5).
+    await c.query("update public.user_credits set balance = 2 where user_id = $1", [user]);
+    await c.query("update public.profiles set credits = 2 where id = $1", [user]);
+
+    // The application asks for the safe maximum (4.1 credits: the full
+    // max_tokens at the model's price) but only requires the realistic cost
+    // (0.27). The hold is capped at the balance instead of refusing the request.
+    const held = await reserve(c, user, 4.1, randomUUID(), 0.27);
+    expect(held).toMatchObject({ ok: true, reserved: 2, available: 0, balance: 2 });
+
+    // While the first request holds everything, a second one cannot start.
+    const blocked = await reserve(c, user, 4.1, randomUUID(), 0.27);
+    expect(blocked).toMatchObject({ ok: false, reserved: 0, available: 0, balance: 2 });
+
+    // The real cost is charged and the rest of the hold is released.
+    const settled = await settle(c, held.reservationId!, "0.45");
+    expect(settled).toMatchObject({ charged: 0.45, balance: 1.55, replayed: false });
+    expect(await balance(c, user)).toBe(1.55);
+    expect(await profileCredits(c, user)).toBe(1.55);
+
+    // Three more messages go through the same way: 1.55 -> 1.10 -> 0.65 -> 0.20.
+    for (const [before, after] of [[1.55, 1.1], [1.1, 0.65], [0.65, 0.2]] as const) {
+      const next = await reserve(c, user, 4.1, randomUUID(), 0.27);
+      expect(next).toMatchObject({ ok: true, reserved: before, available: 0, balance: before });
+      expect((await settle(c, next.reservationId!, "0.45")).charged).toBe(0.45);
+      expect(await balance(c, user)).toBe(after);
+    }
+
+    // The fifth cannot: 0.20 is below the realistic cost, and the refusal
+    // reports what is available and what the request needs.
+    const poor = await reserve(c, user, 4.1, randomUUID(), 0.27);
+    expect(poor).toMatchObject({ ok: false, reserved: 0, available: 0.2, balance: 0.2 });
+  });
 });
 
 describe.skipIf(!sqlEnabled)("0018: pricing registry and policies", () => {

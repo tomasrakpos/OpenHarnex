@@ -6,7 +6,7 @@
  * margin and quantum. There is no fixed per-request charge and no default
  * price: a model without an enabled price cannot be billed.
  *
- * The fifteen cases below are the contract the rest of the suite is built on.
+ * The seventeen cases below are the contract the rest of the suite is built on.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushBackground } from "../functions/api/_lib/background";
@@ -618,11 +618,13 @@ describe("dynamic token-based credit billing: acceptance", () => {
     });
   });
 
-  it("8. concurrent requests can never spend more than the balance (2 succeed, 3 are refused)", async () => {
+  it("8. concurrent requests can never spend more than the balance (holds are capped at what is left)", async () => {
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
     const usage = { prompt_tokens: 200, completion_tokens: 800 };
 
-    // Learn the hold for this exact request, then give the account 2.5 of them.
+    // Learn both amounts for this exact request: the safe maximum the
+    // reservation asks for (funded probe) and the realistic cost the unreserved
+    // balance must cover (nearly empty probe, which is refused).
     const probe = installFetchMock(siteCiphertext, {
       balance: 100,
       pricing: defaultPricing(),
@@ -630,12 +632,41 @@ describe("dynamic token-based credit billing: acceptance", () => {
     });
     await handleServerChat(chat(), ENV);
     await flushBackground();
-    const hold = probe.billing.reserveCalls[0]!.amount;
-    expect(hold).toBeGreaterThan(0);
+    const safeMax = probe.billing.reserveCalls[0]!.amount;
+    expect(safeMax).toBeGreaterThan(0);
     vi.unstubAllGlobals();
 
+    const poor = installFetchMock(siteCiphertext, {
+      balance: 0.001,
+      pricing: defaultPricing(),
+      upstream: { kind: "json", usage },
+    });
+    const poorRes = await handleServerChat(chat(), ENV);
+    expect(poorRes.status).toBe(402);
+    const required = ((await poorRes.json()) as { error: { required: number } }).error.required;
+    expect(poor.upstreamCalls).toHaveLength(0);
+    vi.unstubAllGlobals();
+
+    // A small balance is not locked out by the safe maximum: the request only
+    // needs its realistic cost to be covered.
+    expect(required).toBeGreaterThan(0.001);
+    expect(required).toBeLessThan(safeMax);
+
+    // With 2.5 safe maxima the first two requests hold a full safe maximum each,
+    // the third holds what is left (still enough for its realistic cost) and the
+    // last two are refused.
+    const startingBalance = Number((safeMax * 2.5).toFixed(6));
+    let unreserved = startingBalance;
+    let accepted = 0;
+    for (let i = 0; i < 5; i += 1) {
+      if (unreserved < required) break;
+      accepted += 1;
+      unreserved -= Math.min(safeMax, unreserved);
+    }
+    expect(accepted).toBe(3);
+
     const { billing } = installFetchMock(siteCiphertext, {
-      balance: Number((hold * 2.5).toFixed(6)),
+      balance: startingBalance,
       pricing: defaultPricing(),
       upstream: { kind: "json", usage },
       barrier: { size: 2, timeoutMs: 300 },
@@ -646,24 +677,36 @@ describe("dynamic token-based credit billing: acceptance", () => {
     );
     const ok = responses.filter((res) => res.status === 200);
     const refused = responses.filter((res) => res.status === 402);
-    expect(ok).toHaveLength(2);
-    expect(refused).toHaveLength(3);
+    expect(ok).toHaveLength(accepted);
+    expect(refused).toHaveLength(5 - accepted);
 
+    // All holds together never exceed the balance, and every accepted request
+    // is charged its real cost.
+    const held = [...billing.reservations.values()].reduce((sum, r) => sum + r.amount, 0);
+    expect(held).toBeLessThanOrEqual(startingBalance + 1e-9);
     const charge = Number(priceUsage(200, 800));
     expect(charge).toBeCloseTo(0.051, 6);
-    expect(billing.settleCalls).toHaveLength(2);
-    expectCredits(billing.balance, (hold * 2.5 - charge * 2).toFixed(6));
+    expect(billing.settleCalls).toHaveLength(accepted);
+    expectCredits(billing.balance, (startingBalance - charge * accepted).toFixed(6));
     expect(billing.balance).toBeGreaterThanOrEqual(0);
+    // The request whose hold had to be capped is visible in its usage row.
+    const capped = billing.settleCalls.filter((call) => flagsOf(call.usage).includes("hold_capped_to_balance"));
+    expect(capped).toHaveLength(1);
 
     for (const res of refused) {
-      const payload = (await res.json()) as { error: { code: string; remaining: number; required: number } };
+      const payload = (await res.json()) as {
+        error: { code: string; remaining: number; required: number; message: string };
+      };
       expect(payload.error.code).toBe("credits_exhausted");
-      expect(payload.error.required).toBeCloseTo(hold, 6);
-      expect(payload.error.remaining).toBeLessThan(hold);
+      expect(payload.error.required).toBeCloseTo(required, 6);
+      expect(payload.error.remaining).toBeLessThan(required);
+      // The credits are reserved by the running requests, not spent: the
+      // message must not claim the account is empty.
+      expect(payload.error.message).toMatch(/still running/i);
     }
   });
 
-  it("9. a balance that cannot cover the worst case is refused with 402 and the required amount", async () => {
+  it("9. a balance that cannot cover the realistic cost is refused with 402 and the required amount", async () => {
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
     const { billing, upstreamCalls } = installFetchMock(siteCiphertext, {
       balance: 0.004,
@@ -676,8 +719,11 @@ describe("dynamic token-based credit billing: acceptance", () => {
     const payload = (await res.json()) as { error: { code: string; remaining: number; required: number } };
     expect(payload.error.code).toBe("credits_exhausted");
     expect(payload.error.remaining).toBeCloseTo(0.004, 6);
-    expect(payload.error.required).toBeCloseTo(billing.reserveCalls[0]!.amount, 6);
+    // `required` is what the request realistically costs (input plus a normal
+    // answer), not the safe maximum the reservation would have asked for.
+    expect(payload.error.required).toBeCloseTo(0.028905, 6);
     expect(payload.error.required).toBeGreaterThan(0.004);
+    expect(payload.error.required).toBeLessThan(billing.reserveCalls[0]!.amount);
     // Nothing ran and nothing was charged.
     expect(upstreamCalls).toHaveLength(0);
     expect(billing.settleCalls).toHaveLength(0);
@@ -937,5 +983,106 @@ describe("dynamic token-based credit billing: acceptance", () => {
     expectCredits(secondPayload.billing.charged, "0.450000");
     expect(secondPayload.billing.settlementStatus).toBe("uncertain");
     expect(flagsOf(unpriced.billing.settleCalls[0]?.usage)).toContain("auxiliary_price_unset:gpt-4o-mini");
+  });
+
+  it("16. a 2-credit account sends a simple message that costs about half a credit, even when the safe maximum is larger than the balance", async () => {
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+    // A premium model: max_tokens 4096 would cost over 4 credits at $10 / MTok.
+    const catalog = [{ id: "site-model-1", display_name: "Site GPT", upstream_id: "gpt-4o" }];
+    const pricing = [
+      pricingRow({
+        providerId: "site-prov-1",
+        modelId: "site-model-1",
+        upstreamId: "gpt-4o",
+        input: "2.50",
+        output: "10.00",
+        cached: "1.25",
+      }),
+    ];
+    const { billing, upstreamCalls } = installFetchMock(siteCiphertext, {
+      balance: 2,
+      catalog,
+      pricing,
+      upstream: { kind: "json", usage: { prompt_tokens: 1000, completion_tokens: 200 } },
+    });
+
+    const res = await handleServerChat(
+      chat({ max_tokens: 4096, messages: [{ role: "user", content: "سلام" }] }),
+      ENV,
+    );
+    expect(res.status).toBe(200);
+    expect(upstreamCalls).toHaveLength(1);
+    const payload = (await res.json()) as { billing: { charged: number; balance: number; settlementStatus: string } };
+    // (1000 x $2.50 + 200 x $10) / 1,000,000 x 100 = 0.45 credits.
+    expectCredits(payload.billing.charged, "0.450000");
+    expect(payload.billing.charged).toBeLessThanOrEqual(0.5);
+    expect(payload.billing.settlementStatus).toBe("settled");
+    expectCredits(payload.billing.balance, "1.550000");
+    expectCredits(billing.balance, "1.550000");
+
+    // The reservation asked for the safe maximum, the database capped it at the
+    // balance, and the row says so.
+    expect(billing.reserveCalls[0]!.amount).toBeGreaterThan(2);
+    expect(billing.reserveCalls[0]!.minRequired).toBeLessThan(2);
+    expect([...billing.reservations.values()][0]!.amount).toBeLessThanOrEqual(2);
+    const usage = billing.settleCalls[0]?.usage ?? {};
+    expect(flagsOf(usage)).toContain("hold_capped_to_balance");
+    expect(flagsOf(usage)).not.toContain("charge_exceeds_reservation");
+    // The estimate on the row is the realistic one, not the safe maximum.
+    expectCredits(usage.estimated_credits, billing.reserveCalls[0]!.minRequired.toFixed(6));
+  });
+
+  it("17. a 2-credit account keeps sending simple messages while the balance covers the realistic cost", async () => {
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+    const catalog = [{ id: "site-model-1", display_name: "Site GPT", upstream_id: "gpt-4o" }];
+    const pricing = [
+      pricingRow({
+        providerId: "site-prov-1",
+        modelId: "site-model-1",
+        upstreamId: "gpt-4o",
+        input: "2.50",
+        output: "10.00",
+        cached: "1.25",
+      }),
+    ];
+    const { billing } = installFetchMock(siteCiphertext, {
+      balance: 2,
+      catalog,
+      pricing,
+      upstream: { kind: "json", usage: { prompt_tokens: 1000, completion_tokens: 200 } },
+    });
+
+    for (let i = 1; i <= 3; i += 1) {
+      const res = await handleServerChat(
+        chat({ max_tokens: 4096, messages: [{ role: "user", content: "سلام" }] }),
+        ENV,
+      );
+      expect(res.status).toBe(200);
+      const payload = (await res.json()) as { billing: { charged: number; balance: number } };
+      expect(payload.billing.charged).toBeLessThanOrEqual(0.5);
+      expectCredits(payload.billing.balance, (2 - 0.45 * i).toFixed(6));
+    }
+    expect(billing.settleCalls).toHaveLength(3);
+    expectCredits(billing.balance, "0.650000");
+
+    // The 4th would need about 0.26 credits and only 0.65 are left: it runs too.
+    const fourth = await handleServerChat(
+      chat({ max_tokens: 4096, messages: [{ role: "user", content: "سلام" }] }),
+      ENV,
+    );
+    expect(fourth.status).toBe(200);
+    expectCredits(billing.balance, "0.200000");
+
+    // The 5th cannot: 0.20 is below the realistic cost, and the 402 says so.
+    const fifth = await handleServerChat(
+      chat({ max_tokens: 4096, messages: [{ role: "user", content: "سلام" }] }),
+      ENV,
+    );
+    expect(fifth.status).toBe(402);
+    const refused = (await fifth.json()) as { error: { code: string; remaining: number; required: number } };
+    expect(refused.error.code).toBe("credits_exhausted");
+    expect(refused.error.remaining).toBeCloseTo(0.2, 6);
+    expect(refused.error.required).toBeGreaterThan(0.2);
+    expectCredits(billing.balance, "0.200000");
   });
 });

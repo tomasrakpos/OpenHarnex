@@ -51,6 +51,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { PROVIDER_PRESETS } from "@/data/presets";
 import { apiFetch } from "@/lib/api";
+import { uuidId } from "@/lib/id";
 import { devAdminPreview, disableDevAdminPreview } from "@/lib/devAdminMock";
 import { useAdminT } from "@/features/admin/adminStrings";
 import { PricingTab } from "@/features/admin/PricingTab";
@@ -2605,7 +2606,9 @@ function CreditsTab() {
           mode,
           amount: requested,
           reason: reason.trim(),
-          requestId: `adjust-${Date.now()}`,
+          // The RPC's `p_request_id` is a uuid: `adjust-<timestamp>` made
+          // Postgres reject the whole call (22P02) and no credit was granted.
+          requestId: uuidId(),
         },
       });
       toast.success(

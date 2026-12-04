@@ -6,8 +6,10 @@
  *      `(provider, upstream model)` pairs the request may reach.
  *   2. `requirePricing` refuses the request when any of them has no enabled
  *      price. There is no default charge.
- *   3. `estimateReservationHold` sizes the hold from the request's input
- *      estimate and full output allowance, at that model's prices.
+ *   3. `estimateReservationHold` sizes two amounts at that model's prices: the
+ *      safe maximum (input plus the full output allowance) that the
+ *      reservation asks for, and the realistic estimate that the balance must
+ *      cover for the request to start.
  *   4. After the provider answers, `planSettlement` turns the reported usage
  *      into an exact charge (or an explicit, flagged fallback) and
  *      `settleReservation` commits it atomically with the ledger and the usage
@@ -220,7 +222,7 @@ function billableTokens(usage: NormalizedUsage): number {
  *     and recorded as `partial`/`estimated`, never as `actual`.
  *   - What happens then is the explicit, configurable policy:
  *       `estimate_conservative` charge the estimate, mark the settlement uncertain;
- *       `charge_reservation`   charge the whole hold, mark it uncertain;
+ *       `charge_reservation`   charge the pre-request estimate, mark it uncertain;
  *       `release`              charge nothing, mark it uncertain.
  *   - A price fallback for a reported category also makes the settlement
  *     uncertain.
@@ -283,7 +285,6 @@ export function planSettlement(
     const conversion = convertCostToCredits(cost.costUsd, settings, providerPolicy);
     if (cost.uncertain) flags.push(...cost.flags);
     if (conversion.minRequestApplied) flags.push("min_request_charge");
-    if (conversion.credits.gt(hold.credits)) flags.push("charge_exceeds_hold");
     return {
       action: "settle",
       usage,
@@ -333,7 +334,6 @@ export function planSettlement(
   const conversion = convertCostToCredits(cost.costUsd, settings, providerPolicy);
   if (cost.uncertain) flags.push(...cost.flags);
   if (conversion.minRequestApplied) flags.push("min_request_charge");
-  if (conversion.credits.gt(hold.credits)) flags.push("charge_exceeds_hold");
   return {
     action: "settle",
     usage,
@@ -574,7 +574,18 @@ export interface BillableRequest {
    * client, so a client cannot reuse one id to get an upstream call for free.
    */
   requestId: string;
+  /**
+   * The realistic cost of the request (input plus a normal answer). It is what
+   * the balance had to cover to start, what `charge_reservation` charges when
+   * no usage is reported, and what the usage row records as the estimate.
+   */
   hold: { credits: Decimal; costUsd: Decimal };
+  /**
+   * True when the reservation had to be capped at the available balance because
+   * that was less than the safe maximum. The final charge is still bounded by
+   * the balance, and the row is flagged so the case is visible.
+   */
+  holdCapped?: boolean;
   inputEstimateTokens: number;
   startedAt: number;
 }
@@ -660,6 +671,7 @@ export async function settleBillableRequest(
     request.hold,
   );
   const flags = [...plan.flags, ...auxFlags];
+  if (request.holdCapped) flags.push("hold_capped_to_balance");
   const usage = plan.usage;
   // `prompt_tokens` keeps its meaning (every prompt token the provider
   // processed); the per-category columns carry the split.
@@ -735,8 +747,11 @@ export async function settleBillableRequest(
     costUsd = (costUsd ?? Decimal.zero()).add(auxCost);
     credits = credits.add(convertCostToCredits(auxCost, settings, request.providerPolicy).credits);
   }
-  if (credits.gt(request.hold.credits) && !flags.includes("charge_exceeds_hold")) {
-    flags.push("charge_exceeds_hold");
+  // The reservation is a hold, not a ceiling: a capped hold (or a second
+  // request spending the same balance) can leave a charge above what was
+  // reserved. It is recorded so the case is visible, never silently dropped.
+  if (credits.toNumber() > request.reservation.reservedAmount + 1e-9 && !flags.includes("charge_exceeds_reservation")) {
+    flags.push("charge_exceeds_reservation");
   }
   const settlementStatus: "settled" | "uncertain" =
     plan.settlementStatus === "uncertain" || auxUncertain ? "uncertain" : "settled";

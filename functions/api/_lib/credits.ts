@@ -386,12 +386,31 @@ export function capReservationToBalance(estimated: number, availableBalance: num
   return roundCredits(Math.min(estimate, available));
 }
 
-export function creditsExhaustedMessage(remaining: number, required?: number): string {
+/**
+ * `required` is the realistic cost of the request (input plus a normal answer),
+ * not the safe maximum: it is the amount the balance must cover to start.
+ *
+ * `totalBalance` is the balance before the holds of requests that are still
+ * running. When it is larger than `remaining`, those credits are reserved, not
+ * spent, and the message says so instead of "you used all your credits".
+ */
+export function creditsExhaustedMessage(remaining: number, required?: number, totalBalance?: number): string {
   const formatted = formatCreditNumber(remaining);
   const needed =
     typeof required === "number" && Number.isFinite(required) && required > 0
-      ? ` This request can cost up to ${formatCredits(required)} credits.`
+      ? ` This request needs about ${formatCredits(required)} credits.`
       : "";
+  if (
+    typeof totalBalance === "number" &&
+    Number.isFinite(totalBalance) &&
+    roundCredits(remaining) < roundCredits(totalBalance)
+  ) {
+    return (
+      `Your credits are reserved by a request that is still running ` +
+      `(${formatted} of ${formatCreditNumber(Math.max(0, totalBalance))} available).${needed} ` +
+      "Wait for it to finish, then try again."
+    );
+  }
   if (roundCredits(remaining) <= 0) {
     return `You have used all your credits (${formatted} credits remaining).${needed} Add your own provider key or contact the administrator to continue.`;
   }
@@ -403,9 +422,10 @@ export function creditsExhaustedResponse(
   env: SecurityEnv,
   remaining: number,
   required?: number,
+  totalBalance?: number,
 ): Response {
   const safeRemaining = roundCredits(Math.max(0, remaining));
-  const message = creditsExhaustedMessage(safeRemaining, required);
+  const message = creditsExhaustedMessage(safeRemaining, required, totalBalance);
   const safeRequired =
     typeof required === "number" && Number.isFinite(required) && required > 0 ? required : undefined;
   return new Response(

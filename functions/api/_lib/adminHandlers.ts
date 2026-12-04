@@ -103,6 +103,8 @@ interface AdminActor {
 
 const AUDIT_SECRET_KEY_RE = /key|secret|token|password|cipher|authorization|credential/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** What Postgres accepts as a `uuid` literal (any 8-4-4-4-12 hex string). */
+const PG_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Request bodies can carry provider API keys, so only a redacted, bounded
@@ -1596,7 +1598,13 @@ async function adjustUserCredits(request: Request, env: AdminEnv, actor: AdminAc
     return creditsError(request, env, 400, "Choose a user (id or email).", "user_required");
   }
 
+  // `p_request_id` is a `uuid` parameter. The panel used to send
+  // `adjust-<timestamp>`, which made Postgres reject the whole call with 22P02
+  // before any credit moved, so only a real UUID is forwarded; anything else is
+  // dropped (the parameter is unused by the RPC anyway). This keeps a stale
+  // cached bundle working.
   const requestId = str(body.requestId, 80).trim();
+  const requestUuid = PG_UUID_RE.test(requestId) ? requestId : null;
   const results = await callCreditDeltaRpc(env, "admin_adjust_user_credits", {
     p_user: userId,
     p_mode: mode,
@@ -1605,7 +1613,7 @@ async function adjustUserCredits(request: Request, env: AdminEnv, actor: AdminAc
     // The acting admin comes from the verified session. A body-supplied id was
     // forgeable, so it is ignored.
     p_admin: actor.id,
-    p_request_id: requestId || null,
+    p_request_id: requestUuid,
   });
   const row = results[0];
   if (!row) {
@@ -1888,6 +1896,15 @@ export function describeSupabaseFailure(error: unknown): { status: number; code:
         `Supabase rejected the server key (HTTP ${error.status}${error.code ? `, ${error.code}` : ""}). ` +
         "Set SUPABASE_SERVICE_ROLE_KEY to the project's secret key (sb_secret_…) or legacy service_role key, " +
         "for both Production and Preview, then redeploy.",
+    };
+  }
+  if (error.code === "22P02") {
+    // A value that does not fit its column type (for example a non-UUID in a
+    // `uuid` parameter): the caller's input, not a database outage.
+    return {
+      status: 400,
+      code: "invalid_identifier",
+      message: `The database rejected a malformed identifier (22P02): ${upstream}`,
     };
   }
   if (error.status === 404 || error.code === "PGRST205" || error.code === "42P01" || error.code === "42703") {

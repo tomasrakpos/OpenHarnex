@@ -453,7 +453,7 @@ describe("explicit missing-usage policies", () => {
     expect(flagsOf(usage)).toEqual(expect.arrayContaining(["interrupted", "policy:release"]));
   });
 
-  it("policy `charge_reservation`: the whole hold is charged and flagged uncertain", async () => {
+  it("policy `charge_reservation`: the pre-request estimate is charged and flagged uncertain", async () => {
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
     const { billing } = installFetchMock("abort", siteCiphertext, {
       policies: [policyRow("site-prov-1", { missingUsagePolicy: "charge_reservation" })],
@@ -465,7 +465,10 @@ describe("explicit missing-usage policies", () => {
 
     expect(billing.settleCalls).toHaveLength(1);
     expect(billing.releaseCalls).toHaveLength(0);
-    expect(billing.settleCalls[0]?.amount.toFixed(6)).toBe(billing.reserveCalls[0]?.amount.toFixed(6));
+    // The estimate is the realistic cost (input plus a normal answer), never
+    // the safe maximum the reservation asked for and never the whole balance.
+    expect(billing.settleCalls[0]?.amount.toFixed(6)).toBe(billing.reserveCalls[0]?.minRequired.toFixed(6));
+    expect(billing.settleCalls[0]?.amount).toBeLessThan(billing.reserveCalls[0]!.amount);
     expect(billing.settleCalls[0]?.settlementStatus).toBe("uncertain");
     const usage = billing.settleCalls[0]?.usage ?? {};
     expect(usage).toMatchObject({ settlement_status: "uncertain", usage_source: "estimated" });

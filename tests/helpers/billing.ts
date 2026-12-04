@@ -3,10 +3,11 @@
  * the pricing registry and the reserve / settle RPCs.
  *
  * The RPC mocks mirror the database contract:
- *   - `reserve_user_credits` holds `p_amount` only when the whole amount is
- *     available (`p_min_required`), and is idempotent per `p_request_id`: an
- *     id that already has a reservation gets that reservation back with
- *     `ok = true`, whatever its status and without a balance check;
+ *   - `reserve_user_credits` refuses when the available balance is below
+ *     `p_min_required`, otherwise holds `least(p_amount, available)`, and is
+ *     idempotent per `p_request_id`: an id that already has a reservation gets
+ *     that reservation back with `ok = true`, whatever its status and without
+ *     a balance check;
  *   - `settle_credit_reservation` charges `p_actual_amount` (bounded by the
  *     balance, never by the hold) and answers a replay with the amount it
  *     already charged.

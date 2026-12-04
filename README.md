@@ -270,16 +270,21 @@ credits  = round_to_quantum(cost_usd × credits_per_usd × (1 + margin%) × (1 +
   `billing_missing_usage_policy` and `billing_estimate_chars_per_token`.
 - **Provider policies** (`provider_billing_policies`) override the missing-usage policy,
   add a justified price adjustment (gateway fee) and an optional minimum per request.
-- **Hold, then settle.** Before the call the server reserves the worst case (conservative
-  input estimate + the full `max_tokens`) and refuses with `402 credits_exhausted` when the
-  whole hold is not available. After the call `settle_credit_reservation()` charges the real
+- **Hold, then settle.** Before the call the server asks for the safe maximum (conservative
+  input estimate + the full `max_tokens`) but only *requires* the realistic cost (input plus
+  a normal answer: `max(256, 25% of the prompt)` output tokens, capped at `max_tokens`). A
+  request is refused with `402 credits_exhausted` only when the unreserved balance cannot
+  cover that realistic cost, so a two-credit account is never locked out by a 4096-token
+  worst case; the hold is then capped at what is available and the row is flagged
+  `hold_capped_to_balance`. After the call `settle_credit_reservation()` charges the real
   amount, writes the ledger row and the usage event in one transaction, and answers a retry
-  with what it already charged. The charge is bounded by the balance, never by the hold.
+  with what it already charged. The charge is bounded by the balance, never by the hold; a
+  charge above the reservation is flagged `charge_exceeds_reservation`.
 - **Missing usage is explicit.** When a provider reports no usage (or reports zeros while
   delivering text) the policy decides: `estimate_conservative` (default) charges the
-  documented estimate, `charge_reservation` charges the hold, `release` charges nothing —
-  every case is recorded with `settlement_status = uncertain` and the flags that explain it.
-  An interrupted stream is settled once, never released silently.
+  documented estimate, `charge_reservation` charges the pre-request estimate, `release`
+  charges nothing — every case is recorded with `settlement_status = uncertain` and the
+  flags that explain it. An interrupted stream is settled once, never released silently.
 - **Everything the site pays for is billed:** the answer, every Mode B round and the skill
   classifier call. A router is billed at the price of the member that answered. When
   `SKILL_CLASSIFIER_MODEL` names a model other than the chat model, the classifier call is

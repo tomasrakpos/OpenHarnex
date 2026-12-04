@@ -886,7 +886,18 @@ describe("atomic credit reservations under concurrent requests", () => {
     const hold = [...probe.reservations.values()][0]?.amount ?? 0;
     expect(hold).toBeGreaterThan(0);
 
-    // Fresh ledger: exactly two holds fit, a third cannot.
+    // And the realistic cost the unreserved balance must cover: a nearly empty
+    // account is refused and told that amount.
+    const poor = new MockCreditDb();
+    seedProfile(poor, 0.001);
+    installCreditFetchMock({ db: poor, siteCiphertext, upstreamHandler: answer });
+    const poorRes = await handleServerChat(makeChatRequest(chatBody), ENV);
+    expect(poorRes.status).toBe(402);
+    const required = ((await poorRes.json()) as { error: { required: number } }).error.required;
+    expect(required).toBeGreaterThan(0.001);
+    expect(required).toBeLessThan(hold);
+
+    // Fresh ledger: two full holds and a capped one fit; a fourth cannot.
     const db = new MockCreditDb();
     const startingBalance = round6(hold * 2.5);
     seedProfile(db, startingBalance);
@@ -907,7 +918,8 @@ describe("atomic credit reservations under concurrent requests", () => {
       },
     });
 
-    // With 5 concurrent requests, at most 2 may reserve and run; 3 must fail 402.
+    // With 5 concurrent requests, 3 may reserve and run (the third holds what is
+    // left, which still covers its realistic cost); 2 must fail 402.
     const pending = Array.from({ length: 5 }, () => handleServerChat(makeChatRequest(chatBody), ENV));
 
     // Wait a brief tick for all 5 concurrent handlers to hit reserve_user_credits
@@ -918,17 +930,30 @@ describe("atomic credit reservations under concurrent requests", () => {
     const okResponses = responses.filter((r) => r.status === 200);
     const exhaustedResponses = responses.filter((r) => r.status === 402);
 
-    expect(okResponses).toHaveLength(2);
-    expect(exhaustedResponses).toHaveLength(3);
-    expect(spy.upstreamCount).toBe(2);
-    // Both accepted requests settled to their actual charge (200 in / 800 out);
-    // whatever is left of the balance is smaller than a single further hold.
+    expect(okResponses).toHaveLength(3);
+    expect(exhaustedResponses).toHaveLength(2);
+    expect(spy.upstreamCount).toBe(3);
+
+    // The holds together never exceeded the balance.
+    const totalHeld = [...db.reservations.values()].reduce((sum, r) => sum + r.amount, 0);
+    expect(totalHeld).toBeLessThanOrEqual(startingBalance + 1e-9);
+
+    // Every accepted request settles to its actual charge (200 in / 800 out),
+    // except that no request can be charged more than the balance still has:
+    // the third hold was capped below that charge, so the total is bounded by
+    // the starting balance and the balance never goes negative.
     const perRequest = Number(priceUsage(200, 800));
+    const chatUsage = db.ledger.filter((e) => e.reason === "chat_usage");
+    expect(chatUsage).toHaveLength(3);
+    for (const entry of chatUsage) {
+      expect(-entry.delta).toBeLessThanOrEqual(perRequest + 1e-9);
+      expect(-entry.delta).toBeGreaterThan(0);
+    }
+    const charged = -chatUsage.reduce((a, e) => a + e.delta, 0);
+    expect(charged).toBeCloseTo(Math.min(startingBalance, perRequest * 3), 6);
     const leftover = db.userCredits.get("user-1")?.balance ?? -1;
     expect(leftover).toBeGreaterThanOrEqual(0);
     expect(leftover).toBeLessThan(hold);
-    const charged = -db.ledger.filter((e) => e.reason === "chat_usage").reduce((a, e) => a + e.delta, 0);
-    expect(charged).toBeCloseTo(perRequest * 2, 6);
     expect(charged).toBeCloseTo(startingBalance - leftover, 6);
 
     // Verify 402 payload includes credits_exhausted code and remaining count
@@ -936,10 +961,11 @@ describe("atomic credit reservations under concurrent requests", () => {
       error: { code: string; remaining: number; required?: number; message: string };
     };
     expect(errPayload.error.code).toBe("credits_exhausted");
-    // The 402 reports the real available balance, which is below one more hold.
-    expect(errPayload.error.remaining).toBeLessThan(hold);
-    expect(errPayload.error.required).toBeCloseTo(hold, 6);
-    expect(errPayload.error.message).toMatch(/credits remaining/i);
+    // The 402 reports the real available balance and what the request needs.
+    expect(errPayload.error.remaining).toBeLessThan(required);
+    expect(errPayload.error.required).toBeCloseTo(required, 6);
+    // The balance is reserved by the running requests, not spent.
+    expect(errPayload.error.message).toMatch(/still running/i);
 
     // All reservations must be finalized (none stuck in "reserved")
     const stuck = [...db.reservations.values()].filter((r) => r.status === "reserved");
@@ -1552,7 +1578,7 @@ describe("low-balance regression (production bug: 2 credits could not send)", ()
     expect(payload.billing!.balance).toBeGreaterThan(1);
   });
 
-  it("lets a 0.30 balance send a short message whose worst case fits the balance", async () => {
+  it("lets a 0.30 balance send a short message and charges the real cost", async () => {
     const db = new MockCreditDb();
     seedProfile(db, 0.3);
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
@@ -1621,7 +1647,7 @@ describe("low-balance regression (production bug: 2 credits could not send)", ()
     const payload = (await res.json()) as { error: { code: string; remaining: number; required?: number } };
     expect(payload.error.code).toBe("credits_exhausted");
     expect(payload.error.remaining).toBeCloseTo(0.004, 6);
-    // The refusal states what the request could cost at most.
+    // The refusal states what the request realistically costs.
     expect(payload.error.required).toBeGreaterThan(0.004);
     expect([...db.reservations.values()]).toHaveLength(0);
   });

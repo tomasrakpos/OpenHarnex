@@ -354,6 +354,27 @@ export interface HoldEstimate {
   costUsd: Decimal;
 }
 
+/** Output tokens a normal answer needs, whatever the request looks like. */
+export const RESERVATION_OUTPUT_FLOOR = 256;
+/** The expected answer grows with the conversation: this fraction of the prompt. */
+export const RESERVATION_OUTPUT_FRACTION = 0.25;
+
+/**
+ * Output tokens a request is *expected* to need: a normal answer that grows with
+ * the conversation, never more than the caller allowed.
+ *
+ * The worst case (`max_tokens`, 4096 by default) is the right size for the
+ * reservation but the wrong size for deciding whether a small balance may send
+ * at all: at a real output price it locks a two-credit account out of a
+ * one-line "hello". This estimate is what the balance must cover to start.
+ */
+export function expectedOutputTokens(inputTokens: number, maxOutputTokens: number): number {
+  const cap = Math.max(0, Math.floor(Number.isFinite(maxOutputTokens) ? maxOutputTokens : 0));
+  const prompt = Math.max(0, Math.floor(Number.isFinite(inputTokens) ? inputTokens : 0));
+  const realistic = Math.max(RESERVATION_OUTPUT_FLOOR, Math.ceil(prompt * RESERVATION_OUTPUT_FRACTION));
+  return Math.min(cap, realistic);
+}
+
 /**
  * The safe maximum a request can cost: the (conservative) input estimate plus
  * the caller's full output allowance, priced at the model's own rates. The hold

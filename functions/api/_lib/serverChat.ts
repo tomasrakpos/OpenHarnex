@@ -28,6 +28,7 @@ import { Decimal } from "./decimal";
 import {
   conservativeTokenEstimate,
   estimateReservationHold,
+  expectedOutputTokens,
   IMAGE_TOKEN_ALLOWANCE,
   type ModelPricing,
 } from "./pricing";
@@ -997,11 +998,15 @@ async function executeRouterChat(
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
   const previewHeaders = skillResponseHeaders(skillCtx, "direct");
   // ---- Dynamic billing: every site member must have its own price ---------
-  // A router alias has no price of its own: the hold is the worst case across
-  // the members, and settlement uses the price of the member that answered.
+  // A router alias has no price of its own: the reservation asks for the worst
+  // member's safe maximum, the balance must cover the realistic cost of the
+  // most expensive member, and settlement uses the price of the member that
+  // answered.
   const siteMembers = resolved.members.filter((member) => member.billingSource === "site" && member.providerRow);
   let routerBilling: BillingContext | null = null;
   let routerHold: { credits: Decimal; costUsd: Decimal } | null = null;
+  let routerWorstCase: { credits: Decimal; costUsd: Decimal } = { credits: Decimal.zero(), costUsd: Decimal.zero() };
+  let routerHoldCapped = false;
   let routerInputEstimate = 0;
   const memberPricing = new Map<string, ModelPricing>();
   let routerReservation: CreditReservationHandle | null = null;
@@ -1054,6 +1059,9 @@ async function executeRouterChat(
         : null;
       let worst = Decimal.zero();
       let worstCost = Decimal.zero();
+      let expected = Decimal.zero();
+      let expectedCost = Decimal.zero();
+      const maxOutputTokens = valid.body.max_tokens ?? 0;
       for (const member of siteMembers) {
         const pricing = requirePricing(routerBilling, {
           providerId: member.providerId,
@@ -1062,9 +1070,13 @@ async function executeRouterChat(
         });
         memberPricing.set(member.memberId, pricing);
         const memberPolicy = policyFor(routerBilling, member.providerId);
-        const chatHold = estimateReservationHold(pricing, routerBilling.settings, memberPolicy, {
+        const chatWorst = estimateReservationHold(pricing, routerBilling.settings, memberPolicy, {
           inputTokens: routerChatInputEstimate,
-          maxOutputTokens: valid.body.max_tokens ?? 0,
+          maxOutputTokens,
+        });
+        const chatExpected = estimateReservationHold(pricing, routerBilling.settings, memberPolicy, {
+          inputTokens: routerChatInputEstimate,
+          maxOutputTokens: expectedOutputTokens(routerChatInputEstimate, maxOutputTokens),
         });
         const classifierHold = estimateReservationHold(
           routerClassifierPricing ?? pricing,
@@ -1072,31 +1084,53 @@ async function executeRouterChat(
           routerClassifierPricing ? routerClassifierPolicy : memberPolicy,
           { inputTokens: routerClassifierInputEstimate, maxOutputTokens: routerClassifier.outputTokens },
         );
-        const credits = chatHold.credits.add(classifierHold.credits);
+        const credits = chatWorst.credits.add(classifierHold.credits);
         if (credits.gt(worst)) {
           worst = credits;
-          worstCost = chatHold.costUsd.add(classifierHold.costUsd);
+          worstCost = chatWorst.costUsd.add(classifierHold.costUsd);
+        }
+        const expectedCredits = chatExpected.credits.add(classifierHold.credits);
+        if (expectedCredits.gt(expected)) {
+          expected = expectedCredits;
+          expectedCost = chatExpected.costUsd.add(classifierHold.costUsd);
         }
       }
-      routerHold = { credits: worst, costUsd: worstCost };
+      routerHold = { credits: expected, costUsd: expectedCost };
+      routerWorstCase = { credits: worst, costUsd: worstCost };
     } catch (error) {
       if (error instanceof PricingUnavailableError) return pricingUnavailableResponse(request, env, error);
       return billingUnavailableResponse(request, env);
     }
 
-    // The hold is required in full, so a failover to a premium member can
-    // never charge more than the balance the user actually has.
+    // The reservation asks for the worst member's safe maximum, but the request
+    // is refused only when the balance cannot cover the realistic cost of any
+    // member. A failover to a premium member can therefore never charge more
+    // than the balance the user actually has.
     let res: CreditReservationHandle;
     try {
-      res = await reserveUserCredits(env, profile.id, routerHold.credits, routerHold.credits, profile.credits, requestId);
+      res = await reserveUserCredits(
+        env,
+        profile.id,
+        routerWorstCase.credits,
+        routerHold.credits,
+        profile.credits,
+        requestId,
+      );
     } catch (error) {
       if (error instanceof CreditEngineUnavailableError) return billingUnavailableResponse(request, env);
       throw error;
     }
     if (!res.ok) {
-      return creditsExhaustedResponse(request, env, res.availableBalance, routerHold.credits.toNumber());
+      return creditsExhaustedResponse(
+        request,
+        env,
+        res.availableBalance,
+        routerHold.credits.toNumber(),
+        res.balance,
+      );
     }
     routerReservation = res;
+    routerHoldCapped = res.reservedAmount + 1e-9 < routerWorstCase.credits.toNumber();
   }
 
   const billableFor = (member: ResolvedRouterMember): BillableRequest | null => {
@@ -1106,6 +1140,7 @@ async function executeRouterChat(
     return {
       userId: profile.id,
       reservation: routerReservation,
+      holdCapped: routerHoldCapped,
       pricing,
       context: routerBilling,
       providerPolicy: policyFor(routerBilling, member.providerId),
@@ -1769,12 +1804,15 @@ export async function handleServerChat(
         }),
   });
 
-  // ---- Dynamic billing: price, safe-max hold, atomic reservation ----------
+  // ---- Dynamic billing: price, hold, atomic reservation --------------------
   let billable: BillableRequest | null = null;
   if (shouldChargeCredits(billingSource)) {
     let billing: BillingContext;
     let pricing: ModelPricing;
+    /** The realistic cost of the request: what the balance must cover to start. */
     let hold: { credits: Decimal; costUsd: Decimal };
+    /** The safe maximum (full `max_tokens`): what the reservation asks for. */
+    let worstCase: { credits: Decimal; costUsd: Decimal };
     let inputEstimate: number;
     try {
       billing = await loadBillingContext(
@@ -1804,19 +1842,27 @@ export async function handleServerChat(
       // model's own price, so the hold can never be smaller than the bill. With
       // no price for it yet the chat model's price is the fallback estimate.
       const providerPolicy = policyFor(billing, provider.id);
-      const chatHold = estimateReservationHold(pricing, billing.settings, providerPolicy, {
+      const maxOutputTokens = valid.body.max_tokens ?? 0;
+      const chatWorst = estimateReservationHold(pricing, billing.settings, providerPolicy, {
         inputTokens: chatInputEstimate,
-        maxOutputTokens: valid.body.max_tokens ?? 0,
+        maxOutputTokens,
       });
-      const classifierHold = estimateReservationHold(
-        billing.pricing.get(pricingKey(provider.id, siteClassifierModel)) ?? pricing,
-        billing.settings,
-        providerPolicy,
-        { inputTokens: classifierInputEstimate, maxOutputTokens: classifier.outputTokens },
-      );
+      const chatExpected = estimateReservationHold(pricing, billing.settings, providerPolicy, {
+        inputTokens: chatInputEstimate,
+        maxOutputTokens: expectedOutputTokens(chatInputEstimate, maxOutputTokens),
+      });
+      const classifierPricing = billing.pricing.get(pricingKey(provider.id, siteClassifierModel)) ?? pricing;
+      const classifierHold = estimateReservationHold(classifierPricing, billing.settings, providerPolicy, {
+        inputTokens: classifierInputEstimate,
+        maxOutputTokens: classifier.outputTokens,
+      });
       hold = {
-        credits: chatHold.credits.add(classifierHold.credits),
-        costUsd: chatHold.costUsd.add(classifierHold.costUsd),
+        credits: chatExpected.credits.add(classifierHold.credits),
+        costUsd: chatExpected.costUsd.add(classifierHold.costUsd),
+      };
+      worstCase = {
+        credits: chatWorst.credits.add(classifierHold.credits),
+        costUsd: chatWorst.costUsd.add(classifierHold.costUsd),
       };
     } catch (error) {
       if (error instanceof PricingUnavailableError) return pricingUnavailableResponse(request, env, error);
@@ -1825,20 +1871,36 @@ export async function handleServerChat(
 
     let reserved: CreditReservationHandle;
     try {
-      // The hold is required in full: the request is refused unless the whole
-      // worst-case amount is available.
-      reserved = await reserveUserCredits(env, auth.profile.id, hold.credits, hold.credits, auth.profile.credits, requestId);
+      // The reservation asks for the safe maximum, but a small balance is not
+      // locked out: the request is refused only when the available balance
+      // cannot cover the realistic cost. The database then holds whatever is
+      // available and the final charge is still bounded by the balance.
+      reserved = await reserveUserCredits(
+        env,
+        auth.profile.id,
+        worstCase.credits,
+        hold.credits,
+        auth.profile.credits,
+        requestId,
+      );
     } catch (error) {
       // The credit engine is unreachable: refuse instead of billing non-atomically.
       if (error instanceof CreditEngineUnavailableError) return billingUnavailableResponse(request, env);
       throw error;
     }
     if (!reserved.ok) {
-      return creditsExhaustedResponse(request, env, reserved.availableBalance, hold.credits.toNumber());
+      return creditsExhaustedResponse(
+        request,
+        env,
+        reserved.availableBalance,
+        hold.credits.toNumber(),
+        reserved.balance,
+      );
     }
     billable = {
       userId: auth.profile.id,
       reservation: reserved,
+      holdCapped: reserved.reservedAmount + 1e-9 < worstCase.credits.toNumber(),
       pricing,
       context: billing,
       providerPolicy: policyFor(billing, provider.id),
