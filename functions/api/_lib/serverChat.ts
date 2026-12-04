@@ -75,6 +75,7 @@ import {
   ROUTER_MAX_FAILOVER_ATTEMPTS,
   RouterScheduler,
 } from "../../../src/lib/routerEngine";
+import { filterChatText } from "../../../src/lib/chatChannels";
 
 const serverRouterScheduler = new RouterScheduler();
 
@@ -809,7 +810,7 @@ async function executeByokChat(
         status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
-    });
+    }, undefined, { buildMode: skillCtx.needsPreview });
     return new Response(stream, {
       status: 200,
       headers: apiHeaders(request, env, {
@@ -832,6 +833,10 @@ async function executeByokChat(
     latency_ms: Date.now() - started,
   });
 
+  // B3: strip planning/reasoning prose from the non-streamed reply too.
+  if (normalized.choices[0]?.message) {
+    normalized.choices[0].message.content = filterChatText(text, { buildMode: skillCtx.needsPreview });
+  }
   return new Response(JSON.stringify(normalized), {
     status: 200,
     headers: apiHeaders(request, env, {
@@ -1384,6 +1389,7 @@ async function executeRouterChat(
         };
       },
       { baseUrl: member.providerRow?.base_url ?? member.userProviderRow?.base_url ?? null },
+      { buildMode: skillCtx.needsPreview },
     );
     return new Response(stream, {
       status: 200,
@@ -1415,6 +1421,10 @@ async function executeRouterChat(
   const charged = summary ? summary.charged.toNumber() : 0;
   const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
 
+  // B3: strip planning/reasoning prose from the non-streamed reply too.
+  if (normalized.choices[0]?.message) {
+    normalized.choices[0].message.content = filterChatText(text, { buildMode: skillCtx.needsPreview });
+  }
   const responsePayload = {
     ...(isPublicAdminRouter ? { ...normalized, model: resolved.router.name } : normalized),
     // The UI renders the exact charge under the message from this value.
@@ -2072,6 +2082,7 @@ export async function handleServerChat(
         };
       },
       { baseUrl: provider.base_url },
+      { buildMode: skillCtx.needsPreview },
     );
     return new Response(stream, {
       status: 200,
@@ -2101,6 +2112,10 @@ export async function handleServerChat(
   const charged = summary ? summary.charged.toNumber() : 0;
   const remainingBalance = summary && summary.balance ? summary.balance.toNumber() : null;
 
+  // B3: strip planning/reasoning prose from the non-streamed reply too.
+  if (normalized.choices[0]?.message) {
+    normalized.choices[0].message.content = filterChatText(text, { buildMode: skillCtx.needsPreview });
+  }
   return new Response(
     JSON.stringify({
       ...normalized,

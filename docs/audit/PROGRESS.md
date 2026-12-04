@@ -171,14 +171,25 @@ optionally relabel to "کلید API (برای برنامه‌نویس‌ها)" f
   "سلام" → greeting (B7). `agent_mode` columns exist live but NO code reads them.
 - **B-2 (High, cost/latency):** every auto-mode turn pays a classifier LLM call
   (`classifier.ts`), even "سلام"; builder core prompt always injected.
-- **B-3 (High, leak):** `pipeNormalizedStream` passes OpenAI-format chunks through
-  RAW (`upstream.ts` pull loop); planning prose inside `content` reaches the
-  bubble. Client sanitizer only strips LEADING scratchpad; the reported mid-stream
-  leak ("That's a lot in styles-8; maybe split… Now write the actual HTML content…")
-  is not covered.
-- **B-4 (High, sprawl):** `blocksToVirtualFiles` (`codefiles.ts:139-162`) renames
-  duplicate paths to `styles-2.css`…`styles-9.css` instead of overwriting; repeated
-  edits accumulate files.
+- **B-3 (High, leak) — FIXED (this phase):** `pipeNormalizedStream` passed
+  OpenAI-format chunks through RAW; planning prose inside `content` reached the
+  bubble. Fix: shared `src/lib/chatChannels.ts` `createChatChannelFilter` applied
+  server-side in `pipeNormalizedStream` for EVERY format (openai now parsed +
+  re-emitted, no longer raw passthrough; anthropic/gemini/custom content filtered;
+  non-stream JSON replies filtered via `filterChatText`). File fences kept
+  byte-identical; `<think>`-family blocks dropped (even split/unclosed); planning
+  prose dropped line-by-line; Persian streams immediately; reasoning_content,
+  tool_calls, usage, finish_reason, id/model/created and `[DONE]`/billing frames
+  preserved. Billing still counts RAW upstream chars. Also fixed a PRE-EXISTING
+  stream stall: a chunk yielding no downstream bytes (anthropic message_start/ping)
+  hung the ReadableStream — pull now loops until output or upstream end.
+  Tests: `tests/chatChannels.test.ts` (18) + `tests/chatChannelsServer.test.ts` (11).
+- **B-4 (High, sprawl) — FIXED (this phase):** `blocksToVirtualFiles` renamed
+  duplicate paths to `styles-2.css`…`styles-9.css`. Fix: newest-wins Map dedup per
+  path; empty emissions never create/wipe a file; unnamed CSS additive;
+  `redirectRoleDuplicatePath` collapses model-emitted `base-N.ext` onto an existing
+  `base.ext` (newest wins) in BOTH `blocksToVirtualFiles` and
+  `mergeProjectFileVersions` (cross-turn). Tests: `tests/fileSprawl.test.ts` (11).
 - **B-5 (High, white page):** no pre-preview validation anywhere; missing linked
   files / empty body / truncated HTML render as a blank iframe.
 - **A-1 (High, security):** admin_credit_preview executable by anon/authenticated
@@ -195,4 +206,30 @@ optionally relabel to "کلید API (برای برنامه‌نویس‌ها)" f
 - Phase A: REPORTED (this file + gate report in chat). Owner review requested;
   the user's handover explicitly directs the Phase B leak/sprawl root fixes, so
   those proceed in-repo (no live changes, no deploy) while C/D/E/F/G wait.
-- Phase B: IN PROGRESS (B3 leak, B4 sprawl, B7 intent/identity, B2 validation).
+- Phase B: IN PROGRESS. **B4 (sprawl) DONE + committed. B3 (channel leak) DONE +
+  committed.** Remaining: B7 intent/identity, B2 pre-preview validation, B1
+  white-page fixture, B5 preview-always-opens, B6 truncation detection.
+
+## Phase B gate report — B4 + B3 (2026-12-04)
+- **Status:** PASS (in-repo; no live change, no deploy).
+- **Files read (this unit):** `src/lib/codefiles.ts` (full), `tests/codefiles.test.ts`
+  (full), `functions/api/_lib/upstream.ts` (full, 1013→1090 lines),
+  `functions/api/_lib/serverChat.ts` (stream + non-stream call sites, skillCtx
+  scope), `functions/api/_lib/skills/index.ts` (resolveSkillExecution →
+  `needsPreview` = website|game|element-edit), `functions/api/_lib/usageAdapters.ts`
+  (StreamUsageTracker.observe/merge/finish, adaptAnthropic), `src/lib/serverChat.ts`
+  (client delta/reasoning channels), `tests/fullStackAuditFixes.test.ts` (imports).
+- **Findings:** B-3, B-4 (above) + pre-existing anthropic stream stall (fixed).
+- **Changes:** `src/lib/chatChannels.ts` (new, dependency-free shared filter);
+  `src/lib/codefiles.ts` (B4 dedup/redirect); `functions/api/_lib/upstream.ts`
+  (filter integration + stall fix); `functions/api/_lib/serverChat.ts` (buildMode
+  wiring at 3 stream sites + 3 non-stream sites). Tests: `tests/fileSprawl.test.ts`,
+  `tests/chatChannels.test.ts`, `tests/chatChannelsServer.test.ts`.
+- **Tests:** unit 115 files / 1186 PASS (baseline 112/1146); DOM 11/46 PASS;
+  SQL 5/56 PASS (local PG 17.12, 21 migrations); `tsc -b --noEmit` PASS.
+  B4 reproduced 8 fail/3 pass pre-fix → 11/11 post-fix. B3 filter 18/18, server 11/11.
+- **Live verification:** N/A (no deploy this phase; live byte-hash still UNVERIFIED
+  per Phase A capability gap — `live-probe.yml` is the remedy).
+- **Approvals:** none required (in-repo only). 0021 live apply + A-2 pricing/router
+  decisions still await owner.
+- **Open items:** B7/B2/B1/B5/B6; C0 gauge drain; C-phase billing; D/E/F/G.
