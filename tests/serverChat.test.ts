@@ -480,7 +480,8 @@ describe("credit deduction: site default models vs user-added providers", () => 
     const res = await handleServerChat(
       chatRequest({
         model: "site-model-1",
-        messages: [{ role: "user", content: "Hello" }],
+        // B7: a non-trivial question keeps the classifier in the bill.
+        messages: [{ role: "user", content: "Explain the trade-offs between SQL and NoSQL databases." }],
         stream: false,
       }),
       ENV,

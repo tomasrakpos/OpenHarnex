@@ -9,7 +9,7 @@ import {
   SKILL_INJECTION_MARKER,
   injectSkillSystemPrompt,
 } from "../functions/api/_lib/skills/injection";
-import { LEAN_CORE_SYSTEM_PROMPT } from "../src/lib/coreSystemPrompt";
+import { LEAN_CORE_SYSTEM_PROMPT, PLAIN_CHAT_SYSTEM_PROMPT } from "../src/lib/coreSystemPrompt";
 import {
   ITERATIVE_SYSTEM_DIRECTIVE,
   buildChatPayload,
@@ -72,8 +72,8 @@ describe("lean core system prompt", () => {
     expect(sys.indexOf(CONTINUITY_MARKER)).toBeLessThan(sys.indexOf(SKILL_INJECTION_MARKER));
   });
 
-  it("BYOK path carries the core prompt too, and client+server never duplicate it", () => {
-    const byok = enrichChatInputsWithCodeState([{ role: "user", content: "hi" }], null);
+  it("BYOK build path carries the core prompt too, and client+server never duplicate it", () => {
+    const byok = enrichChatInputsWithCodeState([{ role: "user", content: "یک سایت بساز" }], null);
     expect(String(byok[0]?.content)).toContain(LEAN_CORE_SYSTEM_PROMPT);
     const again = enrichChatInputsWithCodeState(byok, null);
     const server = injectSkillSystemPrompt(again, "");
@@ -81,6 +81,15 @@ describe("lean core system prompt", () => {
     expect(count(joined, CORE_PROMPT_MARKER)).toBe(1);
     expect(server.filter((m) => m.role === "system")).toHaveLength(1);
     expect(count(joined, CONTINUITY_MARKER)).toBe(1);
+  });
+
+  it("BYOK plain chat gets the short chat prompt, NOT the builder protocol or anti-greeting", () => {
+    const byok = enrichChatInputsWithCodeState([{ role: "user", content: "سلام" }], null);
+    const sys = String(byok[0]?.content);
+    expect(sys).toContain(PLAIN_CHAT_SYSTEM_PROMPT);
+    expect(sys).not.toContain(LEAN_CORE_SYSTEM_PROMPT);
+    expect(sys).not.toContain("اکیداً ممنوع است در ابتدای پیام‌ها");
+    expect(sys).not.toContain("Harnex Agent");
   });
 
   it("explains the file-block format the frontend parser understands", () => {

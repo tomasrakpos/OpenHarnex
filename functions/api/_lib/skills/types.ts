@@ -89,7 +89,7 @@ export interface SkillChatMessage {
 
 export interface ClassificationResult {
   category: SkillCategory;
-  source: "manual" | "llm" | "fallback";
+  source: "manual" | "llm" | "fallback" | "heuristic";
   confidence: number;
   model?: string;
   reason?: string;

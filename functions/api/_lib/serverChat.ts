@@ -695,7 +695,10 @@ async function executeByokChat(
   }
 
   // Mode A (default direct system-prompt injection, and automatic fallback from Mode B)
-  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
+  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt, {
+    intent: skillCtx.needsPreview ? "build" : "chat",
+    agentMode: false, // BYOK never claims the Harnex identity (rule 4.4)
+  });
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
 
   let upstreamReq: { url: string; init: RequestInit };
@@ -999,7 +1002,11 @@ async function executeRouterChat(
             ),
         }),
   });
-  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
+  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt, {
+    intent: skillCtx.needsPreview ? "build" : "chat",
+    // Rule 4.4: only a router with agent_mode = true gets the Harnex identity.
+    agentMode: resolved.router.agent_mode === true,
+  });
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
   const previewHeaders = skillResponseHeaders(skillCtx, "direct");
   // ---- Dynamic billing: every site member must have its own price ---------
@@ -2017,7 +2024,10 @@ export async function handleServerChat(
   }
 
   // Mode A (default direct system-prompt injection, and automatic fallback from Mode B)
-  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt);
+  const effectiveMessages = injectSkillSystemPrompt(valid.body.messages, skillCtx.modeASystemPrompt, {
+    intent: skillCtx.needsPreview ? "build" : "chat",
+    agentMode: false, // direct admin model never claims the Harnex identity (rule 4.4)
+  });
   const effectiveBody = { ...valid.body, messages: effectiveMessages };
   const modeBRounds: AuxiliaryCall[] = modeBUsages.map((usage) => ({
     providerId: provider.id,

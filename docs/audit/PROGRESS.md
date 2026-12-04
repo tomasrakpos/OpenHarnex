@@ -164,13 +164,20 @@ optionally relabel to "کلید API (برای برنامه‌نویس‌ها)" f
 | tests/continuity.test.ts | 248 (first 80 + structure) | pins continuity injection contract |
 
 ## Findings (open → fixed mapping updated per phase)
-- **B-1 (High, product-rule violation):** Harnex identity + anti-greeting injected
-  on EVERY path (server `injection.ts:34-49` CONTINUITY_RULES_BLOCK rule 1+3;
-  client `iterativePayload.ts:27-32` ITERATIVE_SYSTEM_DIRECTIVE). Violates rule 4.4
-  (BYOK/direct must never claim Harnex; only router agent_mode=true) and breaks
-  "سلام" → greeting (B7). `agent_mode` columns exist live but NO code reads them.
-- **B-2 (High, cost/latency):** every auto-mode turn pays a classifier LLM call
-  (`classifier.ts`), even "سلام"; builder core prompt always injected.
+- **B-1 (High, product-rule violation) — FIXED (B7):** Harnex identity + anti-greeting
+  were injected on EVERY path. Fix: identity moved to a gated `HARNEX_IDENTITY_BLOCK`
+  injected SERVER-SIDE only when `resolved.router.agent_mode === true` (RouterRow
+  now declares the column; 0020 default true). `CONTINUITY_RULES_BLOCK` keeps only
+  anti-greeting + iterative (BUILD intent only). Client `ITERATIVE_SYSTEM_DIRECTIVE`
+  stripped of identity. `stripClientIdentityClaims` ignores/spoofs-proof client
+  identity claims. Chat gets `PLAIN_CHAT_SYSTEM_BLOCK` (no anti-greeting → "سلام"
+  gets a greeting). Tests: `tests/identityEnforcement.test.ts` (13, incl. router
+  ON/OFF/null e2e + malicious payload), `tests/buildIntent.test.ts` (45).
+- **B-2 (High, cost/latency) — FIXED (B7):** every auto turn paid a classifier LLM
+  call. Fix: `classifyRequestCategory` short-circuits obvious chat (greeting/short
+  simple question, no build signal) via shared `isSimpleChatTurn` → category chat,
+  source heuristic, NO upstream call. Build/complex turns still classify. Proven:
+  `dynamicBilling` test 1b — "سلام" = 1 upstream call, answer-only charge.
 - **B-3 (High, leak) — FIXED (this phase):** `pipeNormalizedStream` passed
   OpenAI-format chunks through RAW; planning prose inside `content` reached the
   bubble. Fix: shared `src/lib/chatChannels.ts` `createChatChannelFilter` applied
@@ -206,9 +213,38 @@ optionally relabel to "کلید API (برای برنامه‌نویس‌ها)" f
 - Phase A: REPORTED (this file + gate report in chat). Owner review requested;
   the user's handover explicitly directs the Phase B leak/sprawl root fixes, so
   those proceed in-repo (no live changes, no deploy) while C/D/E/F/G wait.
-- Phase B: IN PROGRESS. **B4 (sprawl) DONE + committed. B3 (channel leak) DONE +
-  committed.** Remaining: B7 intent/identity, B2 pre-preview validation, B1
-  white-page fixture, B5 preview-always-opens, B6 truncation detection.
+- Phase B: IN PROGRESS. **B4 (sprawl), B3 (channel leak), B7 (intent/identity,
+  also fixes B-1/B-2) DONE + committed.** Remaining: B2 pre-preview validation,
+  B1 white-page fixture, B5 preview-always-opens, B6 truncation detection.
+
+## Phase B gate report — B7 intent routing + rule 4.4 identity (2026-12-04)
+- **Status:** PASS (in-repo; no live change, no deploy).
+- **Files read (this unit):** `functions/api/_lib/skills/injection.ts` (full),
+  `classifier.ts` (full), `index.ts` (barrel + resolveSkillExecution),
+  `types.ts` (ClassificationResult), `src/lib/coreSystemPrompt.ts` (full),
+  `src/lib/iterativePayload.ts` (full), `src/lib/skillHeuristic.ts` (full),
+  `functions/api/_lib/routersHandler.ts` (RouterRow + resolveRouterForChat),
+  `serverChat.ts` (3 injection sites + router skillCtx), spec §5.2 B7 + rule 4.4.
+  Existing contracts: continuity/coreProtocol/coreBugfixesPass/twelvePhase/
+  liveStatus/externalSkills/elementEdit/openRouterIntegration tests.
+- **Findings:** B-1, B-2 (above), B7 routing.
+- **Changes:** NEW `src/lib/buildIntent.ts` (shared chat-vs-build heuristic);
+  `coreSystemPrompt.ts` (+PLAIN_CHAT prompt); `injection.ts` (identity split +
+  gated block + stripClientIdentityClaims + intent-aware injectSkillSystemPrompt);
+  `classifier.ts` (simple-chat short-circuit); `types.ts` (+heuristic source);
+  `routersHandler.ts` (RouterRow.agent_mode); `serverChat.ts` (intent+agentMode
+  wiring at 3 sites); `iterativePayload.ts` (intent-based base prompt, identity
+  removed from client directive). Tests: buildIntent (45), identityEnforcement (13),
+  dynamicBilling 1b (cheap greeting); updated 8 legacy-contract tests.
+- **Tests:** unit 117 files / 1246 PASS; DOM 11/46 PASS; SQL 5/56 PASS;
+  `tsc -b --noEmit` PASS. Routing: "سلام"/"خوبی?"/general question/"یه سایت چیه؟"
+  = chat; "برام فرم لاگین بساز"/edit follow-up = build. Identity: BYOK/direct never
+  Harnex; router agent_mode ON=yes, OFF/null=no; malicious client claim stripped.
+- **Live verification:** N/A (no deploy). agent_mode column live default true (0020).
+- **Approvals:** none (in-repo). 0021 live apply + A-2 pricing/router still await owner.
+- **Open items:** B2/B1/B5/B6; C0 gauge; C/D/E/F/G. NOTE: legacy billing tests that
+  hard-coded a classifier charge for "Hello" now use a classifying prompt; the
+  greeting cheapness is asserted separately (dynamicBilling 1b).
 
 ## Phase B gate report — B4 + B3 (2026-12-04)
 - **Status:** PASS (in-repo; no live change, no deploy).
