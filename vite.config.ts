@@ -600,6 +600,11 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "node",
       include: ["tests/**/*.test.ts"],
+      // tests/sql needs a real PostgreSQL server with the migrations applied
+      // (vitest.sql.config.ts) and tests/dom mounts full workspaces in jsdom
+      // (vitest.dom.config.ts). Keep both out of the default unit run so a
+      // stray TEST_DATABASE_URL can never make `npm run test` hit a database.
+      exclude: ["tests/sql/**", "tests/dom/**"],
     },
   };
 });
