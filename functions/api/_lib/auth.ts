@@ -1,7 +1,14 @@
 // Shared server logic auth; update API callers when changing its contract.
+import { runInBackground, type HandlerContext } from "./background";
 import { jsonError } from "../security";
 import type { SecurityEnv } from "../security";
-import { DEFAULT_SIGNUP_CREDITS, ensureUserCredits, extractCreditPolicy } from "./credits";
+import {
+  DEFAULT_SIGNUP_CREDITS,
+  ensureUserCredits,
+  extractCreditPolicy,
+  releaseStaleReservations,
+} from "./credits";
+import { bearerCredential, looksLikeApiToken } from "./apiTokens";
 import { adminEmails, eq, sbJson, supabaseConfigured, verifyAccessToken, type SupabaseEnv } from "./supabase";
 
 export type Role = "user" | "admin";
@@ -70,21 +77,68 @@ export function toSessionProfile(profile: ProfileRow, isAdmin: boolean): Session
   };
 }
 
+const SWEEP_EVERY_N_REQUESTS = 50;
+let authenticatedRequests = 0;
+
+/**
+ * True on every 50th authenticated request. A deterministic counter (rather
+ * than a random draw) keeps the behaviour reproducible in tests, and each
+ * isolate still sweeps stale credit holds regularly without a cron endpoint.
+ */
+export function staleReservationSweepDue(): boolean {
+  authenticatedRequests += 1;
+  return authenticatedRequests % SWEEP_EVERY_N_REQUESTS === 0;
+}
+
+/** A Supabase Auth user verified from a session JWT. */
+export interface VerifiedUser {
+  id: string;
+  email: string;
+  displayName?: string;
+}
+
 /**
  * Authenticate the bearer token, create/refresh the profile, and resolve the
  * admin flag on the server. The browser never supplies its own role.
+ *
+ * A personal API token (`oh_…`) is *not* a session: it is rejected here without
+ * ever being forwarded to Supabase Auth, so it can only be used on the two
+ * endpoints that opt into token authentication explicitly.
  */
-export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthContext | null> {
+export async function resolveAuth(
+  request: Request,
+  env: AuthEnv,
+  ctx?: HandlerContext,
+): Promise<AuthContext | null> {
   if (!supabaseConfigured(env)) return null;
+  if (looksLikeApiToken(bearerCredential(request))) return null;
   const user = await verifyAccessToken(request, env);
   if (!user) return null;
+  return buildAuthContext(env, user, ctx);
+}
 
+/**
+ * Build the account context for an already-verified identity: load or create the
+ * profile, keep `last_seen_at` fresh, and read the authoritative credit balance.
+ * Shared by session authentication and personal API tokens so both follow the
+ * exact same account rules (blocked accounts, credit mirror, sweeper).
+ */
+export async function buildAuthContext(
+  env: AuthEnv,
+  user: VerifiedUser,
+  ctx?: HandlerContext,
+  options: { provision?: boolean } = {},
+): Promise<AuthContext | null> {
   const emails = adminEmails(env);
   const envAdmin = emails.includes(user.email);
   const rows = await sbJson<ProfileRow[]>(env, `profiles?select=*&id=${eq(user.id)}&limit=1`);
   let profile = rows[0];
 
   if (!profile) {
+    // A personal API token is bound to an existing account (the row is removed
+    // with its profile), so it never creates one and has no e-mail address to
+    // derive an admin role from.
+    if (options.provision === false) return null;
     let signupCredits = DEFAULT_SIGNUP_CREDITS;
     try {
       const settings = await getSettings(env);
@@ -139,15 +193,29 @@ export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthC
       const patch: Record<string, unknown> = {};
       if (stale) patch.last_seen_at = new Date().toISOString();
       if (needsRole) patch.role = "admin";
-      try {
-        const updated = await sbJson<ProfileRow[]>(env, `profiles?id=${eq(user.id)}`, {
-          method: "PATCH",
-          headers: { Prefer: "return=representation" },
-          body: JSON.stringify(patch),
-        });
-        profile = updated[0] ?? profile;
-      } catch {
-        // A failed activity touch must not block the request.
+      if (needsRole) {
+        // A role change must be visible to the request that triggered it.
+        try {
+          const updated = await sbJson<ProfileRow[]>(env, `profiles?id=${eq(user.id)}`, {
+            method: "PATCH",
+            headers: { Prefer: "return=representation" },
+            body: JSON.stringify(patch),
+          });
+          profile = updated[0] ?? profile;
+        } catch {
+          // A failed role/activity write must not block the request.
+        }
+      } else {
+        // Pure activity touch: best-effort, and never in front of the response.
+        // Without waitUntil the edge runtime cancels it when the handler returns.
+        runInBackground(
+          ctx,
+          sbJson(env, `profiles?id=${eq(user.id)}`, {
+            method: "PATCH",
+            headers: { Prefer: "return=minimal" },
+            body: JSON.stringify(patch),
+          }),
+        );
       }
     }
     // Ensure a one-time signup grant exists in `user_credits` (idempotent on
@@ -166,14 +234,23 @@ export async function resolveAuth(request: Request, env: AuthEnv): Promise<AuthC
   }
 
   if (!profile) return null;
+
+  // A credit hold is normally released when its owner makes the next request.
+  // A user who never returns would leave it open until the next sweeper run, so
+  // release everyone's abandoned holds opportunistically in the background.
+  if (staleReservationSweepDue()) {
+    runInBackground(ctx, releaseStaleReservations(env));
+  }
+
   return { profile, isAdmin: envAdmin || profile.role === "admin" };
 }
 
 export async function requireAdmin(
   request: Request,
   env: AuthEnv,
+  ctx?: HandlerContext,
 ): Promise<{ context: AuthContext } | { response: Response }> {
-  const context = await resolveAuth(request, env);
+  const context = await resolveAuth(request, env, ctx);
   if (!context) return { response: authError(request, env, 401, "Sign in to continue.") };
   if (!context.isAdmin) return { response: authError(request, env, 403, "Admin access required.") };
   if (context.profile.status !== "active") {
@@ -192,18 +269,6 @@ export async function getSettings(env: AuthEnv): Promise<AppSettingsRow> {
     default_monthly_token_limit: null,
     updated_at: new Date().toISOString(),
   };
-}
-
-export async function consumeCredit(env: AuthEnv, userId: string, amount = 1): Promise<number | null> {
-  try {
-    const remaining = await sbJson<number | null>(env, "rpc/consume_user_credit", {
-      method: "POST",
-      body: JSON.stringify({ p_user: userId, p_amount: amount }),
-    });
-    return typeof remaining === "number" ? remaining : null;
-  } catch {
-    return null;
-  }
 }
 
 function authError(request: Request, env: AuthEnv, status: number, message: string): Response {

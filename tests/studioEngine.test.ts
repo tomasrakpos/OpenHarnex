@@ -21,9 +21,9 @@ import {
 } from "../src/features/studio/engine/document";
 import { applyAiPatch, extractJson, parseAiPatch } from "../src/features/studio/engine/aiPatch";
 import { applyStudioStyles } from "../src/features/studio/state/store";
-import { canAccept, COMPONENTS, TEMPLATES } from "../src/features/studio/engine/registry";
+import { canAccept, COMPONENTS, escapeOnlySanitizer, TEMPLATES } from "../src/features/studio/engine/registry";
 import { exportComponent, exportSite, generateNodeCss } from "../src/features/studio/engine/render";
-import { escapeOnlySanitizer, parseDeclarations, sanitizeCssValue, sanitizeCssVars, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
+import { parseDeclarations, sanitizeCssValue, sanitizeCssVars, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
 import type { StudioDocument } from "../src/features/studio/engine/types";
 
 const escape = (html: string) => html.replace(/</g, "&lt;");

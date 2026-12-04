@@ -201,6 +201,8 @@ describe("buildComposerModels: Free models first & user-added Free/Paid labels",
       favorite: false,
       order,
       source: "api",
+      createdAt: now,
+      updatedAt: now,
     });
 
     const models: AIModel[] = [

@@ -116,6 +116,24 @@ describe("handleProxy", () => {
     expect(accepted.status).toBe(200);
   });
 
+  it("compares PROXY_TOKEN through a digest of both sides, so a prefix guess is refused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({})));
+    const digest = vi.spyOn(crypto.subtle, "digest");
+    const url = `http://localhost/api/proxy?url=${encodeURIComponent("https://api.openai.com/v1/models")}`;
+
+    const prefix = await handleProxy(new Request(url, { headers: { "x-proxy-token": "s3cre" } }), { PROXY_TOKEN: "s3cret" });
+    expect(prefix.status).toBe(401);
+
+    const accepted = await handleProxy(new Request(url, { headers: { "x-proxy-token": "s3cret" } }), {
+      PROXY_TOKEN: "s3cret",
+    });
+    expect(accepted.status).toBe(200);
+    // Each comparison hashes both sides: the guess and the configured secret.
+    const inputs = digest.mock.calls.map((call) => new TextDecoder().decode(call[1] as BufferSource));
+    expect(inputs).toEqual(["s3cre", "s3cret", "s3cret", "s3cret"]);
+    digest.mockRestore();
+  });
+
   it("returns 502 when the upstream cannot be reached", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("boom"))));
     const response = await handleProxy(

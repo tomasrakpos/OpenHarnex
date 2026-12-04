@@ -10,19 +10,26 @@
  * - Streaming-safe: the upstream body is piped straight through, so SSE works.
  * - Host allowlist via ALLOWED_HOSTS (comma separated, `*.example.com` wildcards).
  * - Blocks localhost / RFC1918 targets unless they are explicitly allowlisted.
- * - Never forwards cookies, origin, referer, or Cloudflare-specific headers.
- * - Optional shared secret via PROXY_TOKEN (sent as the `x-proxy-token` header).
+ * - Never forwards cookies, origin, referer, the proxy token, or Cloudflare headers.
+ * - Shared secret via PROXY_TOKEN (sent as the `x-proxy-token` header), compared
+ *   in constant time; without it the worker only answers local requests.
+ * - Per-address rate limits on requests and on failed token attempts.
+ * - Request bodies are capped (12 MB) and upstream connects time out after 30 s.
+ * - CORS: with ALLOWED_ORIGIN set, only those origins get a CORS header; any
+ *   other browser origin is refused with 403 instead of being echoed back.
  *
  * Environment variables (Settings → Variables in the Cloudflare dashboard):
  *   ALLOWED_HOSTS   "api.openai.com,api.anthropic.com,*.openrouter.ai"
  *                   Leave unset to allow any public host. Always set it in
  *                   production so the worker cannot be abused as an open proxy.
- *   ALLOWED_ORIGIN  "https://apiset-pro.pages.dev" (default "*")
- *   PROXY_TOKEN     optional shared secret
+ *   ALLOWED_ORIGIN  "https://apiset-pro.pages.dev" (default: any origin)
+ *   PROXY_TOKEN     shared secret; required for every non-local request
  *
  * Deploy:
  *   npx wrangler deploy --config worker/wrangler.toml
  */
+import { timingSafeEqualString } from "../functions/api/_lib/constantTime";
+import { clientIp, rateLimit, rateLimitPeek } from "../functions/api/security";
 import { isPrivateHost } from "../functions/api/_lib/urlGuard";
 
 interface Env {
@@ -56,6 +63,9 @@ const DROP_REQUEST_HEADERS = new Set([
   "via",
   "x-real-ip",
   "true-client-ip",
+  // The shared secret authenticates the caller to *this* worker. Forwarding it
+  // would hand it to every provider the worker is pointed at.
+  "x-proxy-token",
   "cf-connecting-ip",
   "cf-ipcountry",
   "cf-ray",
@@ -70,6 +80,8 @@ const DROP_RESPONSE_HEADERS = new Set([
   "content-length",
   "set-cookie",
   "set-cookie2",
+  "alt-svc",
+  "strict-transport-security",
 ]);
 
 const ALLOW_HEADERS = [
@@ -87,6 +99,19 @@ const ALLOW_HEADERS = [
   "x-proxy-token",
 ].join(", ");
 
+const ALLOWED_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+
+/** Requests one address may make per minute. */
+const PROXY_LIMIT = 120;
+const PROXY_WINDOW_MS = 60_000;
+/** Wrong proxy tokens one address may try per minute. */
+const AUTH_FAILURE_LIMIT = 20;
+const AUTH_FAILURE_WINDOW_MS = 60_000;
+/** Upper bound for a proxied request body (images are sent as base64). */
+const MAX_BODY_BYTES = 12 * 1024 * 1024;
+/** Time allowed for the upstream to send response headers; an open SSE stream is not cut. */
+const CONNECT_TIMEOUT_MS = 30_000;
+
 // Shared, IPv6-aware SSRF host check (bundled by wrangler/esbuild).
 
 function allowedHosts(env: Env): string[] {
@@ -94,6 +119,16 @@ function allowedHosts(env: Env): string[] {
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);
+}
+
+let warnedOpenAllowlist = false;
+
+function warnOnOpenAllowlist(env: Env): void {
+  if (warnedOpenAllowlist || allowedHosts(env).length > 0) return;
+  warnedOpenAllowlist = true;
+  console.warn(
+    "[proxy] ALLOWED_HOSTS is not set: every public host is reachable through this worker. Set it before using the proxy in production.",
+  );
 }
 
 function hostMatches(host: string, pattern: string): boolean {
@@ -105,33 +140,60 @@ function hostMatches(host: string, pattern: string): boolean {
   return host === pattern;
 }
 
-function corsOrigin(request: Request, env: Env): string {
-  const configured = (env.ALLOWED_ORIGIN ?? "*").trim();
-  if (configured === "*" || !configured) return "*";
-  const origin = request.headers.get("Origin");
-  const allowed = configured
+/** `null` means "any origin" (ALLOWED_ORIGIN unset or `*`). */
+function configuredOrigins(env: Env): string[] | null {
+  const configured = (env.ALLOWED_ORIGIN ?? "").trim();
+  if (!configured || configured === "*") return null;
+  return configured
     .split(",")
-    .map((entry) => entry.trim())
+    .map((entry) => entry.trim().replace(/\/+$/, ""))
     .filter(Boolean);
-  if (origin && allowed.includes(origin)) return origin;
-  return allowed[0] ?? "*";
+}
+
+/**
+ * The value for `Access-Control-Allow-Origin`, or `null` when the caller gets
+ * no CORS header at all. An origin that is not on the list is never replaced by
+ * a default one: the previous fallback returned the first configured origin for
+ * every caller, which made the policy look configured while the browser was the
+ * only thing enforcing it.
+ */
+function corsOrigin(request: Request, env: Env): string | null {
+  const allowed = configuredOrigins(env);
+  if (allowed === null) return "*";
+  const origin = request.headers.get("Origin");
+  // No Origin header: a server-side caller, not a browser. CORS does not apply.
+  if (!origin) return null;
+  return allowed.includes(origin) ? origin : null;
+}
+
+function originRejected(request: Request, env: Env): boolean {
+  return Boolean(request.headers.get("Origin")) && corsOrigin(request, env) === null;
 }
 
 function baseHeaders(request: Request, env: Env): Headers {
   const headers = new Headers();
-  headers.set("Access-Control-Allow-Origin", corsOrigin(request, env));
-  headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+  const origin = corsOrigin(request, env);
+  if (origin) headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Methods", ALLOWED_METHODS.join(", ") + ", OPTIONS");
   headers.set("Access-Control-Allow-Headers", ALLOW_HEADERS);
   headers.set("Access-Control-Max-Age", "86400");
-  headers.set("Access-Control-Expose-Headers", "Content-Type, X-Request-Id");
+  headers.set("Access-Control-Expose-Headers", "Content-Type");
   headers.set("Vary", "Origin");
   headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
   return headers;
 }
 
-function json(request: Request, env: Env, status: number, message: string): Response {
+function json(
+  request: Request,
+  env: Env,
+  status: number,
+  message: string,
+  extraHeaders: Record<string, string> = {},
+): Response {
   const headers = baseHeaders(request, env);
   headers.set("Content-Type", "application/json; charset=utf-8");
+  for (const [key, value] of Object.entries(extraHeaders)) headers.set(key, value);
   return new Response(JSON.stringify({ error: { message, status } }), { status, headers });
 }
 
@@ -140,11 +202,12 @@ function isLocalRequest(request: Request): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
 }
 
-function authorized(request: Request, env: Env): boolean {
+async function authorized(request: Request, env: Env): Promise<boolean> {
   const expected = (env.PROXY_TOKEN ?? "").trim();
   if (!expected) return isLocalRequest(request);
   const provided = request.headers.get("x-proxy-token") ?? "";
-  return provided.length > 0 && provided === expected;
+  if (!provided) return false;
+  return timingSafeEqualString(provided, expected);
 }
 
 interface TargetCheck {
@@ -185,13 +248,56 @@ function checkTarget(target: URL, env: Env): TargetCheck | null {
   return null;
 }
 
+/**
+ * Aborts if the upstream has not sent response headers in time. The timer is
+ * cleared once headers arrive so a long-running SSE stream is never cut.
+ */
+async function fetchWithConnectTimeout(
+  url: string,
+  init: RequestInit,
+  clientSignal?: AbortSignal,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, CONNECT_TIMEOUT_MS);
+
+  const onClientAbort = () => controller.abort();
+  if (clientSignal) {
+    if (clientSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      clientSignal.addEventListener("abort", onClientAbort, { once: true });
+    }
+  }
+
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    clearTimeout(timer);
+    return response;
+  } catch (err) {
+    clearTimeout(timer);
+    if (timedOut) throw new Error(`Upstream timed out after ${Math.round(CONNECT_TIMEOUT_MS / 1000)}s.`);
+    throw err;
+  } finally {
+    clientSignal?.removeEventListener("abort", onClientAbort);
+  }
+}
+
 async function handle(request: Request, env: Env): Promise<Response> {
   const requestUrl = new URL(request.url);
+  warnOnOpenAllowlist(env);
 
   // CORS preflight never sees the target URL in some browsers, so answer early.
   if (request.method === "OPTIONS") {
+    if (originRejected(request, env)) return json(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: baseHeaders(request, env) });
   }
+
+  if (originRejected(request, env)) return json(request, env, 403, "Origin not allowed.");
 
   if (!(env.PROXY_TOKEN ?? "").trim() && !isLocalRequest(request)) {
     return json(
@@ -202,8 +308,37 @@ async function handle(request: Request, env: Env): Promise<Response> {
     );
   }
 
-  if (!authorized(request, env)) {
+  const ip = clientIp(request, env);
+  const limited = rateLimit("worker-proxy", ip, PROXY_LIMIT, PROXY_WINDOW_MS);
+  if (!limited.ok) {
+    return json(request, env, 429, "Too many proxy requests. Please wait a moment.", {
+      "Retry-After": String(limited.retryAfter),
+    });
+  }
+
+  // An address that has spent its failure budget is locked out for the rest of
+  // the window, even if the next token it presents happens to be correct.
+  const lockedOut = rateLimitPeek("worker-proxy-auth", ip, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_MS);
+  if (!lockedOut.ok) {
+    return json(request, env, 429, "Too many failed proxy token attempts. Please wait a moment.", {
+      "Retry-After": String(lockedOut.retryAfter),
+    });
+  }
+
+  if (!(await authorized(request, env))) {
+    // Every wrong guess costs one attempt from this address's failure budget.
+    const failures = rateLimit("worker-proxy-auth", ip, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_MS);
+    if (!failures.ok) {
+      return json(request, env, 429, "Too many failed proxy token attempts. Please wait a moment.", {
+        "Retry-After": String(failures.retryAfter),
+      });
+    }
     return json(request, env, 401, "Missing or invalid proxy token.");
+  }
+
+  const method = request.method.toUpperCase();
+  if (!ALLOWED_METHODS.includes(method)) {
+    return json(request, env, 405, "Method not allowed.");
   }
 
   const raw = requestUrl.searchParams.get("url");
@@ -232,9 +367,18 @@ async function handle(request: Request, env: Env): Promise<Response> {
     headers.set(key, value);
   }
 
-  const method = request.method.toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
-  const bodyBuffer = hasBody ? await request.arrayBuffer() : undefined;
+  let bodyBuffer: ArrayBuffer | undefined;
+  if (hasBody) {
+    const declared = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+      return json(request, env, 413, "Request body is too large.");
+    }
+    bodyBuffer = await request.arrayBuffer();
+    if (bodyBuffer.byteLength > MAX_BODY_BYTES) {
+      return json(request, env, 413, "Request body is too large.");
+    }
+  }
 
   let upstream: Response | null = null;
   let current = target;
@@ -245,12 +389,16 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      upstream = await fetch(current.toString(), {
-        method: currentMethod,
-        headers: currentHeaders,
-        body: currentMethod === "GET" || currentMethod === "HEAD" ? undefined : currentBody,
-        redirect: "manual",
-      });
+      upstream = await fetchWithConnectTimeout(
+        current.toString(),
+        {
+          method: currentMethod,
+          headers: currentHeaders,
+          body: currentMethod === "GET" || currentMethod === "HEAD" ? undefined : currentBody,
+          redirect: "manual",
+        },
+        request.signal,
+      );
 
       const isRedirect = [301, 302, 303, 307, 308].includes(upstream.status);
       if (!isRedirect) break;
@@ -309,7 +457,8 @@ async function handle(request: Request, env: Env): Promise<Response> {
   for (const [key, value] of upstream.headers) {
     const lower = key.toLowerCase();
     if (DROP_RESPONSE_HEADERS.has(lower)) continue;
-    if (lower.startsWith("cf-")) continue;
+    // The upstream must not be able to widen or replace our CORS policy.
+    if (lower.startsWith("cf-") || lower.startsWith("access-control-") || lower.startsWith("cross-origin-")) continue;
     responseHeaders.set(key, value);
   }
   // Keep the upstream content type (important for text/event-stream) but force

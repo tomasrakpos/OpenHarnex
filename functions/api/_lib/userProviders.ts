@@ -14,11 +14,13 @@
  */
 
 import { resolveAuth, type AuthEnv } from "./auth";
+import type { HandlerContext } from "./background";
 import { decryptSecret, encryptSecret } from "./crypto";
 import type { ApiFormat, ProviderRow } from "./providerKeys";
 import { eq, sbJson, supabaseConfigured, type SupabaseEnv } from "./supabase";
 import { validateProviderBaseUrl, type ProviderFormat } from "./urlGuard";
-import { apiHeaders, clientIp, jsonError, rateLimit, readJsonBody, rejectedOrigin } from "../security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin } from "../security";
+import { enforceRateLimit } from "./rateLimit";
 import { sanitizeExtraHeaders } from "./extraHeaders";
 
 // Re-exported: /api/user-providers, /api/provider-inspect and serverChat all
@@ -358,7 +360,7 @@ function json(request: Request, env: UserProviderEnv, data: unknown, status = 20
   });
 }
 
-export async function handleUserProviders(request: Request, env: UserProviderEnv = {}): Promise<Response> {
+export async function handleUserProviders(request: Request, env: UserProviderEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
@@ -368,14 +370,18 @@ export async function handleUserProviders(request: Request, env: UserProviderEnv
     return jsonError(request, env, 503, "User accounts are not configured on this server.");
   }
 
-  const limit = rateLimit("user-providers", clientIp(request), 90, 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many requests. Please wait a moment.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(
+    request,
+    env,
+    "user-providers",
+    clientIp(request, env),
+    90,
+    60_000,
+    "Too many requests. Please wait a moment.",
+  );
+  if (limited) return limited;
 
-  const auth = await resolveAuth(request, env);
+  const auth = await resolveAuth(request, env, ctx);
   if (!auth) return jsonError(request, env, 401, "Sign in to manage providers.");
   if (auth.profile.status !== "active") {
     return jsonError(request, env, 403, "This account is blocked.", "account_blocked");
@@ -496,12 +502,16 @@ export async function handleUserProviders(request: Request, env: UserProviderEnv
   // user's own vault entries. A fresh device re-hydrates its BYOK keys after
   // sign-in; keys stay AES-256-GCM at rest and the endpoint is rate limited.
   if (providerId === "export-keys" && !subResource && method === "GET") {
-    const exportLimit = rateLimit("user-providers-export", clientIp(request), 20, 10 * 60_000);
-    if (!exportLimit.ok) {
-      return jsonError(request, env, 429, "Too many export requests. Please wait a few minutes.", "rate_limited", {
-        "Retry-After": String(exportLimit.retryAfter),
-      });
-    }
+    const limited = await enforceRateLimit(
+      request,
+      env,
+      "user-providers-export",
+      clientIp(request, env),
+      20,
+      10 * 60_000,
+      "Too many export requests. Please wait a few minutes.",
+    );
+    if (limited) return limited;
     const master = (env.MASTER_ENCRYPTION_KEY ?? "").trim();
     if (!master) return jsonError(request, env, 503, "The server is missing MASTER_ENCRYPTION_KEY.");
     const rows = await sbJson<Pick<UserProviderRow, "id" | "api_key_ciphertext">[]>(

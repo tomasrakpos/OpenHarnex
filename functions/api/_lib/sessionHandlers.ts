@@ -1,9 +1,10 @@
 // Shared server logic sessionHandlers; update API callers when changing its contract.
 import { getSettings, resolveAuth, toSessionProfile, type AuthEnv } from "./auth";
+import type { HandlerContext } from "./background";
 import { supabaseConfigured } from "./supabase";
 import { apiHeaders, jsonError, rejectedOrigin } from "../security";
 
-export async function handleSession(request: Request, env: AuthEnv = {}): Promise<Response> {
+export async function handleSession(request: Request, env: AuthEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });
@@ -12,7 +13,7 @@ export async function handleSession(request: Request, env: AuthEnv = {}): Promis
   if (!supabaseConfigured(env)) {
     return jsonError(request, env, 503, "User accounts are not configured on this server.");
   }
-  const context = await resolveAuth(request, env);
+  const context = await resolveAuth(request, env, ctx);
   if (!context) return jsonError(request, env, 401, "Sign in to continue.");
   return new Response(JSON.stringify({ data: toSessionProfile(context.profile, context.isAdmin) }), {
     status: 200,
@@ -20,7 +21,7 @@ export async function handleSession(request: Request, env: AuthEnv = {}): Promis
   });
 }
 
-export async function handleConfig(request: Request, env: AuthEnv = {}): Promise<Response> {
+export async function handleConfig(request: Request, env: AuthEnv = {}, ctx: HandlerContext = {}): Promise<Response> {
   if (request.method === "OPTIONS") {
     if (rejectedOrigin(request, env)) return jsonError(request, env, 403, "Origin not allowed.");
     return new Response(null, { status: 204, headers: apiHeaders(request, env) });

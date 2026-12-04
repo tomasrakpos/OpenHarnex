@@ -17,5 +17,10 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false
   },
-  "include": ["vite.config.ts", "scripts/lucideDirectImports.ts", "scripts/barrelDirectImports.ts"]
+  "include": [
+    "vite.config.ts",
+    "scripts/lucideDirectImports.ts",
+    "scripts/barrelDirectImports.ts",
+    "api"
+  ]
 }

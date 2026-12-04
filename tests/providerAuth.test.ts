@@ -33,6 +33,7 @@ function makeProvider(auth: Provider["auth"], extra: Partial<Provider> = {}): Pr
     favorite: false,
     order: 1,
     paths: {},
+    hasKey: false,
     createdAt: 0,
     updatedAt: 0,
     ...extra,

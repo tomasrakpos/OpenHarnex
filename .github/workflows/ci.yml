@@ -9,21 +9,61 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Local throwaway database for the SQL suite; never a production database.
+  TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openharnex_test
+
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: openharnex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # Node 22: the installed jsdom (31.x) needs require(esm), which is
-          # unflagged on Node >= 22.12 and fails on Node 20 (Node 20 is EOL).
-          # Unit tests studioIcons/studioGradient run in a jsdom environment.
+          # Node 22 is the supported runtime (Node 20 is end-of-life): the
+          # installed jsdom (31.x) needs require(esm), which is unflagged on
+          # Node >= 22.12 and fails on Node 20. Unit tests studioIcons /
+          # studioGradient run in a jsdom environment.
           node-version: 22
           cache: npm
       - run: npm ci
+
+      # Covers src, the API handlers, tests, worker and scripts (tsconfig.test.json).
       - name: Typecheck
-        run: npx tsc -b --noEmit
+        run: npm run typecheck
+
       - name: Unit tests
-        run: npx vitest run
+        run: npm run test
+
+      - name: DOM tests
+        run: npm run test:dom
+
+      # The migrations must apply cleanly to a plain PostgreSQL server, and the
+      # credit/RLS/artifact/rate-limit behaviour must hold in real SQL.
+      - name: Apply migrations
+        run: node scripts/apply-migrations.mjs
+      - name: SQL tests
+        run: npm run test:sql
+
+      # The production bundle must build from a clean checkout.
+      - name: Production build
+        run: npm run build

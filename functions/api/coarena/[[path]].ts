@@ -2,8 +2,13 @@
 import { handleCoarena, type CoarenaProxyEnv } from "../coarenaHandler";
 
 /** Cloudflare Pages Function: /api/coarena/* (chat, models, status). */
-export async function onRequest(context: { request: Request; env: CoarenaProxyEnv }): Promise<Response> {
+export async function onRequest(context: {
+  request: Request;
+  env: CoarenaProxyEnv;
+  waitUntil?: (task: Promise<unknown>) => void;
+}): Promise<Response> {
   try {
+    // handleCoarena performs no background writes, so it needs no waitUntil hook.
     return await handleCoarena(context.request, context.env ?? {});
   } catch {
     return new Response(

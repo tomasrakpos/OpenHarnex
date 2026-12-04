@@ -73,7 +73,7 @@ purely local BYOK client. Setup: **[docs/SETUP.fa.md](docs/SETUP.fa.md)**.
 | Code | Shiki, JSZip, file-saver |
 | Media | pdfjs-dist, Web Speech API |
 | Crypto | Web Crypto (AES-GCM 256, PBKDF2-SHA-256) |
-| Tests | Vitest (507 unit tests, 62 files) |
+| Tests | Vitest (985 unit tests in 104 files, 31 DOM tests, 53 SQL tests) |
 
 React is pinned to 18.3 because the app targets stable Radix/React 18 behaviour.
 `@lobehub/icons` declares React 19 peers, so `.npmrc` sets `legacy-peer-deps=true`;
@@ -83,7 +83,8 @@ the runtime works with React 18.
 
 ## Quick start
 
-Requirements: **Node 20+** and npm 10+.
+Requirements: **Node 22+** and npm 10+. Node 22 is what CI runs; the DOM test suite
+(jsdom) does not install on older releases.
 
 ```bash
 npm install
@@ -108,9 +109,13 @@ Build performance notes (a full build takes ~40 s and fits in Node's default hea
 | `npm run dev` | Vite dev server with HMR |
 | `npm run build` | Type-check the app, then build to `dist/` |
 | `npm run preview` | Preview the production build |
-| `npm run typecheck` | `tsc -b --noEmit` |
-| `npm test` | Run the Vitest suite once |
+| `npm run typecheck` | `tsc -b --noEmit` over `src`, `functions`, `api`, `tests`, `worker` and `scripts` |
+| `npm test` | Run the Vitest unit suite once |
 | `npm run test:watch` | Watch mode |
+| `npm run test:dom` | DOM smoke tests (jsdom) |
+| `npm run test:sql` | SQL tests against `TEST_DATABASE_URL` (skipped when unset) |
+| `npm run db:test:reset` | Apply every migration to the local test database from scratch |
+| `npm run verify` | Typecheck, unit tests, DOM tests and production build |
 
 ### First run
 
@@ -204,8 +209,9 @@ What the server adds, under `functions/api` (Cloudflare Pages Functions):
 | `POST /api/auth/signup`, `/api/auth/login`, `/api/auth/logout` | Rate-limited wrappers around Supabase Auth, with a server-side "sign-up open" switch |
 | `GET /api/config` | Whether accounts are configured and whether sign-up is open |
 | `GET /api/session` | Current profile + server-resolved role |
-| `GET /api/models` | Enabled catalog models only (no base URLs, no key material) |
-| `POST /api/chat` | Authenticated, quota-checked, validated streaming proxy for site models |
+| `GET /api/models` | Enabled catalog models only (no base URLs, no key material). Public; a personal API token is verified when one is sent |
+| `POST /api/chat` | Authenticated, quota-checked, validated streaming proxy for site models. Accepts a session or a personal API token |
+| `GET/POST /api/tokens`, `DELETE /api/tokens/:id` | List, create and revoke the signed-in user's personal API tokens (session only) |
 | `/api/admin/*` | Providers, keys, tests, models, users, usage, settings (admin only) |
 
 Security properties:
@@ -228,6 +234,9 @@ Security properties:
 - **Usage metadata only.** Stored: user, model, provider, input/output tokens, status,
   latency, timestamp. Never stored: message text or attachments. Server logs contain the
   key index and a reason, never the key.
+- **Personal API tokens are scoped to two routes.** An `oh_…` token authenticates
+  `POST /api/chat` and `GET /api/models` and nothing else: it cannot read conversations,
+  manage providers or tokens, or reach `/api/admin`. See [Personal API tokens](#personal-api-tokens).
 
 Set at minimum `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
 `ADMIN_PASSWORD`, `MASTER_ENCRYPTION_KEY`, plus the public `VITE_SUPABASE_URL` and
@@ -240,6 +249,96 @@ settings that live in `localStorage`, and a banner says so. No real key is invol
 preview is dev-only (compiled out of `vite build`) and disables itself once the two
 `VITE_SUPABASE_*` values are set — after that `/admin` uses the real database.
 "Exit preview" clears the saved sample data.
+
+### Dynamic token billing (site models)
+
+Requests to the site's own models are billed per request from what the provider
+actually reports, at the price configured for the model that answered. Migration
+`0018_dynamic_token_billing.sql` installs the registry and the settlement RPC; until it
+is applied and a price exists, a site-model request is refused with `503
+pricing_unavailable` — there is no default price and no fixed per-request charge.
+
+```
+cost_usd = Σ tokens(category) × price_per_mtok(category) / 1,000,000
+credits  = round_to_quantum(
+             cost_usd × credits_per_usd × (1 + margin%) × (1 + adjustment%) × credit_multiplier
+           )
+```
+
+- **Prices** live in `model_pricing` (USD per million tokens for input, output, cached
+  input, cache writes and reasoning; unique per provider + exact upstream model id).
+- **Credit multiplier** (`model_pricing.credit_multiplier`, default `1`): what the model is
+  worth to the site, on top of the USD conversion. `2` = a premium model costs twice the
+  base rate, `0.5` = a cheap one costs half. It is set per model in the admin Pricing tab,
+  scales the hold and the refusal threshold exactly as it scales the charge, and is
+  recorded on every usage row.
+- **Conversion** lives in `app_settings`: `credits_per_usd` (100), `billing_margin_percent`,
+  `billing_credit_quantum` (0.000001), `billing_min_request_credits`, the default
+  `billing_missing_usage_policy` and `billing_estimate_chars_per_token`.
+- **Provider policies** (`provider_billing_policies`) override the missing-usage policy,
+  add a justified price adjustment (gateway fee) and an optional minimum per request.
+- **Hold, then settle.** Before the call the server asks for the safe maximum (conservative
+  input estimate + the full `max_tokens`) but only *requires* the realistic cost (input plus
+  a normal answer: `max(256, 25% of the prompt)` output tokens, capped at `max_tokens`). A
+  request is refused with `402 credits_exhausted` only when the unreserved balance cannot
+  cover that realistic cost, so a two-credit account is never locked out by a 4096-token
+  worst case; the hold is then capped at what is available and the row is flagged
+  `hold_capped_to_balance`. After the call `settle_credit_reservation()` charges the real
+  amount, writes the ledger row and the usage event in one transaction, and answers a retry
+  with what it already charged. The charge is bounded by the balance, never by the hold; a
+  charge above the reservation is flagged `charge_exceeds_reservation`.
+- **Missing usage is explicit.** When a provider reports no usage (or reports zeros while
+  delivering text) the policy decides: `estimate_conservative` (default) charges the
+  documented estimate, `charge_reservation` charges the pre-request estimate, `release`
+  charges nothing — every case is recorded with `settlement_status = uncertain` and the
+  flags that explain it. An interrupted stream is settled once, never released silently.
+- **Everything the site pays for is billed:** the answer, every Mode B round and the skill
+  classifier call. A router is billed at the price of the member that answered. When
+  `SKILL_CLASSIFIER_MODEL` names a model other than the chat model, the classifier call is
+  held and charged at that model's own price; a classifier model without a price is not
+  charged and the request is flagged `auxiliary_price_unset:<model>`.
+- **Responses** carry `billing: { charged, balance, source, usageSource, settlementStatus }`
+  (JSON) or a final `event: billing` frame (SSE), plus `X-Credits-Charged`,
+  `X-Credits-Remaining`, `X-Billing-Usage-Source` and `X-Billing-Settlement`. Cost and
+  margin are never exposed to the client.
+
+Admin panel → **Pricing**: the registry (with the models that still have no price),
+conversion settings, provider policies, and a report of real charges next to the estimate.
+API: `GET|POST /api/admin/pricing`, `PATCH|DELETE /api/admin/pricing/:id`,
+`PATCH /api/admin/pricing/policies/:providerId`, `PATCH /api/admin/pricing/settings`,
+`GET /api/admin/pricing/usage`. Every mutation writes its own audit row.
+
+### Personal API tokens
+
+Signed-in users can mint personal tokens for scripts and CLI use in the **API Tokens**
+section of the account panel (up to 10 active at a time). The secret is shown once and
+only its SHA-256 hash is stored, so it cannot be recovered later — not even by an
+administrator.
+
+```bash
+curl -H "Authorization: Bearer oh_…" https://your-site.pages.dev/api/models
+
+curl -N -X POST https://your-site.pages.dev/api/chat \
+  -H "Authorization: Bearer oh_…" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"<catalog model id>","messages":[{"role":"user","content":"Hello"}],"stream":true}'
+```
+
+What a token can and cannot do:
+
+| | |
+| --- | --- |
+| Accepted on | `POST /api/chat`, `GET /api/models` |
+| Rejected on | every other route, including `/api/tokens`, `/api/session`, `/api/conversations`, `/api/user-providers` and `/api/admin` |
+| Acts as | its owner: same quotas, same credit balance, same "blocked" status |
+| Rate limit | 30 requests per minute per token, on top of the per-user (60/min) and per-IP (30/min) chat limits |
+| Revocation | immediate; a revoked token answers `401 token_revoked` |
+| Last use | `last_used_at` is refreshed at most every five minutes and shown in the token list |
+
+Wrong or revoked tokens are answered with `401` and counted against the caller's address
+(10 failed attempts per minute, then `429`). If the token store cannot be read the
+endpoints answer `503 auth_unavailable` rather than treating the caller as anonymous.
+Tokens have no expiry date; revoke and recreate them on a schedule if that matters to you.
 
 ---
 
@@ -263,7 +362,7 @@ git-ignored; only `.env.example` (names, no values) is committed.
 2. In Cloudflare **Pages → Create project**, connect the repository.
 3. Framework preset: **None** (or Vite). Build command: `npm run build`.
    Build output directory: `dist`.
-4. Optional but recommended: set `NODE_VERSION=20` in build environment variables.
+4. Optional but recommended: set `NODE_VERSION=22` in build environment variables.
 5. Deploy.
 
 `public/_redirects` already contains the SPA fallback:
@@ -298,8 +397,8 @@ Then set the worker's variables in **Cloudflare → Workers → Settings → Var
 | Variable | Example | Purpose |
 | --- | --- | --- |
 | `ALLOWED_HOSTS` | `api.openai.com,api.anthropic.com,*.openrouter.ai` | Comma-separated suffix/glob allowlist. If unset, any public host is allowed but private/loopback targets are blocked. Set this in production. |
-| `ALLOWED_ORIGIN` | `https://apiset-pro.pages.dev` | Comma-separated CORS allowlist. There is no wildcard fallback when the variable is set. |
-| `PROXY_TOKEN` | long random string | Shared secret, sent **only** as the `x-proxy-token` header. Query-string tokens are ignored. Without it, non-localhost requests get 503. |
+| `ALLOWED_ORIGIN` | `https://apiset-pro.pages.dev` | Comma-separated CORS allowlist. When set, any other browser origin gets `403` and no CORS header; a request without an `Origin` header (server-side caller) is allowed without one. Unset or `*` allows any origin. |
+| `PROXY_TOKEN` | long random string | Shared secret, sent **only** as the `x-proxy-token` header, compared in constant time and never forwarded upstream. Query-string tokens are ignored. Without it, non-localhost requests get 503. |
 
 In the app open **Settings → Network → Proxy URL** and paste the worker URL, for
 example:
@@ -314,14 +413,24 @@ worker environment, not the URL.
 Worker behaviour:
 
 - Forwards method, body, auth headers, and streams the upstream response unchanged.
-- Drops cookies, origin, referer, forwarding headers, and hop-by-hop headers.
-- Answers `OPTIONS` for CORS preflight.
+- Drops cookies, origin, referer, forwarding headers, hop-by-hop headers, and the
+  proxy token itself.
+- Answers `OPTIONS` for CORS preflight, and refuses a preflight from an origin that is
+  not on `ALLOWED_ORIGIN`.
 - Allows `http://` targets only when the host is explicitly allowlisted.
 - Rejects credentials embedded in the target URL.
 - Follows redirects **manually** (max 3). Every redirect target is re-checked
   against `ALLOWED_HOSTS`, the private/loopback blocklist and the scheme rule, so a
   public host cannot bounce the worker into internal network space (SSRF). Auth
   headers are dropped when a redirect crosses to another host.
+- Limits each address to 120 requests per minute, and locks an address out for the rest
+  of the minute after 20 wrong proxy tokens.
+- Caps request bodies at 12 MB and gives up on an upstream that sends no response
+  headers within 30 seconds (an established SSE stream is never cut).
+- Strips `Access-Control-*` / `Cross-Origin-*` headers from the upstream response so a
+  provider cannot widen the worker's own CORS policy.
+- Refuses methods other than `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`.
+- Logs one warning per isolate when `ALLOWED_HOSTS` is unset.
 
 **Trust warning:** the worker sees the `Authorization` header while forwarding. Host it
 yourself, restrict `ALLOWED_HOSTS`, and keep the token private. If a provider supports
@@ -335,11 +444,17 @@ are spoofable and are ignored. When the header is absent all callers share one f
 bucket.
 
 The limiter lives in isolate memory, so it is per-colo and resets when an isolate is
-recycled. That is enough as a cheap abuse guard in front of provider quotas. For a hard
-global limit, either:
+recycled. That is enough as a cheap abuse guard in front of provider quotas. For a shared
+counter across colos:
 
-- add a **Cloudflare WAF Rate Limiting rule** for `/api/proxy` and `/api/coarena/*`, or
-- back `rateLimit()` with a Durable Object or a KV counter keyed by `clientIp()`.
+- set `RATE_LIMIT_BACKEND=supabase` (critical scopes only: chat, coarena, proxy, auth,
+  admin login, API tokens) or `supabase-all` (every scope). This uses the
+  `public.check_rate_limit` function from migration `0017_backend_integrity.sql` and
+  fails open to the in-memory limit when the function is missing or unreachable;
+- or add a **Cloudflare WAF Rate Limiting rule** for `/api/proxy` and `/api/coarena/*`;
+- or back `rateLimit()` with a Durable Object or a KV counter keyed by `clientIp()`.
+
+The standalone worker has its own in-isolate limiter and cannot use the Supabase counter.
 
 ### Coarena keys
 
@@ -414,11 +529,13 @@ their own metadata, so the registry mainly fills gaps and supplies curated prici
 ## Project layout
 
 ```text
-apiset-pro/
+openharnex/
 ├─ public/                 favicon, sprite, _redirects (SPA fallback), _headers (CSP)
 ├─ functions/api/          Cloudflare Pages Functions (auth, session, models, chat,
-│                          admin, coarena, proxy) + shared `_lib`
+│                          admin, coarena, proxy, tokens) + shared `_lib`
+├─ api/[...route].ts       Vercel Edge adapter that reuses the same handlers
 ├─ supabase/migrations/    SQL schema, RLS policies, aggregates, triggers
+├─ scripts/                build plugins, migration runner, skills index sync
 ├─ docs/                   SETUP.fa.md (accounts, site models, admin panel)
 ├─ src/
 │  ├─ app/                 App shell, chat view, error boundary
@@ -430,9 +547,10 @@ apiset-pro/
 │  │                       client, Supabase client, token estimate, media, export
 │  ├─ stores/              Zustand stores (including auth and catalog)
 │  ├─ App.tsx, main.tsx, index.css
-├─ tests/                  Vitest unit tests
+├─ tests/                  Vitest unit tests, `tests/dom` (jsdom), `tests/sql` (PostgreSQL)
 ├─ worker/                 Cloudflare Worker CORS proxy + wrangler.toml
 ├─ vite.config.ts
+├─ tsconfig.test.json      type-checks tests, worker, scripts and the API entry points
 └─ README.md
 ```
 
@@ -446,8 +564,25 @@ on tab focus, and by a 60-second poll.
 ## Testing
 
 ```bash
-npm test
+npm test               # unit tests (Node)
+npm run test:dom       # DOM smoke tests (jsdom)
+npm run test:sql       # SQL tests; needs TEST_DATABASE_URL
+npm run typecheck      # src, functions, api, tests, worker, scripts
+npm run build          # production bundle
 ```
+
+The SQL suite runs against a real PostgreSQL server with every migration applied:
+
+```bash
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/openharnex_test \
+  node scripts/apply-migrations.mjs --reset
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/openharnex_test \
+  npm run test:sql
+```
+
+The migration runner refuses any host that is not local unless `ALLOW_REMOTE_MIGRATIONS=true`
+is set, so it cannot be pointed at a production database by accident. CI runs all five
+gates (typecheck, unit, DOM, SQL on a `postgres:17` service, production build) on Node 22.
 
 Coverage focuses on logic that is easy to regress:
 
@@ -465,6 +600,16 @@ Coverage focuses on logic that is easy to regress:
 - Provider base-URL validation and SSRF-safe redirect handling.
 - Quota calculation and usage recording (metadata only).
 - Server chat request validation and clamping.
+- Credit reservation, commit and release, including fail-closed and replay behaviour.
+- Dynamic token billing end to end: exact charge per reported usage, cached and reasoning
+  prices, the missing-usage policies, interrupted streams, concurrency, routers, replay
+  safety and the admin pricing API.
+- Row-level security and credit/artifact integrity in real SQL (`tests/sql`).
+- Personal API tokens: hashing, lookup, revocation, rate limits, last-used tracking,
+  and the routes that must refuse them.
+- The Pages proxy and the standalone worker proxy: token handling, CORS, SSRF, redirect
+  re-validation, body caps, timeouts and rate limits.
+- Admin audit trail for every non-read admin request.
 
 Type-check and production build are separate gates:
 
@@ -514,11 +659,16 @@ npm run typecheck && npm run build
   identity, quotas and catalog, not chats.
 - **Dev admin preview is not a login.** On `npm run dev` without Supabase values,
   `/admin` renders the panel with sample data so the UI can be reviewed. It is compiled
-  out of production builds, and it turns itself off as soon as `VITE_SUPABASE_URL` and
-  `VITE_SUPABASE_ANON_KEY` are set.
+  out of production builds, and it turns itself off as soon as the dev server has both
+  `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+- **Personal API tokens do not expire.** They stay valid until revoked, are limited to
+  30 requests per minute each, and their rate limit is per isolate unless
+  `RATE_LIMIT_BACKEND` is enabled.
 - **CORS is a browser constraint.** The app cannot bypass it without your own proxy.
 - **Token counts are estimates.** No provider tokenizer is bundled; counts are for
-  context-budget guidance, not billing.
+  context-budget guidance. Site-model billing does not use them: it uses the usage the
+  provider reports, and only falls back to a documented estimate when the provider
+  reports none.
 - **Tools/function calling are not executed.** Models with tool capability are labelled,
   but the app does not run tool calls.
 - **Code preview is client-side only.** HTML/CSS/JS works in a sandboxed iframe; there

@@ -10,6 +10,7 @@ import {
   type ChatMessageParam,
   type NormalizedJson,
 } from "../upstream";
+import { emptyUsage, type NormalizedUsage } from "../usageAdapters";
 import { executeReadSkillTool, injectSkillSystemPrompt } from "./injection";
 import type { ResolvedSkillExecution } from "./index";
 import type { SkillContentReader, SkillInjectionMode } from "./types";
@@ -21,6 +22,13 @@ export interface ModeBResult {
   normalized?: NormalizedJson;
   /** Skills actually read via read_skill during the tool loop. */
   loadedViaTool: string[];
+  /**
+   * Usage of every upstream round that answered, in order. Earlier rounds are
+   * NOT included in `normalized.usage` (which only carries the last round), so
+   * the caller must bill all of them, including rounds that later fell back to
+   * Mode A.
+   */
+  usages: NormalizedUsage[];
 }
 
 export interface ExecuteModeBOptions {
@@ -55,6 +63,7 @@ export async function tryExecuteSkillModeB(
       usedMode: "direct",
       fallbackReason: "mode_a_selected",
       loadedViaTool: [],
+      usages: [],
     };
   }
 
@@ -65,6 +74,7 @@ export async function tryExecuteSkillModeB(
 
   let remainingBudget = resolved.selection.maxTokens;
   const loadedViaTool: string[] = [];
+  const usages: NormalizedUsage[] = [];
 
   for (let round = 0; round < maxRounds; round++) {
     const isLastRound = round === maxRounds - 1;
@@ -84,6 +94,7 @@ export async function tryExecuteSkillModeB(
         usedMode: "direct",
         fallbackReason: "tool_network_error",
         loadedViaTool,
+        usages,
       };
     }
 
@@ -94,12 +105,14 @@ export async function tryExecuteSkillModeB(
           usedMode: "direct",
           fallbackReason: `tool_unsupported_http_${res.status}`,
           loadedViaTool,
+          usages,
         };
       }
       return {
         usedMode: "direct",
         fallbackReason: `tool_upstream_http_${res.status}`,
         loadedViaTool,
+        usages,
       };
     }
 
@@ -111,10 +124,13 @@ export async function tryExecuteSkillModeB(
         usedMode: "direct",
         fallbackReason: "tool_invalid_json",
         loadedViaTool,
+        usages,
       };
     }
 
-    const normalized = normalizeJson(format, rawJson);
+    const normalized = normalizeJson(format, rawJson, { baseUrl: provider.base_url });
+    // Every answered round consumed tokens on the site's account.
+    usages.push(normalized.usageDetail ?? emptyUsage());
     const firstChoice = normalized.choices[0];
     const toolCalls = firstChoice?.message?.tool_calls;
 
@@ -123,6 +139,7 @@ export async function tryExecuteSkillModeB(
         usedMode: "tool",
         normalized,
         loadedViaTool,
+        usages,
       };
     }
 
@@ -180,5 +197,6 @@ export async function tryExecuteSkillModeB(
     usedMode: "direct",
     fallbackReason: "tool_max_rounds_exceeded",
     loadedViaTool,
+    usages,
   };
 }

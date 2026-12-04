@@ -235,6 +235,9 @@ export function MobilePreviewPager({
         | { __ohPager?: boolean; phase?: "start" | "move" | "end"; dx?: number; vx?: number; cancel?: boolean }
         | null;
       if (!data || !data.__ohPager) return;
+      // Only the preview frame inside this pager may drive the swipe state.
+      const frame = el.querySelector("iframe");
+      if (!frame || event.source !== frame.contentWindow) return;
 
       if (data.phase === "start") {
         if (!openRef.current) return;

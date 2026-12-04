@@ -22,7 +22,9 @@
  * - the shared secret is read from the `x-proxy-token` header only, never a URL
  */
 
-import { allowedOrigin, apiHeaders, clientIp, jsonError, rateLimit, rejectedOrigin } from "./security";
+import { allowedOrigin, apiHeaders, clientIp, jsonError, rejectedOrigin } from "./security";
+import { timingSafeEqualString } from "./_lib/constantTime";
+import { enforceRateLimit } from "./_lib/rateLimit";
 import { isPrivateHost } from "./_lib/urlGuard";
 
 
@@ -311,11 +313,12 @@ function isSameOriginBrowserRequest(request: Request, env: ProxyEnv): boolean {
   return false;
 }
 
-function authorized(request: Request, env: ProxyEnv): boolean {
+async function authorized(request: Request, env: ProxyEnv): Promise<boolean> {
   const expected = (env.PROXY_TOKEN ?? "").trim();
   if (!expected) return isSameOriginBrowserRequest(request, env);
   const provided = request.headers.get("x-proxy-token") ?? "";
-  return provided.length > 0 && provided === expected;
+  if (!provided) return false;
+  return timingSafeEqualString(provided, expected);
 }
 
 interface TargetCheck {
@@ -372,12 +375,8 @@ export async function handleProxy(request: Request, env: ProxyEnv = {}): Promise
     return new Response(null, { status: 204, headers: baseHeaders(request, env) });
   }
 
-  const limited = rateLimit("proxy", clientIp(request), 120, 60_000);
-  if (!limited.ok) {
-    return jsonError(request, env, 429, "Too many proxy requests. Please wait a moment.", "rate_limited", {
-      "Retry-After": String(limited.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(request, env, "proxy", clientIp(request, env), 120, 60_000, "Too many proxy requests. Please wait a moment.");
+  if (limited) return limited;
 
   if (!(env.PROXY_TOKEN ?? "").trim() && !isSameOriginBrowserRequest(request, env)) {
     return errorResponse(
@@ -388,7 +387,7 @@ export async function handleProxy(request: Request, env: ProxyEnv = {}): Promise
     );
   }
 
-  if (!authorized(request, env)) {
+  if (!(await authorized(request, env))) {
     return errorResponse(request, env, 401, "Missing or invalid proxy token.");
   }
 

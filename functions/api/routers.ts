@@ -1,10 +1,9 @@
 // Cloudflare Pages Function for /api/routers.
 import { handleRouters, type RoutersEnv } from "./_lib/routersHandler";
+import { cloudflareContext } from "./_lib/background";
 
-export const onRequest = ({
-  request,
-  env,
-}: {
+export const onRequest = (context: {
   request: Request;
   env?: RoutersEnv;
-}) => handleRouters(request, env ?? {});
+  waitUntil?: (task: Promise<unknown>) => void;
+}) => handleRouters(context.request, context.env ?? {}, cloudflareContext(context));

@@ -2,6 +2,7 @@
 import {
   Activity,
   AlertTriangle,
+  BadgeDollarSign,
   Ban,
   BarChart3,
   CheckCircle2,
@@ -50,15 +51,17 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { PROVIDER_PRESETS } from "@/data/presets";
 import { apiFetch } from "@/lib/api";
+import { uuidId } from "@/lib/id";
 import { devAdminPreview, disableDevAdminPreview } from "@/lib/devAdminMock";
 import { useAdminT } from "@/features/admin/adminStrings";
+import { PricingTab } from "@/features/admin/PricingTab";
 import type { KeyHealthReport, ProviderInspectSummary } from "@/lib/providerInspectClient";
 import { formatTokens } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
 import { useCatalogStore } from "@/stores/catalog";
 import { useRoutersStore } from "@/stores/routers";
 
-type Tab = "providers" | "users" | "credits" | "usage" | "settings";
+type Tab = "providers" | "users" | "credits" | "pricing" | "usage" | "settings";
 
 interface AdminKey {
   id: string;
@@ -240,6 +243,7 @@ export function AdminPage({ initialDiagnostics }: { initialDiagnostics?: AdminDi
     { id: "providers", label: t("admin.tabProviders"), icon: <Server className="size-3.5" /> },
     { id: "users", label: t("admin.tabUsers"), icon: <Users className="size-3.5" /> },
     { id: "credits", label: t("admin.tabCredits"), icon: <Coins className="size-3.5" /> },
+    { id: "pricing", label: t("admin.tabPricing"), icon: <BadgeDollarSign className="size-3.5" /> },
     { id: "usage", label: t("admin.tabUsage"), icon: <BarChart3 className="size-3.5" /> },
     { id: "settings", label: t("admin.tabSettings"), icon: <Settings2 className="size-3.5" /> },
   ];
@@ -302,6 +306,7 @@ export function AdminPage({ initialDiagnostics }: { initialDiagnostics?: AdminDi
       {tab === "providers" ? <ProvidersTab /> : null}
       {tab === "users" ? <UsersTab /> : null}
       {tab === "credits" ? <CreditsTab /> : null}
+      {tab === "pricing" ? <PricingTab /> : null}
       {tab === "usage" ? <UsageTab /> : null}
       {tab === "settings" ? <SettingsTab /> : null}
     </div>
@@ -2601,7 +2606,9 @@ function CreditsTab() {
           mode,
           amount: requested,
           reason: reason.trim(),
-          requestId: `adjust-${Date.now()}`,
+          // The RPC's `p_request_id` is a uuid: `adjust-<timestamp>` made
+          // Postgres reject the whole call (22P02) and no credit was granted.
+          requestId: uuidId(),
         },
       });
       toast.success(

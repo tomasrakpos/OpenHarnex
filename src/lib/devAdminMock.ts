@@ -565,6 +565,37 @@ interface MockUser {
   modelsUsed?: DevUserModelUsage[];
 }
 
+interface MockPrice {
+  id: string;
+  provider_id: string;
+  model_id: string | null;
+  upstream_id: string;
+  input_per_mtok: string;
+  output_per_mtok: string;
+  cached_input_per_mtok: string | null;
+  cache_write_per_mtok: string | null;
+  reasoning_per_mtok: string | null;
+  pricing_source: string;
+  last_verified_at: string | null;
+  enabled: boolean;
+  use_provider_reported_cost: boolean;
+  notes: string | null;
+  updated_at: string;
+}
+
+interface MockBilling {
+  credits_per_usd: string;
+  billing_margin_percent: string;
+  billing_credit_quantum: string;
+  billing_min_request_credits: string;
+  billing_missing_usage_policy: string;
+  billing_estimate_chars_per_token: string;
+  policies: Record<
+    string,
+    { missing_usage_policy: string | null; price_adjustment_percent: string; min_request_credits: string | null }
+  >;
+}
+
 interface MockState {
   providers: MockProvider[];
   models: Record<string, MockModel[]>;
@@ -574,6 +605,21 @@ interface MockState {
     signup_open: boolean;
     default_daily_token_limit: number | null;
     default_monthly_token_limit: number | null;
+  };
+  /** Dynamic token billing preview (migration 0018); filled in for old stores. */
+  pricing: MockPrice[];
+  billing: MockBilling;
+}
+
+function sampleBilling(): MockBilling {
+  return {
+    credits_per_usd: "100.000000",
+    billing_margin_percent: "0.000",
+    billing_credit_quantum: "0.000001",
+    billing_min_request_credits: "0.000000",
+    billing_missing_usage_policy: "estimate_conservative",
+    billing_estimate_chars_per_token: "2.50",
+    policies: {},
   };
 }
 
@@ -695,6 +741,8 @@ function sampleState(): MockState {
       },
     ],
     settings: { signup_open: true, default_daily_token_limit: 100_000, default_monthly_token_limit: 1_500_000 },
+    pricing: [],
+    billing: sampleBilling(),
   };
 }
 
@@ -707,6 +755,9 @@ function normalizeState(value: unknown): MockState | null {
   const parsed = value as MockState | null;
   if (!parsed || !Array.isArray(parsed.providers) || !Array.isArray(parsed.users)) return null;
   if (!Array.isArray(parsed.routers)) parsed.routers = [];
+  if (!Array.isArray(parsed.pricing)) parsed.pricing = [];
+  if (!parsed.billing || typeof parsed.billing !== "object") parsed.billing = sampleBilling();
+  else if (!parsed.billing.policies || typeof parsed.billing.policies !== "object") parsed.billing.policies = {};
   for (const provider of parsed.providers) {
     for (const model of parsed.models?.[provider.id] ?? []) {
       if (typeof model.paid !== "boolean") model.paid = false;
@@ -1567,6 +1618,225 @@ export async function devAdminMock<T>(
   if (area === "usage" && method === "GET") {
     const days = Math.max(1, Math.min(90, Number(url.searchParams.get("days") ?? 30) || 30));
     return usageStats(days, state) as T;
+  }
+
+  // Dynamic token billing (migration 0018). The preview keeps the registry in
+  // the shared dev store so two open browsers see the same prices.
+  if (area === "pricing") {
+    const pricing = state.pricing;
+    const billing = state.billing;
+    const providerName = (providerId: string) =>
+      state.providers.find((provider) => provider.id === providerId)?.name ?? null;
+    const modelName = (modelId: string | null) =>
+      modelId ? (Object.values(state.models).flat().find((model) => model.id === modelId)?.display_name ?? null) : null;
+    const catalog = state.providers.flatMap((provider) =>
+      (state.models[provider.id] ?? []).map((model) => ({ provider, model })),
+    );
+    const serialize = (row: MockPrice) => ({
+      id: row.id,
+      providerId: row.provider_id,
+      providerName: providerName(row.provider_id),
+      modelId: row.model_id,
+      modelName: modelName(row.model_id),
+      upstreamId: row.upstream_id,
+      inputPerMtok: row.input_per_mtok,
+      outputPerMtok: row.output_per_mtok,
+      cachedInputPerMtok: row.cached_input_per_mtok,
+      cacheWritePerMtok: row.cache_write_per_mtok,
+      reasoningPerMtok: row.reasoning_per_mtok,
+      otherPrices: {},
+      currency: "USD",
+      pricingSource: row.pricing_source,
+      lastVerifiedAt: row.last_verified_at,
+      enabled: row.enabled,
+      useProviderReportedCost: row.use_provider_reported_cost,
+      notes: row.notes,
+      createdAt: row.updated_at,
+      updatedAt: row.updated_at,
+    });
+    const text = (value: unknown, fallback: string) =>
+      typeof value === "string" && value.trim() ? str(value, 40).trim() : fallback;
+
+    if (!id && method === "GET") {
+      const priced = new Set(pricing.map((row) => `${row.provider_id}\u0000${row.upstream_id}`));
+      return {
+        entries: pricing.map(serialize),
+        unpricedModels: catalog
+          .filter(({ provider, model }) => !priced.has(`${provider.id}\u0000${model.upstream_id}`))
+          .map(({ provider, model }) => ({
+            modelId: model.id,
+            providerId: provider.id,
+            providerName: provider.name,
+            upstreamId: model.upstream_id,
+            displayName: model.display_name,
+            enabled: model.enabled,
+            sitePaid: model.paid,
+          })),
+        providers: state.providers.map((provider) => ({
+          id: provider.id,
+          name: provider.name,
+          enabled: provider.enabled,
+        })),
+        policies: Object.entries(billing.policies).map(([providerId, policy]) => ({
+          providerId,
+          providerName: providerName(providerId),
+          missingUsagePolicy: policy.missing_usage_policy,
+          priceAdjustmentPercent: policy.price_adjustment_percent,
+          minRequestCredits: policy.min_request_credits,
+          notes: null,
+          updatedAt: null,
+        })),
+        settings: {
+          creditsPerUsd: billing.credits_per_usd,
+          marginPercent: billing.billing_margin_percent,
+          creditQuantum: billing.billing_credit_quantum,
+          minRequestCredits: billing.billing_min_request_credits,
+          missingUsagePolicy: billing.billing_missing_usage_policy,
+          estimateCharsPerToken: billing.billing_estimate_chars_per_token,
+        },
+      } as T;
+    }
+
+    if (!id && method === "POST") {
+      const providerId = text(body.providerId, "");
+      const upstreamId = text(body.upstreamId, "");
+      if (!providerId || !upstreamId) fail(400, "Provider and upstream model id are required.");
+      if (pricing.some((row) => row.provider_id === providerId && row.upstream_id === upstreamId)) {
+        fail(409, "A price for this provider and model already exists.");
+      }
+      const row: MockPrice = {
+        id: `mock-price-${pricing.length + 1}-${Date.now().toString(36)}`,
+        provider_id: providerId,
+        model_id: typeof body.modelId === "string" && body.modelId ? body.modelId : null,
+        upstream_id: upstreamId,
+        input_per_mtok: text(body.inputPerMtok, "0"),
+        output_per_mtok: text(body.outputPerMtok, "0"),
+        cached_input_per_mtok: typeof body.cachedInputPerMtok === "string" ? body.cachedInputPerMtok : null,
+        cache_write_per_mtok: typeof body.cacheWritePerMtok === "string" ? body.cacheWritePerMtok : null,
+        reasoning_per_mtok: typeof body.reasoningPerMtok === "string" ? body.reasoningPerMtok : null,
+        pricing_source: text(body.pricingSource, "preview"),
+        last_verified_at: typeof body.lastVerifiedAt === "string" ? body.lastVerifiedAt : null,
+        enabled: body.enabled !== false,
+        use_provider_reported_cost: body.useProviderReportedCost === true,
+        notes: typeof body.notes === "string" ? body.notes : null,
+        updated_at: new Date().toISOString(),
+      };
+      pricing.unshift(row);
+      await save();
+      return { entry: serialize(row) } as T;
+    }
+
+    if (id === "settings" && (method === "PATCH" || method === "POST")) {
+      billing.credits_per_usd = text(body.creditsPerUsd, billing.credits_per_usd);
+      billing.billing_margin_percent = text(body.billingMarginPercent, billing.billing_margin_percent);
+      billing.billing_credit_quantum = text(body.billingCreditQuantum, billing.billing_credit_quantum);
+      billing.billing_min_request_credits = text(body.billingMinRequestCredits, billing.billing_min_request_credits);
+      billing.billing_missing_usage_policy = text(body.billingMissingUsagePolicy, billing.billing_missing_usage_policy);
+      billing.billing_estimate_chars_per_token = text(
+        body.billingEstimateCharsPerToken,
+        billing.billing_estimate_chars_per_token,
+      );
+      await save();
+      return { settings: billing } as T;
+    }
+
+    if (id === "usage" && method === "GET") {
+      const settlement = url.searchParams.get("settlement") ?? "";
+      const events = [
+        { id: "mock-ev-1", model: "gpt-4o-mini", provider: "OpenHarnex", in: 1280, out: 412, cached: 0, reasoning: 0, cost: "0.000439", credits: "0.043900", usageSource: "actual", settlementStatus: "settled", flags: [] },
+        { id: "mock-ev-2", model: "gpt-4o-mini", provider: "OpenHarnex", in: 412, out: 0, cached: 1024, reasoning: 0, cost: "0.000072", credits: "0.007200", usageSource: "actual", settlementStatus: "settled", flags: [] },
+        { id: "mock-ev-3", model: "claude-haiku-5.5", provider: "open", in: 2380, out: 96, cached: 0, reasoning: 0, cost: "0.000000", credits: "0.136800", usageSource: "estimated", settlementStatus: "uncertain", flags: ["interrupted", "missing_usage:output", "policy:estimate_conservative"] },
+        { id: "mock-ev-4", model: "deepseek-v4.1-flash-1017", provider: "harnex", in: 0, out: 0, cached: 0, reasoning: 0, cost: "0.000000", credits: "0.000000", usageSource: "none", settlementStatus: "released", flags: [] },
+      ].filter((event) => !settlement || event.settlementStatus === settlement);
+      const total = (pick: (event: (typeof events)[number]) => string) =>
+        events.reduce((sum, event) => sum + Number(pick(event)), 0);
+      return {
+        days: 30,
+        limit: 100,
+        totals: {
+          requests: events.length,
+          costUsd: total((event) => event.cost).toFixed(12),
+          estimatedCostUsd: total((event) => event.cost).toFixed(12),
+          credits: total((event) => event.credits).toFixed(6),
+          estimatedCredits: total((event) => event.credits).toFixed(6),
+          actual: events.filter((event) => event.usageSource === "actual").length,
+          partial: 0,
+          estimated: events.filter((event) => event.usageSource === "estimated").length,
+          uncertain: events.filter((event) => event.settlementStatus === "uncertain").length,
+        },
+        byModel: [],
+        events: events.map((event, index) => ({
+          id: event.id,
+          userId: state.users[index % state.users.length]?.id ?? "mock-u1",
+          providerName: event.provider,
+          modelName: event.model,
+          upstreamModelId: event.model,
+          promptTokens: event.in,
+          completionTokens: event.out,
+          cachedTokens: event.cached,
+          reasoningTokens: event.reasoning,
+          cacheWriteTokens: 0,
+          costUsd: event.cost,
+          estimatedCostUsd: event.cost,
+          estimatedCredits: event.credits,
+          creditsCharged: event.credits,
+          creditsPerUsd: billing.credits_per_usd,
+          marginPercent: billing.billing_margin_percent,
+          priceAdjustmentPercent: "0.000",
+          usageSource: event.usageSource,
+          settlementStatus: event.settlementStatus,
+          billingFlags: event.flags,
+          status: event.settlementStatus === "released" ? "error" : "ok",
+          latencyMs: 850 + index * 120,
+          createdAt: iso(index, 3),
+        })),
+      } as T;
+    }
+
+    if (id === "policies" && third && method === "PATCH") {
+      if (!state.providers.some((provider) => provider.id === third)) fail(404, "Provider not found.");
+      const policy = billing.policies[third] ?? {
+        missing_usage_policy: null,
+        price_adjustment_percent: "0.000",
+        min_request_credits: null,
+      };
+      policy.missing_usage_policy =
+        typeof body.missingUsagePolicy === "string" && body.missingUsagePolicy ? body.missingUsagePolicy : null;
+      policy.price_adjustment_percent = text(body.priceAdjustmentPercent, policy.price_adjustment_percent);
+      policy.min_request_credits =
+        typeof body.minRequestCredits === "string" && body.minRequestCredits ? body.minRequestCredits : null;
+      billing.policies[third] = policy;
+      await save();
+      return { policy: { providerId: third, ...policy } } as T;
+    }
+
+    if (id && (method === "PATCH" || method === "DELETE")) {
+      const index = pricing.findIndex((row) => row.id === id);
+      if (index < 0) fail(404, "Price not found.");
+      if (method === "DELETE") {
+        const [removed] = pricing.splice(index, 1);
+        await save();
+        return { deleted: removed.id } as T;
+      }
+      const row = pricing[index]!;
+      if (typeof body.upstreamId === "string" && body.upstreamId.trim()) row.upstream_id = body.upstreamId.trim();
+      if (typeof body.inputPerMtok === "string") row.input_per_mtok = body.inputPerMtok;
+      if (typeof body.outputPerMtok === "string") row.output_per_mtok = body.outputPerMtok;
+      const optionalText = (value: unknown) => (typeof value === "string" && value.trim() ? value : null);
+      if ("cachedInputPerMtok" in body) row.cached_input_per_mtok = optionalText(body.cachedInputPerMtok);
+      if ("cacheWritePerMtok" in body) row.cache_write_per_mtok = optionalText(body.cacheWritePerMtok);
+      if ("reasoningPerMtok" in body) row.reasoning_per_mtok = optionalText(body.reasoningPerMtok);
+      if (typeof body.pricingSource === "string") row.pricing_source = body.pricingSource;
+      if ("lastVerifiedAt" in body) row.last_verified_at = optionalText(body.lastVerifiedAt);
+      if (typeof body.enabled === "boolean") row.enabled = body.enabled;
+      if (typeof body.useProviderReportedCost === "boolean") {
+        row.use_provider_reported_cost = body.useProviderReportedCost;
+      }
+      if ("notes" in body) row.notes = optionalText(body.notes);
+      row.updated_at = new Date().toISOString();
+      await save();
+      return { entry: serialize(row) } as T;
+    }
   }
 
   if (area === "settings") {

@@ -1,6 +1,7 @@
 // Shared server logic upstream; update API callers when changing its contract.
 import type { ApiFormat, ProviderRow } from "./providerKeys";
 import { normalizeProviderBaseUrl } from "./urlGuard";
+import { adaptUsage, StreamUsageTracker, type NormalizedUsage } from "./usageAdapters";
 
 export interface UpstreamToolDefinition {
   name: string;
@@ -338,6 +339,17 @@ export interface NormalizedJson {
     finish_reason?: string;
   }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number; cached_tokens?: number };
+  /**
+   * Provider usage in the normalized billing shape (fresh input, cached input,
+   * cache write, reasoning, reported cost). This is what the billing engine
+   * reads; `usage` above is kept for OpenAI-shaped clients.
+   */
+  usageDetail?: NormalizedUsage;
+}
+
+/** How the provider's base URL influences usage adaptation (OpenRouter cost). */
+export interface UsageContext {
+  baseUrl?: string | null;
 }
 
 function safeParseToolArgs(raw: unknown): Record<string, unknown> {
@@ -357,7 +369,7 @@ function safeParseToolArgs(raw: unknown): Record<string, unknown> {
   return {};
 }
 
-export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJson {
+export function normalizeJson(format: ApiFormat, payload: unknown, ctx?: UsageContext): NormalizedJson {
   const root = (payload ?? {}) as Record<string, unknown>;
   if (format === "anthropic") {
     const content = Array.isArray(root.content) ? root.content : [];
@@ -398,6 +410,7 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
           ? { cached_tokens: usage.cache_read_input_tokens }
           : {}),
       },
+      usageDetail: adaptUsage(format, usage, ctx),
     };
   }
   if (format === "gemini") {
@@ -444,6 +457,7 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
           ? { cached_tokens: usage.cachedContentTokenCount }
           : {}),
       },
+      usageDetail: adaptUsage(format, usage, ctx),
     };
   }
   const choices = Array.isArray(root.choices) ? root.choices : [];
@@ -486,12 +500,15 @@ export function normalizeJson(format: ApiFormat, payload: unknown): NormalizedJs
       completion_tokens: usage?.completion_tokens,
       ...(cached !== undefined ? { cached_tokens: cached } : {}),
     },
+    usageDetail: adaptUsage(format, usage, ctx),
   };
 }
 
 export interface StreamStats {
   promptTokens?: number;
   completionTokens?: number;
+  /** Normalized usage harvested from the stream (may be empty: `source: "none"`). */
+  usage?: NormalizedUsage;
   /**
    * Prompt tokens the provider served from cache. Billed at 10% of the input
    * rate, so it must be harvested wherever the upstream reports it:
@@ -744,16 +761,24 @@ export interface StreamSettlement {
   balance?: number | null;
   /** "site" when credits were used, "byok" when the user's own key paid. */
   billingSource?: "site" | "byok";
+  /** Whether the charge is based on provider-reported or estimated usage. */
+  usageSource?: "actual" | "partial" | "estimated" | "none";
+  /** settled | uncertain | released | pending */
+  settlementStatus?: string;
 }
 
 export function pipeNormalizedStream(
   format: ApiFormat,
   upstream: ReadableStream<Uint8Array>,
   onDone: (stats: StreamStats) => void | Promise<void | StreamSettlement | null>,
+  ctx?: UsageContext,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const stats: StreamStats = { textChars: 0 };
+  // Provider-specific usage is adapted per event; a provider that never sends
+  // a usage frame simply leaves the tracker empty (never a silent zero).
+  const usageTracker = new StreamUsageTracker(format, ctx);
   let buffer = "";
   let settled = false;
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -765,6 +790,7 @@ export function pipeNormalizedStream(
     if (settled) return;
     settled = true;
     if (interrupted) stats.interrupted = true;
+    stats.usage = usageTracker.snapshot();
     const result = await onDone({ ...stats });
     if (result && typeof result === "object") settlement = result;
   };
@@ -785,6 +811,8 @@ export function pipeNormalizedStream(
         charged: settlement.charged ?? 0,
         balance: settlement.balance ?? null,
         source: settlement.billingSource ?? "site",
+        usageSource: settlement.usageSource ?? null,
+        settlementStatus: settlement.settlementStatus ?? null,
       },
     });
     controller.enqueue(encoder.encode(`event: billing\ndata: ${payload}\n\n`));
@@ -802,6 +830,7 @@ export function pipeNormalizedStream(
     } catch {
       return;
     }
+    usageTracker.observe(format, parsed);
 
     if (parsed.type === "error" || parsed.error) {
       const errMsg = extractStreamErrorMessage(parsed) ?? "The upstream provider terminated the stream with an error.";

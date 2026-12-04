@@ -199,6 +199,7 @@ describe("Strict exclusion of paid and unknown models from free routers", () => 
         selectionId: "router::admin-r1",
         ownerScope: "public",
         source: "server",
+        providerId: null,
         providerName: "OpenHarnex",
         name: "Harnex Pro",
         type: "free",

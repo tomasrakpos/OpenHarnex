@@ -12,7 +12,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:dom": "vitest run --config vitest.dom.config.ts"
+    "test:dom": "vitest run --config vitest.dom.config.ts",
+    "test:sql": "vitest run --config vitest.sql.config.ts",
+    "db:test:reset": "node scripts/apply-migrations.mjs --reset",
+    "verify": "npm run typecheck && npm run test && npm run test:dom && npm run build"
   },
   "dependencies": {
     "@fontsource-variable/geist-pixel": "^5.3.1",
@@ -86,10 +89,12 @@
     "@tailwindcss/vite": "^4.1.11",
     "@types/file-saver": "^2.0.7",
     "@types/node": "^22.10.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "18.3.18",
     "@types/react-dom": "18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^31.0.0",
+    "pg": "^8.23.1",
     "tailwindcss": "^4.1.11",
     "typescript": "~5.7.2",
     "vite": "^6.0.7",

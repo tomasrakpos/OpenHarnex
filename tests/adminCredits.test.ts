@@ -25,6 +25,9 @@ const ENV = {
 };
 
 const USER_ID = "9f0b0f5e-0b0a-4b1f-9a1e-2b3c4d5e6f70";
+const PG_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `admin_adjust_user_credits` declares these parameters as `uuid` (0016). */
+const UUID_PARAMS = ["p_user", "p_admin", "p_request_id"] as const;
 
 interface Captured {
   path: string;
@@ -43,6 +46,26 @@ function installFetchMock(rpcResults: Record<string, unknown[]> = {}) {
 
     if (url.includes("/rest/v1/rpc/")) {
       const fn = url.split("/rest/v1/rpc/")[1]!.split("?")[0]!;
+      // PostgREST casts the JSON arguments to the function's parameter types
+      // before the call: a non-UUID in a `uuid` parameter fails with 22P02 and
+      // the function never runs.
+      const args = (body ?? {}) as Record<string, unknown>;
+      if (fn === "admin_adjust_user_credits") {
+        for (const name of UUID_PARAMS) {
+          const value = args[name];
+          if (value !== undefined && value !== null && !(typeof value === "string" && PG_UUID_RE.test(value))) {
+            return new Response(
+              JSON.stringify({
+                code: "22P02",
+                message: `invalid input syntax for type uuid: "${String(value)}"`,
+                details: null,
+                hint: null,
+              }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+        }
+      }
       const rows = rpcResults[fn] ?? [{ user_id: USER_ID, old_balance: 5, new_balance: 7, delta: 2, applied: true }];
       return new Response(JSON.stringify(rows), {
         status: 200,
@@ -256,6 +279,72 @@ describe("POST /api/admin/credits/adjust", () => {
     }
   });
 
+  it("grants the credits when the panel sends a non-UUID request id (regression: nothing was credited)", async () => {
+    const token = await adminToken();
+    const calls = installFetchMock({
+      admin_adjust_user_credits: [
+        { user_id: USER_ID, old_balance: "2.0000", new_balance: "4.0000", delta: "2.0000", applied: true },
+      ],
+    });
+
+    // This is what the panel sent: `adjust-<timestamp>`. `p_request_id` is a
+    // `uuid` parameter, so Postgres rejected the whole call (22P02) and the
+    // user's balance never changed.
+    const res = await handleAdmin(
+      adminRequest("/credits/adjust", {
+        method: "POST",
+        token,
+        body: { userId: USER_ID, mode: "add", amount: 2, reason: "برای تست", requestId: `adjust-${Date.now()}` },
+      }),
+      ENV,
+    );
+
+    expect(res.status).toBe(200);
+    const payload = (await res.json()) as { data: { oldBalance: number; newBalance: number; delta: number } };
+    expect(payload.data).toMatchObject({ oldBalance: 2, newBalance: 4, delta: 2 });
+    const rpc = calls.find((call) => call.path.includes("rpc/admin_adjust_user_credits"));
+    expect(rpc).toBeTruthy();
+    expect((rpc!.body as { p_request_id: string | null }).p_request_id).toBeNull();
+  });
+
+  it("forwards a real UUID request id unchanged", async () => {
+    const token = await adminToken();
+    const calls = installFetchMock();
+    const requestId = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+
+    const res = await handleAdmin(
+      adminRequest("/credits/adjust", {
+        method: "POST",
+        token,
+        body: { userId: USER_ID, mode: "add", amount: 2, reason: "goodwill", requestId },
+      }),
+      ENV,
+    );
+
+    expect(res.status).toBe(200);
+    const rpc = calls.find((call) => call.path.includes("rpc/admin_adjust_user_credits"));
+    expect((rpc!.body as { p_request_id: string | null }).p_request_id).toBe(requestId);
+  });
+
+  it("answers 400 invalid_identifier (not 502) when the database rejects a malformed uuid", async () => {
+    const token = await adminToken();
+    installFetchMock();
+
+    const res = await handleAdmin(
+      adminRequest("/credits/adjust", {
+        method: "POST",
+        token,
+        body: { userId: "not-a-uuid", mode: "add", amount: 2, reason: "test" },
+      }),
+      ENV,
+    );
+
+    expect(res.status).toBe(400);
+    const payload = (await res.json()) as { error: { code: string; message: string } };
+    expect(payload.error.code).toBe("invalid_identifier");
+    expect(payload.error.message).toMatch(/22P02/);
+  });
+
   it("resolves a target by email when no id is given", async () => {
     const token = await adminToken();
     const calls = installFetchMock();
@@ -465,12 +554,12 @@ describe("settings + model multiplier validation", () => {
 describe("suggest-multiplier never changes a multiplier on its own", () => {
   it("returns a suggestion and performs no write", async () => {
     const token = await adminToken();
-    const calls: { method: string }[] = [];
+    const calls: { method: string; path: string }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        calls.push({ method: (init?.method ?? "GET").toUpperCase() });
+        calls.push({ method: (init?.method ?? "GET").toUpperCase(), path: url });
         if (url.includes("openrouter.ai") || url.includes("/models")) {
           return new Response(
             JSON.stringify({
@@ -518,8 +607,11 @@ describe("suggest-multiplier never changes a multiplier on its own", () => {
     expect(payload.data.suggestedMultiplier).toBe(1);
     expect(payload.data.priceSource).toBe("openrouter");
     expect(payload.data.note).toMatch(/suggestion/i);
-    // No PATCH/POST to catalog_models: the admin must confirm.
-    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
+    // No PATCH/POST to catalog_models: the admin must confirm. The only write is
+    // the admin audit row, which records the request and changes nothing else.
+    expect(
+      calls.filter((call) => call.method !== "GET" && !call.path.includes("admin_audit_logs")),
+    ).toHaveLength(0);
   });
 
   it("falls back to the existing multiplier when no price list is reachable", async () => {

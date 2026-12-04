@@ -252,7 +252,9 @@ describe("provider creation", () => {
     const response = await handleAdmin(await createRequest(geminiBody), envWithoutMaster);
 
     expect(response.status).toBe(503);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    // Nothing is written for the provider. The only call is the admin audit row
+    // for this rejected request (migration 0011 table).
+    expect(fetchSpy.mock.calls.every(([url]) => String(url).includes("admin_audit_logs"))).toBe(true);
   });
 
   it("rolls back the provider when its keys cannot be stored", async () => {

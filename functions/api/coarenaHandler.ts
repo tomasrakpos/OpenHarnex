@@ -25,15 +25,8 @@ import {
   selectKey,
   type CoarenaEnv,
 } from "./coarenaPool";
-import {
-  apiHeaders,
-  clientIp,
-  jsonError,
-  rateLimit,
-  readJsonBody,
-  rejectedOrigin,
-  type SecurityEnv,
-} from "./security";
+import { apiHeaders, clientIp, jsonError, readJsonBody, rejectedOrigin, type SecurityEnv } from "./security";
+import { enforceRateLimit } from "./_lib/rateLimit";
 
 export type CoarenaProxyEnv = CoarenaEnv & SecurityEnv;
 
@@ -232,12 +225,8 @@ async function callChat(env: CoarenaEnv, body: Json, stream: boolean): Promise<C
 }
 
 async function handleChat(request: Request, env: CoarenaProxyEnv): Promise<Response> {
-  const limit = rateLimit("coarena-chat", clientIp(request), 20, 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many requests. Please wait a moment.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(request, env, "coarena-chat", clientIp(request, env), 20, 60_000, "Too many requests. Please wait a moment.");
+  if (limited) return limited;
 
   const parsed = await readJsonBody(request);
   if (!parsed.ok) {
@@ -264,12 +253,8 @@ async function handleChat(request: Request, env: CoarenaProxyEnv): Promise<Respo
 }
 
 async function handleModels(request: Request, env: CoarenaProxyEnv): Promise<Response> {
-  const limit = rateLimit("coarena-models", clientIp(request), 60, 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many requests.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(request, env, "coarena-models", clientIp(request, env), 60, 60_000, "Too many requests.");
+  if (limited) return limited;
 
   // The list is public, but sending a healthy key keeps it consistent with the
   // account's actual catalogue. Fall back to the curated, verified list when
@@ -313,12 +298,8 @@ async function handleModels(request: Request, env: CoarenaProxyEnv): Promise<Res
 }
 
 async function handleStatus(request: Request, env: CoarenaProxyEnv): Promise<Response> {
-  const limit = rateLimit("coarena-status", clientIp(request), 60, 60_000);
-  if (!limit.ok) {
-    return jsonError(request, env, 429, "Too many requests.", "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
-  }
+  const limited = await enforceRateLimit(request, env, "coarena-status", clientIp(request, env), 60, 60_000, "Too many requests.");
+  if (limited) return limited;
   const headers = apiHeaders(request, env, { "Content-Type": "application/json; charset=utf-8" });
   return new Response(JSON.stringify({ data: poolStatus(env) }), { status: 200, headers });
 }

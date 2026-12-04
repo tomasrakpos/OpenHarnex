@@ -14,6 +14,7 @@ import {
 } from "../functions/api/_lib/skills";
 import { encryptSecret } from "../functions/api/_lib/crypto";
 import { handleServerChat, type ChatEnv } from "../functions/api/_lib/serverChat";
+import { createBillingState, pricingRow } from "./helpers/billing";
 
 describe("injectSkillSystemPrompt — continuity contract", () => {
   const history = [
@@ -84,7 +85,12 @@ afterEach(() => {
 describe("server chat — history + continuity reach the upstream", () => {
   it("sends a system first message with the continuity rules and the full thread", async () => {
     const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
-    let upstreamBody: { messages?: Array<{ role: string; content: unknown }> } | null = null;
+    type UpstreamBody = { messages?: Array<{ role: string; content: unknown }> };
+    let upstreamBody: UpstreamBody | null = null;
+    const billing = createBillingState({
+      balance: 5,
+      pricing: [pricingRow({ providerId: "site-prov-1", modelId: "site-model-1", upstreamId: "gpt-4o-mini" })],
+    });
 
     vi.stubGlobal(
       "fetch",
@@ -133,6 +139,8 @@ describe("server chat — history + continuity reach the upstream", () => {
               { status: 200, headers: { "Content-Type": "application/json" } },
             );
           }
+          const billingResponse = billing.handle(restPath, init);
+          if (billingResponse) return billingResponse;
           if (restPath.startsWith("rpc/user_usage_totals")) {
             return new Response(JSON.stringify([{ input_tokens: 0, output_tokens: 0 }]), {
               status: 200,
@@ -190,7 +198,7 @@ describe("server chat — history + continuity reach the upstream", () => {
         }
 
         if (url === "https://site-upstream.example.com/v1/chat/completions") {
-          upstreamBody = JSON.parse(String(init?.body ?? "{}")) as typeof upstreamBody;
+          upstreamBody = JSON.parse(String(init?.body ?? "{}")) as UpstreamBody;
           return new Response(
             JSON.stringify({
               choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
@@ -226,10 +234,13 @@ describe("server chat — history + continuity reach the upstream", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(upstreamBody?.messages?.[0]?.role).toBe("system");
-    expect(String(upstreamBody?.messages?.[0]?.content)).toContain(CONTINUITY_MARKER);
+    // The body was captured inside the fetch mock, which TypeScript cannot see
+    // as an assignment, so read it back through the declared type.
+    const sent = upstreamBody as UpstreamBody | null;
+    expect(sent?.messages?.[0]?.role).toBe("system");
+    expect(String(sent?.messages?.[0]?.content)).toContain(CONTINUITY_MARKER);
     // Full history survives the whole pipeline, not just the last user message.
-    const contents = (upstreamBody?.messages ?? []).map((m) => String(m.content));
+    const contents = (sent?.messages ?? []).map((m) => String(m.content));
     expect(contents.some((c) => c.includes("name our startup OpenBeni"))).toBe(true);
     expect(contents.some((c) => c.includes("Noted — OpenBeni it is."))).toBe(true);
     expect(contents.some((c) => c.includes("give me a tagline"))).toBe(true);

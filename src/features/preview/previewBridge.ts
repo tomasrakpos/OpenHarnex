@@ -1942,6 +1942,9 @@ export const PREVIEW_STUDIO_BRIDGE_SCRIPT = `<script data-oh-studio-bridge="1">
   }, { passive: true });
 
   window.addEventListener("message", function(e) {
+    // Studio commands are only ever sent by the window that embedded this
+    // preview; popups and sibling frames are ignored.
+    if (e.source !== window.parent) return;
     var data = e.data;
     if (!data || data.__ohStudio !== true) return;
     if (data.type === "set-mode") {
