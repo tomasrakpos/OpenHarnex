@@ -16,26 +16,32 @@ export const ALLOWED_CSS_PROPERTIES = new Set<string>([
   "position", "top", "right", "bottom", "left", "inset", "z-index",
   // typography
   "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align",
-  "text-decoration", "text-decoration-color", "text-underline-offset", "text-transform", "color",
-  "text-shadow", "white-space", "word-break", "text-wrap", "list-style", "vertical-align",
+  "text-decoration", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+  "text-decoration-thickness", "text-underline-offset", "text-transform", "color",
+  "text-shadow", "white-space", "word-break", "word-spacing", "text-wrap", "text-indent",
+  "text-overflow", "overflow-wrap", "list-style", "vertical-align",
+  "writing-mode", "direction", "font-variant-numeric", "font-feature-settings", "font-variation-settings",
   // background
   "background", "background-color", "background-image", "background-position", "background-size",
-  "background-repeat", "background-attachment", "background-clip", "-webkit-background-clip",
-  "-webkit-text-fill-color",
+  "background-repeat", "background-attachment", "background-clip", "background-origin",
+  "background-blend-mode", "-webkit-background-clip", "-webkit-text-fill-color",
   // borders
   "border", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom",
   "border-left", "border-radius", "border-top-left-radius", "border-top-right-radius",
   "border-bottom-right-radius", "border-bottom-left-radius", "outline", "outline-offset",
+  "outline-width", "outline-style", "outline-color",
   // effects
   "box-shadow", "opacity", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode",
   "cursor", "pointer-events", "user-select", "visibility",
   // transform
-  "transform", "transform-origin", "translate", "scale", "rotate",
+  "transform", "transform-origin", "translate", "scale", "rotate", "transform-box",
+  "backface-visibility", "perspective", "perspective-origin",
   // transition
   "transition", "transition-property", "transition-duration", "transition-delay",
   "transition-timing-function",
   // misc
-  "content", "isolation", "accent-color",
+  "content", "isolation", "accent-color", "caret-color", "resize", "place-self",
+  "scroll-behavior", "overscroll-behavior", "text-rendering",
 ]);
 
 const MAX_VALUE_LENGTH = 600;
@@ -113,6 +119,23 @@ export function sanitizeClassList(raw: unknown): string[] {
       out.push(item);
     }
     if (out.length >= 20) break;
+  }
+  return out;
+}
+
+const CSS_VAR_NAME_RE = /^--(?!hs-)[a-z][a-z0-9-]{0,40}$/;
+const CSS_VAR_COUNT_MAX = 40;
+/** Custom CSS variables on a node — --name keys only, engine's own --hs-* names blocked. */
+export function sanitizeCssVars(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const name = key.trim().toLowerCase();
+    if (!CSS_VAR_NAME_RE.test(name)) continue;
+    if (typeof value !== "string" || value.length > 300) continue;
+    if (!sanitizeCssValue(value)) continue;
+    out[name] = value;
+    if (Object.keys(out).length >= CSS_VAR_COUNT_MAX) break;
   }
   return out;
 }

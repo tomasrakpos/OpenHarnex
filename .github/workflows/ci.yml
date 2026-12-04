@@ -39,8 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # Node 22 is the supported runtime (Node 20 is end-of-life and the
-          # installed jsdom requires >= 22).
+          # Node 22 is the supported runtime (Node 20 is end-of-life): the
+          # installed jsdom (31.x) needs require(esm), which is unflagged on
+          # Node >= 22.12 and fails on Node 20. Unit tests studioIcons /
+          # studioGradient run in a jsdom environment.
           node-version: 22
           cache: npm
       - run: npm ci

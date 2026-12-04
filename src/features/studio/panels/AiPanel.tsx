@@ -1,5 +1,6 @@
 import { ArrowUp, Bot, Check, Eye, RotateCcw, Square, X } from "lucide-react";
 import * as React from "react";
+import { GlassButton } from "@/components/ui/glass-button";
 import { applyAiPatch, buildAiContext, extractJson, parseAiPatch, STUDIO_AI_SYSTEM_PROMPT, type AiScope } from "../engine/aiPatch";
 import { getDef } from "../engine/registry";
 import { defaultModelChoice, runStudioCompletion, selectionFromComposerId } from "../ai/client";
@@ -59,7 +60,8 @@ export function AiPanel() {
     setError(null);
     const state = useStudioStore.getState();
     const scope: AiScope = { rootIds: rootIds.filter((id) => state.doc.nodes[id]), allowStructure: structure };
-    const context = buildAiContext(state.doc, scope, bp);
+    const effectiveBp = state.responsiveOverride ? bp : "base";
+    const context = buildAiContext(state.doc, scope, effectiveBp);
     const contextJson = JSON.stringify(context);
     if (contextJson.length > MAX_CONTEXT_CHARS) {
       setError(t("studio.ai.invalid", { reason: "selection is too large — select a smaller element" }));
@@ -171,7 +173,7 @@ export function AiPanel() {
               setInstruction(s);
               void run(s);
             }}
-            className="rounded-full border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-50"
+            className="rounded-full border border-[var(--border)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-50"
           >
             {s}
           </button>
@@ -179,13 +181,13 @@ export function AiPanel() {
       </div>
       <div className="flex items-center gap-2">
         {busy ? (
-          <SmallButton onClick={() => abortRef.current?.abort()}>
+          <GlassButton variant="pill" size="sm" onClick={() => abortRef.current?.abort()}>
             <Square className="size-3" /> {t("studio.ai.stop")}
-          </SmallButton>
+          </GlassButton>
         ) : (
-          <SmallButton tone="primary" disabled={!instruction.trim() || !!draft || !effectiveModel} onClick={() => void run(instruction)}>
+          <GlassButton variant="pill" size="sm" active disabled={!instruction.trim() || !!draft || !effectiveModel} onClick={() => void run(instruction)}>
             <ArrowUp className="size-3.5" /> {t("studio.ai.generate")}
-          </SmallButton>
+          </GlassButton>
         )}
         {busy ? (
           <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--muted-foreground)]">
@@ -247,9 +249,9 @@ export function AiDraftCard({ floating = false }: { floating?: boolean }) {
         </details>
       ) : null}
       <div className="flex flex-wrap gap-1.5">
-        <SmallButton tone="primary" onClick={() => store.acceptAiDraft()}>
+        <GlassButton variant="pill" size="xs" active onClick={() => store.acceptAiDraft()}>
           <Check className="size-3.5" /> {t("studio.ai.accept")}
-        </SmallButton>
+        </GlassButton>
         <SmallButton onClick={() => store.setAiDraft(null)}>
           <X className="size-3.5" /> {t("studio.ai.reject")}
         </SmallButton>

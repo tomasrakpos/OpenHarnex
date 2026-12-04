@@ -6,16 +6,23 @@
 import { canAccept, COMPONENTS, getDef } from "./registry";
 import {
   sanitizeAttributes,
+  sanitizeCssVars,
   sanitizeClassList,
   sanitizeCssProperty,
   sanitizeCssValue,
   sanitizeStylesheet,
 } from "./sanitize";
+import { sanitizeTokenList } from "./tokens";
+import { sanitizeCustomIconList, sanitizeIconColor } from "./iconRegistry";
+import type { CustomIcon, IconStyle } from "./types";
 import {
   BREAKPOINTS,
   STYLE_STATES,
   type Breakpoint,
   type DocumentSettings,
+  type ImportedComponentAsset,
+  type ImportedComponentFile,
+  type ImportedPropDef,
   type NodeAnimation,
   type NodeSpec,
   type NodeStyles,
@@ -290,6 +297,15 @@ function sanitizeProps(raw: unknown): Record<string, unknown> {
         .slice(0, 30)
         .filter((item) => item && typeof item === "object")
         .map((item) => ({ a: String((item as Record<string, unknown>).a ?? "").slice(0, 500), b: String((item as Record<string, unknown>).b ?? "").slice(0, 2000) }));
+    } else if (key === "componentProps" && value && typeof value === "object") {
+      const cleanNested: Record<string, string | number | boolean> = {};
+      for (const [nk, nv] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+        if (!/^[a-zA-Z_][\w]{0,40}$/.test(nk) || nk === "__proto__" || nk === "constructor" || nk === "prototype") continue;
+        if (typeof nv === "string") cleanNested[nk] = nv.slice(0, 4000);
+        else if (typeof nv === "number" && Number.isFinite(nv)) cleanNested[nk] = nv;
+        else if (typeof nv === "boolean") cleanNested[nk] = nv;
+      }
+      out[key] = cleanNested;
     }
   }
   return out;
@@ -321,6 +337,41 @@ export function validateSpec(spec: unknown, path = "root", depth = 0): string[] 
 /** Instantiates a spec into fresh nodes under `parent`. Returns the new root id. */
 const ID_RE = /^[a-zA-Z][\w-]{2,40}$/;
 
+const ICON_STYLE_LIMITS: Record<"size" | "strokeWidth" | "rotate" | "pad" | "radius", [number, number]> = {
+  size: [8, 96],
+  strokeWidth: [0.25, 8],
+  rotate: [-180, 180],
+  pad: [0, 32],
+  radius: [0, 48],
+};
+
+/** Validates a node's icon appearance; undefined when nothing usable remains. */
+export function sanitizeIconStyle(raw: unknown): IconStyle | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: IconStyle = {};
+  const nums: Record<string, number> = {};
+  for (const [key, [min, max]] of Object.entries(ICON_STYLE_LIMITS)) {
+    const value = r[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      nums[key] = Math.min(max, Math.max(min, Math.round(value * 100) / 100));
+    }
+  }
+  if (nums.size !== undefined) out.size = nums.size;
+  if (nums.strokeWidth !== undefined) out.strokeWidth = nums.strokeWidth;
+  if (nums.rotate !== undefined) out.rotate = nums.rotate;
+  if (nums.pad !== undefined) out.pad = nums.pad;
+  if (nums.radius !== undefined) out.radius = nums.radius;
+  for (const key of ["flipH", "flipV"] as const) {
+    if (typeof r[key] === "boolean") out[key] = r[key] as boolean;
+  }
+  const color = sanitizeIconColor(r.color);
+  if (color) out.color = color;
+  const bg = sanitizeIconColor(r.bg);
+  if (bg) out.bg = bg;
+  return Object.keys(out).length ? out : undefined;
+}
+
 function instantiate(nodes: Record<string, StudioNode>, spec: NodeSpec, parent: string, preserveIds = false): string {
   const def = getDef(spec.type);
   const defaults = def ? def.defaults() : { type: spec.type };
@@ -346,6 +397,10 @@ function instantiate(nodes: Record<string, StudioNode>, spec: NodeSpec, parent: 
   if (Object.keys(attrs).length) node.attributes = attrs;
   const classes = sanitizeClassList(spec.classes);
   if (classes.length) node.classes = classes;
+  const cssVars = sanitizeCssVars(spec.cssVars);
+  if (Object.keys(cssVars).length) node.cssVars = cssVars;
+  const iconStyle = sanitizeIconStyle(spec.iconStyle);
+  if (iconStyle) node.iconStyle = iconStyle;
   nodes[id] = node;
   const childSpecs = spec.children ?? (spec.props === undefined && spec.styles === undefined ? defaults.children : undefined) ?? [];
   for (const child of childSpecs) {
@@ -382,6 +437,8 @@ export function toSpec(doc: StudioDocument, id: string): NodeSpec | null {
   if (node.responsiveHidden) spec.responsiveHidden = { ...node.responsiveHidden };
   if (node.attributes) spec.attributes = { ...node.attributes };
   if (node.classes) spec.classes = [...node.classes];
+  if (node.cssVars) spec.cssVars = { ...node.cssVars };
+  if (node.iconStyle) spec.iconStyle = { ...node.iconStyle };
   spec.children = node.children.map((child) => toSpec(doc, child)).filter((c): c is NodeSpec => !!c);
   return spec;
 }
@@ -488,7 +545,7 @@ export function moveNodes(doc: StudioDocument, ids: string[], targetParentId: st
 export function updateNode(
   doc: StudioDocument,
   id: string,
-  patch: Partial<Pick<StudioNode, "name" | "hidden" | "locked" | "responsiveHidden" | "animation" | "attributes" | "classes">>,
+  patch: Partial<Pick<StudioNode, "name" | "hidden" | "locked" | "responsiveHidden" | "animation" | "attributes" | "classes" | "cssVars" | "iconStyle">>,
 ): StudioDocument {
   const node = doc.nodes[id];
   if (!node) return doc;
@@ -500,7 +557,21 @@ export function updateNode(
   if ("animation" in patch) next.animation = patch.animation ? sanitizeAnimation(patch.animation) : undefined;
   if ("attributes" in patch) next.attributes = patch.attributes ? sanitizeAttributes(patch.attributes) : undefined;
   if ("classes" in patch) next.classes = patch.classes ? sanitizeClassList(patch.classes) : undefined;
+  if ("cssVars" in patch) {
+    const vars = patch.cssVars ? sanitizeCssVars(patch.cssVars) : undefined;
+    next.cssVars = vars && Object.keys(vars).length ? vars : undefined;
+  }
+  if ("iconStyle" in patch) {
+    const style = sanitizeIconStyle(patch.iconStyle);
+    next.iconStyle = style;
+  }
   return touch(doc, { ...doc.nodes, [id]: next });
+}
+
+/** Sets (or clears with null) a node's icon appearance. */
+export function setIconStyle(doc: StudioDocument, id: string, style: IconStyle | null): StudioDocument {
+  if (!doc.nodes[id]) return doc;
+  return updateNode(doc, id, { iconStyle: style ?? undefined });
 }
 
 export function setProps(doc: StudioDocument, id: string, props: Record<string, unknown>): StudioDocument {
@@ -529,17 +600,28 @@ export function setStyles(
     if (!node) continue;
     const styles: NodeStyles = structuredClone(node.styles);
     const target: StyleDecl = { ...(styles[bp]?.[state] ?? {}) };
+    // Only count properties that actually change, so no-op writes (same value,
+    // or removing something absent) return the identical document and the
+    // store's commit() short-circuits instead of churning history/renders.
+    let nodeChanged = false;
     for (const [rawProp, rawValue] of Object.entries(decl)) {
       const prop = sanitizeCssProperty(rawProp);
       if (!prop) continue;
       if (rawValue === null || rawValue === "") {
-        delete target[prop];
+        if (target[prop] !== undefined) {
+          delete target[prop];
+          nodeChanged = true;
+        }
       } else {
         const value = sanitizeCssValue(rawValue);
         if (value === null) continue;
-        target[prop] = value;
+        if (target[prop] !== value) {
+          target[prop] = value;
+          nodeChanged = true;
+        }
       }
     }
+    if (!nodeChanged) continue;
     styles[bp] = { ...(styles[bp] ?? {}), [state]: target };
     nodes[id] = { ...node, styles: cleanStyles(styles) };
     changed = true;
@@ -551,6 +633,28 @@ export function replaceStyles(doc: StudioDocument, id: string, styles: NodeStyle
   const node = doc.nodes[id];
   if (!node) return doc;
   return touch(doc, { ...doc.nodes, [id]: { ...node, styles: cleanStyles(sanitizeStyles(styles)) } });
+}
+
+/**
+ * "Reset styles" quick action: restores the selected nodes to their component
+ * definitions' default styles (including the responsive defaults baked in at
+ * insert time), discarding user edits. Nodes without a registered def are
+ * skipped; the document is returned unchanged when nothing differs.
+ */
+export function resetToDefaultStyles(doc: StudioDocument, ids: string[]): StudioDocument {
+  const nodes = { ...doc.nodes };
+  let changed = false;
+  for (const id of ids) {
+    const node = nodes[id];
+    if (!node) continue;
+    const def = getDef(node.type);
+    if (!def) continue;
+    const styles = cleanStyles(sanitizeStyles(def.defaults().styles ?? {}));
+    if (JSON.stringify(styles) === JSON.stringify(node.styles)) continue;
+    nodes[id] = { ...node, styles };
+    changed = true;
+  }
+  return changed ? touch(doc, nodes) : doc;
 }
 
 export function updateSettings(doc: StudioDocument, patch: Partial<DocumentSettings>): StudioDocument {
@@ -568,6 +672,96 @@ export function updateSettings(doc: StudioDocument, patch: Partial<DocumentSetti
 export function renameDocument(doc: StudioDocument, name: string): StudioDocument {
   const clean = name.trim().slice(0, 80);
   return clean ? { ...doc, name: clean, updatedAt: Date.now() } : doc;
+}
+
+function sanitizeImportedAsset(raw: unknown): ImportedComponentAsset | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<ImportedComponentAsset>;
+  if (typeof r.id !== "string" || !/^[\w.:/-]{1,120}$/.test(r.id)) return null;
+  if (typeof r.name !== "string" || !r.name.trim()) return null;
+  if (!Array.isArray(r.files) || r.files.length === 0) return null;
+  const files: ImportedComponentFile[] = r.files
+    .filter((f): f is ImportedComponentFile => !!f && typeof f === "object" && typeof f.path === "string" && typeof f.content === "string")
+    .slice(0, 24)
+    .map((f) => ({
+      path: f.path.replace(/^\/+/, "").slice(0, 200),
+      content: f.content.slice(0, 150_000),
+      role: f.role === "demo" || f.role === "style" || f.role === "util" ? f.role : "component",
+    }));
+  if (!files.length) return null;
+  const propSchema: ImportedPropDef[] = Array.isArray(r.propSchema)
+    ? r.propSchema
+        .filter((p): p is ImportedPropDef => !!p && typeof p === "object" && typeof p.key === "string" && typeof p.label === "string")
+        .slice(0, 40)
+        .map((p) => ({
+          key: p.key.slice(0, 64),
+          label: p.label.slice(0, 80),
+          type:
+            p.type === "number" ||
+            p.type === "boolean" ||
+            p.type === "color" ||
+            p.type === "select" ||
+            p.type === "textarea" ||
+            p.type === "url"
+              ? p.type
+              : "string",
+          ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
+          ...(Array.isArray(p.options)
+            ? { options: p.options.filter((o): o is string => typeof o === "string").slice(0, 24) }
+            : {}),
+          ...(typeof p.description === "string" ? { description: p.description.slice(0, 200) } : {}),
+        }))
+    : [];
+  const dependencies: Record<string, string> = {};
+  if (r.dependencies && typeof r.dependencies === "object") {
+    for (const [k, v] of Object.entries(r.dependencies).slice(0, 60)) {
+      if (typeof v === "string" && k.length <= 100) dependencies[k] = v.slice(0, 40);
+    }
+  }
+  const cssVars: Record<string, string> = {};
+  if (r.cssVars && typeof r.cssVars === "object") {
+    for (const [k, v] of Object.entries(r.cssVars).slice(0, 80)) {
+      const cleanVal = sanitizeCssValue(v);
+      if (cleanVal && /^--?[\w-]{1,64}$/.test(k)) cssVars[k] = cleanVal;
+    }
+  }
+  return {
+    id: r.id,
+    source:
+      r.source === "harnex-native" || r.source === "shadcn-url" || r.source === "svgl" || r.source === "manual"
+        ? r.source
+        : "manual",
+    ref: typeof r.ref === "string" ? r.ref.slice(0, 200) : r.id,
+    name: r.name.trim().slice(0, 80),
+    ...(typeof r.description === "string" ? { description: r.description.slice(0, 500) } : {}),
+    ...(typeof r.author === "string" ? { author: r.author.slice(0, 80) } : {}),
+    ...(typeof r.category === "string" ? { category: r.category.slice(0, 60) } : {}),
+    ...(typeof r.url === "string" ? { url: r.url.slice(0, 300) } : {}),
+    ...(typeof r.license === "string" ? { license: r.license.slice(0, 120) } : {}),
+    files,
+    entryPath: typeof r.entryPath === "string" && r.entryPath ? r.entryPath.slice(0, 200) : files[0]!.path,
+    ...(typeof r.demoPath === "string" ? { demoPath: r.demoPath.slice(0, 200) } : {}),
+    dependencies,
+    registryDependencies: Array.isArray(r.registryDependencies)
+      ? r.registryDependencies.filter((d): d is string => typeof d === "string").slice(0, 30)
+      : [],
+    ...(Object.keys(cssVars).length ? { cssVars } : {}),
+    ...(typeof r.customCss === "string" ? { customCss: sanitizeStylesheet(r.customCss) } : {}),
+    propSchema,
+    ...(Array.isArray(r.variants) ? { variants: r.variants.filter((v): v is string => typeof v === "string").slice(0, 20) } : {}),
+    installedAt: typeof r.installedAt === "number" ? r.installedAt : Date.now(),
+  };
+}
+
+export function removeExternalComponent(doc: StudioDocument, assetId: string): StudioDocument {
+  if (!doc.externalComponents?.[assetId]) return doc;
+  const next = { ...doc.externalComponents };
+  delete next[assetId];
+  return {
+    ...doc,
+    externalComponents: Object.keys(next).length ? next : undefined,
+    updatedAt: Date.now(),
+  };
 }
 
 /** Wraps nodes (same parent) in a new container. Returns the wrapper id. */
@@ -622,6 +816,8 @@ export function parseDocument(json: string | unknown): StudioDocument {
       responsiveHidden: n.responsiveHidden,
       attributes: n.attributes,
       classes: n.classes,
+      cssVars: n.cssVars,
+      iconStyle: n.iconStyle,
       children: Array.isArray(n.children)
         ? n.children
             .map((c) => (typeof c === "string" ? toNodeSpec(c, depth + 1) : null))
@@ -663,6 +859,22 @@ export function parseDocument(json: string | unknown): StudioDocument {
     doc = applyFlags(result.doc, result.id, spec);
   }
   if (r.settings && typeof r.settings === "object") doc = updateSettings(doc, r.settings);
+  if (r.externalComponents && typeof r.externalComponents === "object") {
+    const ext: Record<string, ImportedComponentAsset> = {};
+    for (const [k, v] of Object.entries(r.externalComponents).slice(0, 100)) {
+      const clean = sanitizeImportedAsset(v);
+      if (clean && clean.id === k) ext[k] = clean;
+    }
+    if (Object.keys(ext).length) doc = { ...doc, externalComponents: ext };
+  }
+  if (Array.isArray(r.tokens)) {
+    const tokens = sanitizeTokenList(r.tokens);
+    if (tokens.length) doc = { ...doc, tokens };
+  }
+  if (Array.isArray(r.customIcons)) {
+    const customIcons: CustomIcon[] = sanitizeCustomIconList(r.customIcons);
+    if (customIcons.length) doc = { ...doc, customIcons };
+  }
   doc.createdAt = typeof r.createdAt === "number" ? r.createdAt : doc.createdAt;
   return doc;
 }

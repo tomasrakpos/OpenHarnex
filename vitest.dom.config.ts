@@ -1,6 +1,7 @@
-// DOM smoke tests (jsdom). Kept out of the default `vitest run` because they
-// need a browser-like environment and the installed jsdom requires Node >= 22.
-// Run with: npm run test:dom   (on Node 22+, which is what CI uses)
+// DOM smoke tests (jsdom). Kept out of the default `vitest run` on purpose:
+// they mount full workspaces in jsdom, which is heavier than the unit suite
+// and has its own config. (jsdom 31 requires Node >= 22 — CI runs Node 22.)
+// Run with: npm run test:dom   (on Node 22+)
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 

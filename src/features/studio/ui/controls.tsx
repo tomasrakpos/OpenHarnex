@@ -1,24 +1,33 @@
-// Small, dense inspector controls built on the OpenHarnex tokens.
+// Small, dense inspector controls built on the OpenHarnex tokens + smooth motion.
 
+import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { StudioColorStudio, type ColorTokenSwatch } from "@/features/preview/StudioColorStudio";
 import { cn } from "@/lib/utils";
+import { matchesQuery, usePropSearch } from "./propSearch";
 
 export const inputCls =
-  "h-7 w-full min-w-0 rounded-[8px] border border-[var(--border)] bg-[var(--surface-1)] px-2 text-[12px] text-foreground outline-none transition-colors placeholder:text-[var(--faint)] hover:border-[var(--border-strong)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]/30";
+  "h-7 w-full min-w-0 rounded-[9px] border border-[var(--border)] bg-[var(--surface-1)] px-2 text-[12px] text-foreground outline-none transition-colors placeholder:text-[var(--faint)] hover:border-[var(--border-strong)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]/30";
 
 export function Section({
   title,
   children,
   defaultOpen = true,
   right,
+  keywords,
 }: {
   title: string;
   children: React.ReactNode;
   defaultOpen?: boolean;
   right?: React.ReactNode;
+  /** Extra terms the property-search matches against for this section. */
+  keywords?: readonly string[];
 }) {
   const storageKey = `openharnex.studio.section.${title}`;
+  const { query } = usePropSearch();
+  const searching = query.trim() !== "";
   const [open, setOpen] = React.useState(() => {
     try {
       const v = localStorage.getItem(storageKey);
@@ -27,6 +36,10 @@ export function Section({
       return defaultOpen;
     }
   });
+  // While searching, sections whose title/keywords do not match hide entirely
+  // and matching sections force open; rows inside filter themselves.
+  if (searching && !matchesQuery(query, title, keywords)) return null;
+  const effectiveOpen = searching || open;
   const toggle = () => {
     setOpen((o) => {
       try {
@@ -38,20 +51,33 @@ export function Section({
     });
   };
   return (
-    <section className="border-b border-[var(--border)] last:border-b-0">
+    <section className="mx-2 my-2 overflow-hidden rounded-2xl border border-foreground/[0.08] bg-[var(--surface-1)]/88 shadow-xs">
       <div className="flex items-center">
         <button
           type="button"
           onClick={toggle}
-          aria-expanded={open}
-          className="flex h-9 flex-1 items-center gap-1.5 px-3 text-left text-[12px] font-semibold text-foreground"
+          aria-expanded={effectiveOpen}
+          className="flex h-9 flex-1 items-center gap-1.5 px-3 text-left text-[12px] font-semibold text-foreground transition-colors hover:bg-[var(--surface-2)]/40"
         >
-          <ChevronDown className={cn("size-3.5 text-[var(--muted-foreground)] transition-transform", !open && "-rotate-90")} />
+          <ChevronDown className={cn("size-3.5 text-[var(--muted-foreground)] transition-transform duration-200", !effectiveOpen && "-rotate-90 rtl:rotate-90")} />
           {title}
         </button>
         {right ? <div className="pr-2">{right}</div> : null}
       </div>
-      {open ? <div className="space-y-2 px-3 pb-3">{children}</div> : null}
+      <AnimatePresence initial={false}>
+        {effectiveOpen ? (
+          <motion.div
+            key="body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="space-y-2 border-t border-[var(--border)]/60 px-3 py-2.5">{children}</div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </section>
   );
 }
@@ -79,12 +105,17 @@ export function Row({
   children,
   source,
   className,
+  keywords,
 }: {
   label: string;
   children: React.ReactNode;
   source?: React.ReactNode;
   className?: string;
+  /** Extra terms the property-search matches against (e.g. synonyms). */
+  keywords?: readonly string[];
 }) {
+  const { query } = usePropSearch();
+  if (!matchesQuery(query, label, keywords)) return null;
   return (
     <div className={cn("grid grid-cols-[84px_minmax(0,1fr)] items-center gap-2", className)}>
       <div className="flex min-w-0 items-center gap-1.5">
@@ -208,59 +239,108 @@ export function ToggleGroup<T extends string>({
   onChange: (value: T | "") => void;
   ariaLabel: string;
 }) {
+  // Radix selects a trigger on mousedown (and on Enter/Space keydown), and
+  // React flushes that update before the browser fires the follow-up click —
+  // so inside `click` the `value` prop already reflects the fresh selection.
+  // Comparing against it there made every select-then-click look like
+  // "clicking the active option" and immediately toggled the selection back
+  // off (the control appeared dead). Remember whether the pressed option was
+  // active *at press time*; the click handler only clears in that case, which
+  // keeps the "click the active option to unset" behaviour working.
+  const pressedRef = React.useRef<{ option: T; wasActive: boolean } | null>(null);
+  const markPress = (option: T) => {
+    pressedRef.current = { option, wasActive: value === option };
+  };
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className="flex w-full gap-0.5 rounded-[9px] bg-[var(--surface-2)] p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          title={o.label}
-          onClick={() => onChange(value === o.value ? "" : o.value)}
-          className={cn(
-            "flex h-6 min-w-0 flex-1 items-center justify-center rounded-[7px] text-[11px] transition-colors",
-            value === o.value
-              ? "bg-[var(--surface-1)] text-foreground shadow-sm"
-              : "text-[var(--muted-foreground)] hover:text-foreground",
-          )}
-        >
-          {o.icon ?? <span className="truncate px-1">{o.label}</span>}
-        </button>
-      ))}
-    </div>
+    <Tabs
+      value={value || "__none__"}
+      onValueChange={(next) => {
+        if (next === "__none__") return;
+        // Radix dedupes same-value changes, so this only fires for fresh
+        // selections; the guard keeps toggle-off semantics if that ever ends.
+        onChange(next === value ? "" : (next as T));
+      }}
+      className="w-full"
+    >
+      <TabsList
+        aria-label={ariaLabel}
+        className="w-full [&_[role=tab]]:min-h-6 [&_[role=tab]]:flex-1 [&_[role=tab]]:px-1.5 [&_[role=tab]]:py-0.5 [&_[role=tab]]:text-[11px]"
+      >
+        {options.map((o) => (
+          <TabsTrigger
+            key={o.value}
+            value={o.value}
+            title={o.label}
+            onMouseDown={() => markPress(o.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") markPress(o.value);
+            }}
+            onClick={() => {
+              const press = pressedRef.current;
+              pressedRef.current = null;
+              if (press && press.option === o.value && press.wasActive && value !== "") onChange("");
+            }}
+          >
+            {o.icon ?? <span className="truncate">{o.label}</span>}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 
-const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+export function ColorInput({ value, onCommit, ariaLabel, tokenColors, resolvedSwatch }: { value: string; onCommit: (value: string) => void; ariaLabel: string; tokenColors?: ColorTokenSwatch[]; resolvedSwatch?: string }) {
+  const [open, setOpen] = React.useState(false);
+  const initialRef = React.useRef(value);
+  React.useEffect(() => {
+    if (open) initialRef.current = value;
+  }, [open, value]);
 
-function toHex6(value: string): string {
-  if (!HEX_RE.test(value)) return "#000000";
-  if (value.length === 4) return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`;
-  return value.slice(0, 7);
-}
-
-export function ColorInput({ value, onCommit, ariaLabel }: { value: string; onCommit: (value: string) => void; ariaLabel: string }) {
   return (
-    <div className="flex w-full min-w-0 items-center gap-1">
-      <label
-        className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border border-[var(--border)]"
-        style={{
-          background: value
-            ? value
-            : "repeating-conic-gradient(var(--surface-3) 0% 25%, var(--surface-1) 0% 50%) 50% / 8px 8px",
-        }}
-        title={ariaLabel}
-      >
-        <input
-          type="color"
+    <div className="w-full min-w-0 space-y-1.5">
+      <div className="flex w-full min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
           aria-label={ariaLabel}
-          className="absolute inset-0 cursor-pointer opacity-0"
-          value={toHex6(value)}
-          onChange={(e) => onCommit(e.target.value)}
+          title={ariaLabel}
+          className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--border-strong)] shadow-xs transition-transform hover:scale-105"
+          style={{
+            background: resolvedSwatch || value
+              ? resolvedSwatch || value
+              : "repeating-conic-gradient(var(--surface-3) 0% 25%, var(--surface-1) 0% 50%) 50% / 8px 8px",
+          }}
         />
-      </label>
-      <TextInput value={value} onCommit={onCommit} placeholder="#000000 / rgba()" ariaLabel={ariaLabel} />
+        <TextInput value={value} onCommit={onCommit} placeholder="#000000 / rgb() / hsl() / var()" ariaLabel={ariaLabel} />
+      </div>
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            key="color-studio"
+            initial={{ opacity: 0, height: 0, scale: 0.98 }}
+            animate={{ opacity: 1, height: "auto", scale: 1 }}
+            exit={{ opacity: 0, height: 0, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden rounded-2xl border border-foreground/[0.08] bg-card/95 shadow-lg"
+          >
+            <StudioColorStudio
+              title={ariaLabel}
+              value={value || "#5a45f2"}
+              tokenColors={tokenColors}
+              allowTransparent
+              onChange={(cssColor) => onCommit(cssColor)}
+              onConfirm={(cssColor) => {
+                onCommit(cssColor);
+                setOpen(false);
+              }}
+              onCancel={() => {
+                onCommit(initialRef.current);
+                setOpen(false);
+              }}
+            />
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 }
@@ -326,14 +406,14 @@ export function SmallButton({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-[8px] px-2 text-[12px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
+        "inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
         tone === "primary"
-          ? "bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90"
+          ? "bg-[var(--primary)] text-[var(--primary-foreground)] hover:brightness-110"
           : tone === "danger"
             ? "text-[var(--destructive)] hover:bg-[var(--destructive-soft)]"
             : active
               ? "bg-[var(--primary-soft)] text-[var(--primary)]"
-              : "text-[var(--muted-foreground)] hover:bg-[var(--surface-2)] hover:text-foreground",
+              : "border border-[var(--border)] bg-[var(--surface-1)] text-[var(--muted-foreground)] hover:bg-[var(--hx-hover)] hover:text-foreground",
         className,
       )}
     >

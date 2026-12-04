@@ -76,6 +76,11 @@ describe("MessageItem live status (two-stage)", () => {
     expect(slotNode?.dataset.statusPhase).toBe("thinking");
     expect(statusText()).toBe("در حال فکر کردن…");
     expect(host.querySelector('[role="status"] .status-pulse-dot.is-thinking')).toBeTruthy();
+    // Keep the flex wrapper LTR/left-aligned so Persian status text stays on
+    // the left next to the pulse dot instead of jumping to the right edge.
+    const statusFlex = host.querySelector<HTMLElement>("[data-status-text]");
+    expect(statusFlex?.getAttribute("dir")).toBe("ltr");
+    expect(statusFlex?.firstElementChild?.getAttribute("dir")).toBe("auto");
     // Placement: its own row directly UNDER the model-name header row — not
     // inline next to the model name / id badge.
     const header = slotNode!.previousElementSibling as HTMLElement | null;

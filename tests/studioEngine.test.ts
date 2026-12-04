@@ -6,21 +6,24 @@ import {
   insertSpec,
   moveNodes,
   parseDocument,
+  removeExternalComponent,
   removeNodes,
   resolveDecl,
   serializeDocument,
   setProps,
   setStyles,
   styleSource,
+  toSpec,
   updateNode,
   updateSettings,
   withDefaults,
   wrapNodes,
 } from "../src/features/studio/engine/document";
 import { applyAiPatch, extractJson, parseAiPatch } from "../src/features/studio/engine/aiPatch";
+import { applyStudioStyles } from "../src/features/studio/state/store";
 import { canAccept, COMPONENTS, TEMPLATES } from "../src/features/studio/engine/registry";
 import { exportComponent, exportSite, generateNodeCss } from "../src/features/studio/engine/render";
-import { parseDeclarations, sanitizeCssValue, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
+import { escapeOnlySanitizer, parseDeclarations, sanitizeCssValue, sanitizeCssVars, sanitizeHref, sanitizeStylesheet } from "../src/features/studio/engine/sanitize";
 import type { StudioDocument } from "../src/features/studio/engine/types";
 
 const escape = (html: string) => html.replace(/</g, "&lt;");
@@ -287,5 +290,120 @@ describe("studio sanitizers", () => {
     const parsed = parseDeclarations("color: red; behavior: url(x); padding: 4px 8px; bad");
     expect(parsed.styles).toEqual({ color: "red", padding: "4px 8px" });
     expect(parsed.rejected).toHaveLength(2);
+  });
+
+  it("syncs mobile/tablet edits across desktop and tablet by default without reverting", () => {
+    const { doc, button } = docWithSection();
+    // Simulate an existing mobile override + base color
+    let next = setStyles(doc, [button], "base", "default", { color: "#111111", "font-size": "15px" });
+    next = setStyles(next, [button], "mobile", "default", { color: "#222222" });
+
+    // Editing in mobile mode with responsiveOverride=false persists to base/tablet/mobile
+    next = applyStudioStyles(next, [button], "mobile", "default", { color: "#ea580c", "border-radius": "20px" }, false);
+    const node = next.nodes[button]!;
+    expect(resolveDecl(node, "mobile", "default").color).toBe("#ea580c");
+    expect(resolveDecl(node, "tablet", "default").color).toBe("#ea580c");
+    expect(resolveDecl(node, "base", "default").color).toBe("#ea580c");
+    expect(resolveDecl(node, "base", "default")["border-radius"]).toBe("20px");
+
+    // Opting into responsiveOverride=true isolates edits to mobile only
+    next = applyStudioStyles(next, [button], "mobile", "default", { "font-size": "13px" }, true);
+    const updated = next.nodes[button]!;
+    expect(resolveDecl(updated, "mobile", "default")["font-size"]).toBe("13px");
+    expect(resolveDecl(updated, "tablet", "default")["font-size"]).toBe("15px");
+    expect(resolveDecl(updated, "base", "default")["font-size"]).toBe("15px");
+  });
+});
+
+describe("studio advanced node fields (cssVars / attributes)", () => {
+  it("sanitizes custom CSS variables and blocks engine internals", () => {
+    expect(sanitizeCssVars({ "--brand": "#5a45f2", "--shadow-x": "2px", "--hs-x": "no", "brand": "no", "--1bad": "x", "--ok;": "x" })).toEqual({
+      "--brand": "#5a45f2",
+      "--shadow-x": "2px",
+    });
+    expect(sanitizeCssVars({ "--evil": "red; } body { display:none" })).toEqual({});
+    expect(sanitizeCssVars(null)).toEqual({});
+  });
+
+  it("emits node cssVars in generated CSS and round-trips through toSpec", () => {
+    const { doc, heading } = docWithSection();
+    const patched = updateNode(doc, heading, { cssVars: { "--brand": "#5a45f2" }, attributes: { "data-testid": "hero-title" } });
+    expect(patched.nodes[heading]!.cssVars).toEqual({ "--brand": "#5a45f2" });
+    const cls = `.hs-${heading}`;
+    const css = generateNodeCss(patched, { mode: "export" });
+    expect(css).toContain(`${cls} { --brand: #5a45f2; }`);
+    const spec = toSpec(patched, heading);
+    expect(spec?.cssVars).toEqual({ "--brand": "#5a45f2" });
+    expect(spec?.attributes).toEqual({ "data-testid": "hero-title" });
+    // invalid names never persist
+    const cleared = updateNode(patched, heading, { cssVars: { "--hs-no": "x" } });
+    expect(cleared.nodes[heading]!.cssVars).toBeUndefined();
+    const { html } = exportComponent(patched, heading, escapeOnlySanitizer);
+    expect(html).toContain("data-testid");
+  });
+});
+
+describe("legacy document compatibility (post 21st.dev removal)", () => {
+  it("loads previously saved documents: assets persist, retired node types drop gracefully", () => {
+    const legacy = {
+      version: 1,
+      id: "doc-legacy",
+      name: "Legacy Project",
+      rootId: "root1",
+      nodes: {
+        root1: { id: "root1", type: "page", name: "Page", parent: null, children: ["sec1", "old21"], props: {}, styles: {} },
+        sec1: { id: "sec1", type: "section", name: "Section", parent: "root1", children: ["txt1"], props: {}, styles: {} },
+        txt1: { id: "txt1", type: "text", name: "Text", parent: "sec1", children: [], props: { text: "Still here" }, styles: {} },
+        old21: {
+          id: "old21",
+          type: "component-21st",
+          name: "Old Widget",
+          parent: "root1",
+          children: [],
+          props: { assetId: "asset1", variantName: "glass", themeMode: "dark", componentProps: { title: "Persisted Title" } },
+          styles: { base: { default: {} } },
+        },
+      },
+      settings: { title: "Legacy", tabletMax: 834, mobileMax: 430, customCss: "", customJs: "", bodyBackground: "#ffffff", fontFamily: "Inter" },
+      externalComponents: {
+        asset1: {
+          id: "asset1",
+          source: "21st.dev", // legacy source value — must normalize, not crash
+          ref: "demo/glow-card",
+          name: "GlowCard",
+          author: "demo",
+          license: "MIT",
+          files: [{ path: "components/ui/glow-card.tsx", content: "export default function GlowCard() { return null; }", role: "component" }],
+          entryPath: "components/ui/glow-card.tsx",
+          dependencies: { "framer-motion": "^11" },
+          registryDependencies: [],
+          propSchema: [{ key: "title", label: "Title", type: "string", defaultValue: "Hi" }],
+          variants: ["glass"],
+          installedAt: 1700000000000,
+        },
+      },
+      createdAt: 1690000000000,
+      updatedAt: 1700000000000,
+    };
+
+    const doc = parseDocument(legacy);
+    expect(checkIntegrity(doc)).toEqual([]);
+    // Retired node type is dropped gracefully; the rest of the document survives.
+    expect(doc.nodes["old21"]).toBeUndefined();
+    expect(doc.nodes["root1"]!.children).toEqual(["sec1"]);
+    expect(doc.nodes["txt1"]!.props.text).toBe("Still here");
+    // Legacy imported asset survives for display/removal; source normalizes.
+    const asset = doc.externalComponents?.["asset1"];
+    expect(asset?.name).toBe("GlowCard");
+    expect(asset?.source).toBe("manual");
+    expect(asset?.files).toHaveLength(1);
+    // The asset can still be removed from the project.
+    const removed = removeExternalComponent(doc, "asset1");
+    expect(removed.externalComponents?.["asset1"]).toBeUndefined();
+
+    // Stable round-trip after migration.
+    const again = parseDocument(JSON.parse(serializeDocument(doc)));
+    expect(checkIntegrity(again)).toEqual([]);
+    expect(Object.keys(again.nodes).sort()).toEqual(Object.keys(doc.nodes).sort());
   });
 });

@@ -1,11 +1,12 @@
 // Binds inspector controls to the selected nodes at the active breakpoint/state.
 
 import * as React from "react";
-import { resolveDecl, setStyles, styleSource } from "../engine/document";
+import { resolveDecl, styleSource } from "../engine/document";
 import type { Breakpoint, StudioNode, StyleState } from "../engine/types";
 import { useStudioT } from "../i18n";
-import { useStudioStore } from "../state/store";
+import { applyStudioStyles, useStudioStore } from "../state/store";
 import { ColorInput, Row, SelectInput, SourceDot, TextInput, ToggleGroup, type SourceKind } from "../ui/controls";
+import type { ColorTokenSwatch } from "@/features/preview/StudioColorStudio";
 
 export interface StyleCtxValue {
   ids: string[];
@@ -29,9 +30,11 @@ export function useStyle(prop: string): {
   set: (value: string | null) => void;
 } {
   const { ids, node, bp, state } = useStyleCtx();
+  const responsiveOverride = useStudioStore((s) => s.responsiveOverride);
   const t = useStudioT();
   const value = resolveDecl(node, bp, state)[prop] ?? "";
-  const src = styleSource(node, bp, state, prop);
+  const effectiveBp = responsiveOverride ? bp : "base";
+  const src = styleSource(node, effectiveBp, state, prop);
   const sourceTitle =
     src.kind === "set"
       ? t("studio.src.set")
@@ -42,9 +45,11 @@ export function useStyle(prop: string): {
         : t("studio.src.unset");
   const set = React.useCallback(
     (next: string | null) => {
-      useStudioStore
-        .getState()
-        .commit((d) => setStyles(d, ids, bp, state, { [prop]: next }), { coalesce: `${ids.join(",")}|${bp}|${state}|${prop}` });
+      const store = useStudioStore.getState();
+      const targetBp = store.responsiveOverride ? bp : "base";
+      store.commit((d) => applyStudioStyles(d, ids, bp, state, { [prop]: next }, store.responsiveOverride), {
+        coalesce: `${ids.join(",")}|${targetBp}|${state}|${prop}`,
+      });
     },
     [ids, bp, state, prop],
   );
@@ -55,9 +60,12 @@ export function useSetStyles(): (decl: Record<string, string | null>, coalesce?:
   const { ids, bp, state } = useStyleCtx();
   return React.useCallback(
     (decl, coalesce) => {
-      useStudioStore
-        .getState()
-        .commit((d) => setStyles(d, ids, bp, state, decl), coalesce ? { coalesce: `${ids.join(",")}|${bp}|${state}|${coalesce}` } : undefined);
+      const store = useStudioStore.getState();
+      const targetBp = store.responsiveOverride ? bp : "base";
+      store.commit(
+        (d) => applyStudioStyles(d, ids, bp, state, decl, store.responsiveOverride),
+        coalesce ? { coalesce: `${ids.join(",")}|${targetBp}|${state}|${coalesce}` } : undefined,
+      );
     },
     [ids, bp, state],
   );
@@ -68,29 +76,47 @@ function Dot({ prop }: { prop: string }) {
   return <SourceDot kind={source} title={sourceTitle} onReset={() => set(null)} />;
 }
 
-export function StyleText({ prop, label, placeholder, numeric = true }: { prop: string; label: string; placeholder?: string; numeric?: boolean }) {
+export function StyleText({ prop, label, placeholder, numeric = true, keywords }: { prop: string; label: string; placeholder?: string; numeric?: boolean; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <TextInput value={value} onCommit={(v) => set(v || null)} placeholder={placeholder ?? "auto"} numeric={numeric} ariaLabel={label} />
     </Row>
   );
 }
 
-export function StyleSelect({ prop, label, options }: { prop: string; label: string; options: { value: string; label: string }[] }) {
+export function StyleSelect({ prop, label, options, keywords }: { prop: string; label: string; options: { value: string; label: string }[]; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <SelectInput value={value} onChange={(v) => set(v || null)} options={[{ value: "", label: "—" }, ...options]} ariaLabel={label} />
     </Row>
   );
 }
 
-export function StyleColor({ prop, label }: { prop: string; label: string }) {
+export function StyleColor({ prop, label, keywords }: { prop: string; label: string; keywords?: readonly string[] }) {
   const { value, set } = useStyle(prop);
+  const tokens = useStudioStore((s) => s.doc.tokens);
+  // A var(--hs-tok-*) value shows the token's literal color in the swatch.
+  const resolved = React.useMemo(() => {
+    const match = value.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+    if (!match) return value;
+    const token = (tokens ?? []).find((t) => t.varName === match[1]);
+    return token?.value ?? value;
+  }, [value, tokens]);
+  const tokenColors = React.useMemo<ColorTokenSwatch[]>(
+    () => (tokens ?? []).filter((t) => t.kind === "color").map((t) => ({ name: t.name, value: t.value })),
+    [tokens],
+  );
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
-      <ColorInput value={value} onCommit={(v) => set(v || null)} ariaLabel={label} />
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
+      <ColorInput
+        value={value}
+        resolvedSwatch={resolved}
+        tokenColors={tokenColors}
+        onCommit={(v) => set(v || null)}
+        ariaLabel={label}
+      />
     </Row>
   );
 }
@@ -99,14 +125,16 @@ export function StyleToggle({
   prop,
   label,
   options,
+  keywords,
 }: {
   prop: string;
   label: string;
   options: { value: string; label: string; icon?: React.ReactNode }[];
+  keywords?: readonly string[];
 }) {
   const { value, set } = useStyle(prop);
   return (
-    <Row label={label} source={<Dot prop={prop} />}>
+    <Row label={label} source={<Dot prop={prop} />} keywords={keywords}>
       <ToggleGroup value={value} options={options} onChange={(v) => set(v || null)} ariaLabel={label} />
     </Row>
   );
@@ -129,6 +157,7 @@ export function BoxSides({ base, label }: { base: "padding" | "margin"; label: s
     <div className="space-y-1">
       <Row
         label={label}
+        keywords={[base === "padding" ? "padding" : "margin", "spacing", "box model"]}
         source={
           <SourceDot
             kind={anySet ? "set" : anyInherited ? "inherited" : "unset"}
