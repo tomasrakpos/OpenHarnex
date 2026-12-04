@@ -3,6 +3,7 @@
 // set loading, VNode rendering with fallbacks, SVG sanitization, custom icon
 // persistence, iconStyle validation/emission and picker prefs.
 import { describe, expect, it } from "vitest";
+import type { CustomIcon } from "../src/features/studio/engine/types";
 import {
   CATEGORIES,
   ICON_INDEX,
@@ -156,7 +157,7 @@ describe("SVG sanitization", () => {
   });
 
   it("rejects dangerous uploads at the gate and non-SVG input at the sanitizer", () => {
-    const doc = { customIcons: [] as unknown[] };
+    const doc: { customIcons: CustomIcon[] } = { customIcons: [] };
     // Upload gate rejects vectors outright (clear UX) instead of silent strip.
     expect(addCustomIcon(doc, "a", '<svg><script>alert(1)</script></svg>')).toBeNull();
     expect(addCustomIcon(doc, "b", '<svg onload="alert(1)"><path d="M0 0"/></svg>')).toBeNull();

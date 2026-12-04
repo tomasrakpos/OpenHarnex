@@ -172,9 +172,9 @@ describe("ToggleGroup segmented control (shared inspector primitive)", () => {
           { value: "right", label: "Right" },
           { value: "justify", label: "Justify" },
         ],
-        onChange: (next: "" | "left" | "center" | "right" | "justify") => {
+        onChange: (next: string) => {
           seen.push(next);
-          setV(next);
+          setV(next as "" | "left" | "center" | "right" | "justify");
         },
       });
     }
@@ -236,7 +236,7 @@ type StudioStore = typeof import("@/features/studio/state/store").useStudioStore
 
 describe("Studio Design sidebar (rendered workspace)", () => {
   let host!: HTMLDivElement;
-  let root!: { unmount: () => void };
+  let root!: import("react-dom/client").Root;
   let frame!: HTMLIFrameElement;
   let headingId = "";
   let textId = "";

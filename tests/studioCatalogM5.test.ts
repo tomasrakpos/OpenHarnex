@@ -13,12 +13,11 @@ import {
   serializeDocument,
   withDefaults,
 } from "../src/features/studio/engine/document";
-import { COMPONENTS } from "../src/features/studio/engine/registry";
+import { COMPONENTS, escapeOnlySanitizer } from "../src/features/studio/engine/registry";
 import { componentRuntimeCss, exportSite, RUNTIME_JS } from "../src/features/studio/engine/render";
 import type { RenderContext } from "../src/features/studio/engine/registry";
 import type { StudioNode, StudioDocument } from "../src/features/studio/engine/types";
 import type { VChild, VNode } from "../src/features/studio/engine/vnode";
-import { escapeOnlySanitizer } from "../src/features/studio/engine/sanitize";
 
 const ctx: RenderContext = { mode: "export", sanitizeHtml: (html) => html };
 const canvasCtx: RenderContext = { mode: "canvas", sanitizeHtml: (html) => html };
@@ -219,13 +218,13 @@ describe("M5 catalog expansion", () => {
         { a: "Bad", b: "junk" },
       ],
     });
-    const bars = allVNodes(vnode).filter((v) => (v.attrs.title ?? "").includes("day"));
+    const bars = allVNodes(vnode).filter((v) => String(v.attrs.title ?? "").includes("day"));
     expect(bars.length).toBe(3);
     const design = bars[0]!.attrs.title as string;
     expect(design).toContain("day 4–9");
     // left 15% / width 30% for start=3 len=6 of 20 days
     const widths = allVNodes(vnode)
-      .map((v) => v.attrs.style ?? "")
+      .map((v) => String(v.attrs.style ?? ""))
       .filter((style) => style.includes("position:absolute;top:3px"));
     expect(widths.some((w) => w.includes("left:15%") && w.includes("width:30%"))).toBe(true);
     // Overrun: start clamped to 18, length clamped to total-start = 2
@@ -291,7 +290,7 @@ describe("M5 catalog expansion", () => {
       ],
     });
     const widths = allVNodes(vnode)
-      .map((v) => v.attrs.style ?? "")
+      .map((v) => String(v.attrs.style ?? ""))
       .filter((style) => style.includes("height:100%;width:"));
     expect(widths.some((w) => w.includes("width:100%"))).toBe(true);
     expect(widths.some((w) => w.includes("width:50%"))).toBe(true);
@@ -337,7 +336,7 @@ describe("M5 catalog expansion", () => {
         { a: "You", b: "Hi there" },
       ],
     });
-    const rows = allVNodes(vnode).filter((v) => (v.attrs.style ?? "").startsWith("display:flex;justify-content:"));
+    const rows = allVNodes(vnode).filter((v) => String(v.attrs.style ?? "").startsWith("display:flex;justify-content:"));
     expect(rows.length).toBe(2);
     expect(rows[0]!.attrs.style).toContain("flex-start");
     expect(rows[1]!.attrs.style).toContain("flex-end");
