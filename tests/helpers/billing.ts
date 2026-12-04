@@ -33,6 +33,8 @@ export interface PricingRowOptions {
   pricingSource?: string;
   lastVerifiedAt?: string | null;
   useProviderReportedCost?: boolean;
+  /** Per-model credit multiplier (migration 0019); 1 = exactly the price. */
+  creditMultiplier?: string;
 }
 
 export function pricingRow(options: PricingRowOptions): Record<string, unknown> {
@@ -52,6 +54,7 @@ export function pricingRow(options: PricingRowOptions): Record<string, unknown> 
     last_verified_at: options.lastVerifiedAt === undefined ? "2026-12-01T00:00:00.000Z" : options.lastVerifiedAt,
     enabled: options.enabled ?? true,
     use_provider_reported_cost: options.useProviderReportedCost ?? false,
+    credit_multiplier: options.creditMultiplier ?? "1.000",
     notes: null,
   };
 }

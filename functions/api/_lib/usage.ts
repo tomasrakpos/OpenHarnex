@@ -190,6 +190,8 @@ export interface UsageRecord {
   credits_per_usd?: string | number | null;
   margin_percent?: string | number | null;
   price_adjustment_percent?: string | number | null;
+  /** The answering model's credit multiplier at settlement time (0019). */
+  credit_multiplier?: string | number | null;
   usage_source?: "actual" | "partial" | "estimated" | "none";
   settlement_status?: "settled" | "uncertain" | "released" | "pending" | "failed" | "not_billed";
   billing_flags?: string[];
@@ -216,6 +218,9 @@ const BILLING_COLUMNS = [
   "settlement_status",
   "billing_flags",
 ] as const;
+
+/** Column added by 0019; stripped when the deployment predates it. */
+const MULTIPLIER_COLUMNS = ["credit_multiplier"] as const;
 
 /** Columns added by 0005; stripped on older schemas. */
 const SOURCE_COLUMNS = ["billing_source", "credits_charged", "user_provider_id"] as const;
@@ -283,18 +288,20 @@ export async function recordUsage(env: SupabaseEnv, record: UsageRecord): Promis
       if (column && SOURCE_COLUMNS.includes(column as (typeof SOURCE_COLUMNS)[number])) {
         // The 0005 columns arrived together.
         for (const key of SOURCE_COLUMNS) stripped.add(key);
+      } else if (column && MULTIPLIER_COLUMNS.includes(column as (typeof MULTIPLIER_COLUMNS)[number])) {
+        stripped.add(column);
       } else if (column && BILLING_COLUMNS.includes(column as (typeof BILLING_COLUMNS)[number])) {
         stripped.add(column);
       } else {
-        // The error does not say which column: drop every 0018 column at once.
-        for (const key of BILLING_COLUMNS) stripped.add(key);
+        // The error does not say which column: drop every 0018/0019 column at once.
+        for (const key of [...BILLING_COLUMNS, ...MULTIPLIER_COLUMNS]) stripped.add(key);
       }
     }
   }
 
   // Last resort: the bare columns every schema has.
   try {
-    await send(without(payload, [...BILLING_COLUMNS, ...SOURCE_COLUMNS]));
+    await send(without(payload, [...BILLING_COLUMNS, ...MULTIPLIER_COLUMNS, ...SOURCE_COLUMNS]));
   } catch (error) {
     // Usage accounting must never break the chat response; make it visible.
     console.warn(`[usage] usage_events insert failed: ${describe(error)}`);

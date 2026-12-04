@@ -260,11 +260,18 @@ pricing_unavailable` — there is no default price and no fixed per-request char
 
 ```
 cost_usd = Σ tokens(category) × price_per_mtok(category) / 1,000,000
-credits  = round_to_quantum(cost_usd × credits_per_usd × (1 + margin%) × (1 + adjustment%))
+credits  = round_to_quantum(
+             cost_usd × credits_per_usd × (1 + margin%) × (1 + adjustment%) × credit_multiplier
+           )
 ```
 
 - **Prices** live in `model_pricing` (USD per million tokens for input, output, cached
   input, cache writes and reasoning; unique per provider + exact upstream model id).
+- **Credit multiplier** (`model_pricing.credit_multiplier`, default `1`): what the model is
+  worth to the site, on top of the USD conversion. `2` = a premium model costs twice the
+  base rate, `0.5` = a cheap one costs half. It is set per model in the admin Pricing tab,
+  scales the hold and the refusal threshold exactly as it scales the charge, and is
+  recorded on every usage row.
 - **Conversion** lives in `app_settings`: `credits_per_usd` (100), `billing_margin_percent`,
   `billing_credit_quantum` (0.000001), `billing_min_request_credits`, the default
   `billing_missing_usage_policy` and `billing_estimate_chars_per_token`.

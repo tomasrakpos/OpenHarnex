@@ -113,6 +113,7 @@ interface PricingRow {
   last_verified_at: string | null;
   enabled: boolean;
   use_provider_reported_cost: boolean;
+  credit_multiplier: string | number | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -146,6 +147,7 @@ function serializeEntry(
     lastVerifiedAt: row.last_verified_at,
     enabled: row.enabled === true,
     useProviderReportedCost: row.use_provider_reported_cost === true,
+    creditMultiplier: decimalText(row.credit_multiplier, 3) ?? "1.000",
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -167,6 +169,7 @@ function auditView(entry: Record<string, unknown>): Record<string, unknown> {
     lastVerifiedAt: entry.lastVerifiedAt,
     enabled: entry.enabled,
     useProviderReportedCost: entry.useProviderReportedCost,
+    creditMultiplier: entry.creditMultiplier,
   };
 }
 
@@ -631,6 +634,7 @@ interface BillingUsageRow {
   credits_per_usd: string | number | null;
   margin_percent: string | number | null;
   price_adjustment_percent: string | number | null;
+  credit_multiplier: string | number | null;
   usage_source: string | null;
   settlement_status: string | null;
   billing_flags: unknown;
@@ -660,6 +664,7 @@ const USAGE_COLUMNS = [
   "credits_per_usd",
   "margin_percent",
   "price_adjustment_percent",
+  "credit_multiplier",
   "usage_source",
   "settlement_status",
   "billing_flags",
@@ -717,6 +722,7 @@ export async function pricingUsage(request: Request, env: Env): Promise<Response
     creditsPerUsd: decimalText(row.credits_per_usd, 6),
     marginPercent: decimalText(row.margin_percent, 3),
     priceAdjustmentPercent: decimalText(row.price_adjustment_percent, 3),
+    creditMultiplier: decimalText(row.credit_multiplier, 3),
     usageSource: row.usage_source,
     settlementStatus: row.settlement_status,
     billingFlags: Array.isArray(row.billing_flags) ? row.billing_flags : [],

@@ -389,6 +389,84 @@ describe.skipIf(!sqlEnabled)("0018: settle_credit_reservation", () => {
   });
 });
 
+describe.skipIf(!sqlEnabled)("0019: per-model credit multiplier", () => {
+  let c: pg.Client;
+  let providerId: string;
+  let pricingId: string;
+  beforeAll(async () => {
+    c = await connect();
+    const provider = await c.query<{ id: string }>(
+      "insert into public.providers (name, base_url, api_format) values ($1, $2, 'openai') returning id",
+      [`sql-test-0019-${Date.now()}`, "https://upstream.example.com/v1"],
+    );
+    providerId = provider.rows[0]!.id;
+    const pricing = await c.query<{ id: string }>(
+      `insert into public.model_pricing (provider_id, upstream_id, input_price_per_mtok, output_price_per_mtok, pricing_source)
+       values ($1, 'gpt-4o-mini', 0.15, 0.6, 'provider_pricing_page') returning id`,
+      [providerId],
+    );
+    pricingId = pricing.rows[0]!.id;
+  });
+  afterAll(async () => {
+    await c.query("delete from public.providers where id = $1", [providerId]);
+    await c.end();
+  });
+
+  it("defaults to 1 (exactly the price) and refuses a multiplier outside (0, 100]", async () => {
+    const row = await c.query<{ credit_multiplier: string }>(
+      "select credit_multiplier from public.model_pricing where id = $1",
+      [pricingId],
+    );
+    expect(Number(row.rows[0]!.credit_multiplier)).toBe(1);
+
+    for (const bad of [0, -1, 100.001, 1000]) {
+      await expect(
+        c.query("update public.model_pricing set credit_multiplier = $2 where id = $1", [pricingId, bad]),
+      ).rejects.toThrow(/credit_multiplier|check/i);
+    }
+
+    // A premium model (×2) and a cheap one (×0.5) are ordinary values.
+    for (const [value, stored] of [[2, 2], [0.5, 0.5]] as const) {
+      const updated = await c.query<{ credit_multiplier: string }>(
+        "update public.model_pricing set credit_multiplier = $2 where id = $1 returning credit_multiplier",
+        [pricingId, value],
+      );
+      expect(Number(updated.rows[0]!.credit_multiplier)).toBe(stored);
+    }
+  });
+
+  it("records the applied multiplier on the usage row of the settlement", async () => {
+    const user = await createUser(c, "multiplier");
+    const held = await reserve(c, user, 0.5, randomUUID(), 0.5);
+    const settled = await settle(c, held.reservationId!, "0.072", {
+      usage: {
+        provider_id: providerId,
+        pricing_id: pricingId,
+        credit_multiplier: "2.000",
+        cost_usd: "0.00036",
+        usage_source: "actual",
+      },
+    });
+    expect(settled).toMatchObject({ charged: 0.072, replayed: false });
+
+    const row = await c.query<{ credit_multiplier: string | null; credits_charged: string }>(
+      "select credit_multiplier, credits_charged from public.usage_events where reservation_id = $1",
+      [held.reservationId],
+    );
+    expect(Number(row.rows[0]!.credit_multiplier)).toBe(2);
+    expect(Number(row.rows[0]!.credits_charged)).toBe(0.072);
+
+    // A payload without the field (an older build) still settles; the column stays NULL.
+    const second = await reserve(c, user, 0.5, randomUUID(), 0.5);
+    await settle(c, second.reservationId!, "0.036", { usage: { provider_id: providerId, pricing_id: pricingId } });
+    const legacy = await c.query<{ credit_multiplier: string | null }>(
+      "select credit_multiplier from public.usage_events where reservation_id = $1",
+      [second.reservationId],
+    );
+    expect(legacy.rows[0]!.credit_multiplier).toBeNull();
+  });
+});
+
 describe.skipIf(!sqlEnabled)("0018: pricing registry and policies", () => {
   let c: pg.Client;
   let providerId: string;

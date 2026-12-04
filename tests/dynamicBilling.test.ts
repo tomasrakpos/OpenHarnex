@@ -6,7 +6,7 @@
  * margin and quantum. There is no fixed per-request charge and no default
  * price: a model without an enabled price cannot be billed.
  *
- * The seventeen cases below are the contract the rest of the suite is built on.
+ * The eighteen cases below are the contract the rest of the suite is built on.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushBackground } from "../functions/api/_lib/background";
@@ -1084,5 +1084,85 @@ describe("dynamic token-based credit billing: acceptance", () => {
     expect(refused.error.remaining).toBeCloseTo(0.2, 6);
     expect(refused.error.required).toBeGreaterThan(0.2);
     expectCredits(billing.balance, "0.200000");
+  });
+
+  it("18. a per-model credit multiplier scales the charge, the hold and the refusal threshold", async () => {
+    const siteCiphertext = await encryptSecret(MASTER_KEY, "sk-site-secret");
+    const usage = { prompt_tokens: 1200, completion_tokens: 300 };
+    const withMultiplier = (creditMultiplier: string) =>
+      defaultPricing().map((row) => ({ ...row, credit_multiplier: creditMultiplier }));
+
+    // ×1: exactly the registry price.
+    const base = installFetchMock(siteCiphertext, {
+      balance: 5,
+      pricing: withMultiplier("1.000"),
+      upstream: { kind: "json", usage },
+    });
+    const baseRes = await handleServerChat(chat(), ENV);
+    expect(baseRes.status).toBe(200);
+    const basePayload = (await baseRes.json()) as { billing: { charged: number } };
+    expect(priceUsage(1200, 300)).toBe("0.036000");
+    expectCredits(basePayload.billing.charged, "0.036000");
+    const baseHold = base.billing.reserveCalls[0]!;
+    vi.unstubAllGlobals();
+
+    // ×2: a premium model costs twice the base rate, and so does its hold.
+    const premium = installFetchMock(siteCiphertext, {
+      balance: 5,
+      pricing: withMultiplier("2.000"),
+      upstream: { kind: "json", usage },
+    });
+    const res = await handleServerChat(chat(), ENV);
+    expect(res.status).toBe(200);
+    const payload = (await res.json()) as { billing: { charged: number; balance: number } };
+    expectCredits(payload.billing.charged, "0.072000");
+    expectCredits(payload.billing.balance, "4.928000");
+    const premiumHold = premium.billing.reserveCalls[0]!;
+    expect(premiumHold.amount).toBeCloseTo(baseHold.amount * 2, 6);
+    expect(premiumHold.minRequired).toBeCloseTo(baseHold.minRequired * 2, 6);
+    const usageRow = premium.billing.settleCalls[0]?.usage ?? {};
+    expect(usageRow.credit_multiplier).toBe("2.000");
+    expectCredits(usageRow.estimated_credits, premiumHold.minRequired.toFixed(6));
+    vi.unstubAllGlobals();
+
+    // ×0.5: a cheap model costs half.
+    const cheap = installFetchMock(siteCiphertext, {
+      balance: 5,
+      pricing: withMultiplier("0.500"),
+      upstream: { kind: "json", usage },
+    });
+    const cheapRes = await handleServerChat(chat(), ENV);
+    expect(cheapRes.status).toBe(200);
+    const cheapPayload = (await cheapRes.json()) as { billing: { charged: number } };
+    expectCredits(cheapPayload.billing.charged, "0.018000");
+    const cheapHold = cheap.billing.reserveCalls[0]!;
+    // Half of an odd amount is rounded up to the credit quantum, never down.
+    expect(cheapHold.amount).toBeCloseTo(baseHold.amount / 2, 5);
+    expect(cheapHold.minRequired).toBeCloseTo(baseHold.minRequired / 2, 5);
+    expect(cheapHold.amount).toBeGreaterThanOrEqual(baseHold.amount / 2);
+    vi.unstubAllGlobals();
+
+    // The refusal threshold follows the multiplier: 0.04 credits cover the
+    // realistic cost at ×1 but not at ×2.
+    const okAtBase = installFetchMock(siteCiphertext, {
+      balance: 0.04,
+      pricing: withMultiplier("1.000"),
+      upstream: { kind: "json", usage },
+    });
+    expect((await handleServerChat(chat(), ENV)).status).toBe(200);
+    vi.unstubAllGlobals();
+
+    const refused = installFetchMock(siteCiphertext, {
+      balance: 0.04,
+      pricing: withMultiplier("2.000"),
+      upstream: { kind: "json", usage },
+    });
+    const refusedRes = await handleServerChat(chat(), ENV);
+    expect(refusedRes.status).toBe(402);
+    const error = (await refusedRes.json()) as { error: { code: string; required: number; remaining: number } };
+    expect(error.error.code).toBe("credits_exhausted");
+    expect(error.error.required).toBeCloseTo(baseHold.minRequired * 2, 6);
+    expect(error.error.remaining).toBeCloseTo(0.04, 6);
+    expect(refused.upstreamCalls).toHaveLength(0);
   });
 });

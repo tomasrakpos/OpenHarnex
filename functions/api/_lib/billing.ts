@@ -282,7 +282,7 @@ export function planSettlement(
 
   if (usageSource === "actual") {
     const cost = calculateCost(pricing, usage);
-    const conversion = convertCostToCredits(cost.costUsd, settings, providerPolicy);
+    const conversion = convertCostToCredits(cost.costUsd, settings, providerPolicy, pricing.creditMultiplier);
     if (cost.uncertain) flags.push(...cost.flags);
     if (conversion.minRequestApplied) flags.push("min_request_charge");
     return {
@@ -331,7 +331,7 @@ export function planSettlement(
   // estimate_conservative
   flags.push("policy:estimate_conservative");
   const cost = calculateCost(pricing, usage);
-  const conversion = convertCostToCredits(cost.costUsd, settings, providerPolicy);
+  const conversion = convertCostToCredits(cost.costUsd, settings, providerPolicy, pricing.creditMultiplier);
   if (cost.uncertain) flags.push(...cost.flags);
   if (conversion.minRequestApplied) flags.push("min_request_charge");
   return {
@@ -628,6 +628,7 @@ export async function settleBillableRequest(
   const auxFlags: string[] = [];
   const auxTokens: Record<string, number> = {};
   let auxCost = Decimal.zero();
+  let auxCredits = Decimal.zero();
   let auxUncertain = false;
   let auxPromptTokens = 0;
   let auxCompletionTokens = 0;
@@ -659,6 +660,10 @@ export async function settleBillableRequest(
       auxUncertain = true;
     }
     auxCost = auxCost.add(cost.costUsd);
+    // Each auxiliary model is converted at its own multiplier.
+    auxCredits = auxCredits.add(
+      convertCostToCredits(cost.costUsd, settings, request.providerPolicy, auxPricing.creditMultiplier).credits,
+    );
     auxTokens[`aux/${call.upstreamId}/input`] = callInput;
     auxTokens[`aux/${call.upstreamId}/output`] = callOutput;
   }
@@ -717,6 +722,7 @@ export async function settleBillableRequest(
     credits_per_usd: settings.creditsPerUsd.toFixed(6),
     margin_percent: settings.marginPercent.toFixed(3),
     price_adjustment_percent: adjustment.toFixed(3),
+    credit_multiplier: pricing.creditMultiplier.toFixed(3),
     usage_source: plan.usageSource,
     billing_flags: flags,
   };
@@ -745,7 +751,7 @@ export async function settleBillableRequest(
   let costUsd: Decimal | null = plan.cost ? plan.cost.costUsd : null;
   if (!auxCost.isZero()) {
     costUsd = (costUsd ?? Decimal.zero()).add(auxCost);
-    credits = credits.add(convertCostToCredits(auxCost, settings, request.providerPolicy).credits);
+    credits = credits.add(auxCredits);
   }
   // The reservation is a hold, not a ceiling: a capped hold (or a second
   // request spending the same balance) can leave a charge above what was

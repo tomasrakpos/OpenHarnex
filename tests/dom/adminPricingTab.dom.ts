@@ -31,6 +31,7 @@ const REGISTRY = {
       lastVerifiedAt: "2026-12-01T00:00:00.000Z",
       enabled: true,
       useProviderReportedCost: false,
+      creditMultiplier: "2.000",
       notes: null,
       createdAt: "2026-12-01T00:00:00.000Z",
       updatedAt: "2026-12-01T00:00:00.000Z",
@@ -284,6 +285,8 @@ describe("admin pricing tab", () => {
     expect(text).toContain("gpt-4o-mini");
     expect(text).toContain("$0.1500");
     expect(text).toContain("$0.6000");
+    // The per-model credit multiplier, as the server returned it.
+    expect(text).toContain("×2.000");
     // Every priced category is visible, including the ones the form cannot edit.
     expect(text).toContain("$3.75");
     expect(text).toContain("tool_use_input $3.00");
@@ -359,6 +362,44 @@ describe("admin pricing tab", () => {
     expect(calls.filter((call) => call.method === "GET" && call.url === "/api/admin/pricing")).toHaveLength(2);
   });
 
+  it("edits the per-model credit multiplier and refuses a value that is not a number", async () => {
+    const calls: Call[] = [];
+    stubFetch(calls);
+    await mount();
+
+    await clickButton("Open · Claude Haiku");
+    await flush();
+    // The multiplier starts at 1: exactly the price.
+    expect(container.querySelector<HTMLInputElement>("#pricing-multiplier")!.value).toBe("1");
+    await setInput("#pricing-input", "0.8");
+    await setInput("#pricing-output", "4");
+    await setInput("#pricing-source", "admin policy");
+
+    // A typo is refused before anything is sent.
+    await setInput("#pricing-multiplier", "double");
+    await clickButton("Add price");
+    await flush(60);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+
+    // A premium model: twice the base rate.
+    await setInput("#pricing-multiplier", "2");
+    await clickButton("Add price");
+    await flush(60);
+    const post = calls.find((call) => call.method === "POST" && call.url === "/api/admin/pricing");
+    expect(post).toBeTruthy();
+    expect(post!.body).toMatchObject({ creditMultiplier: "2" });
+
+    // Editing an existing price keeps the multiplier unless it is changed.
+    await clickButton("Edit");
+    await flush();
+    expect(container.querySelector<HTMLInputElement>("#pricing-multiplier")!.value).toBe("2.000");
+    await setInput("#pricing-multiplier", "0.5");
+    await clickButton("Save changes");
+    await flush(60);
+    const patch = calls.find((call) => call.method === "PATCH" && call.url === `/api/admin/pricing/${PRICING_ID}`);
+    expect(patch!.body).toMatchObject({ creditMultiplier: "0.5" });
+  });
+
   it("editing a price keeps its cache-write price and its extra categories", async () => {
     const calls: Call[] = [];
     stubFetch(calls);
@@ -380,6 +421,7 @@ describe("admin pricing tab", () => {
       // Never dropped by an edit that did not touch them.
       cacheWritePerMtok: "3.750000",
       otherPrices: { tool_use_input: "3.000000" },
+      creditMultiplier: "2.000",
       pricingSource: "provider_pricing_page",
     });
   });

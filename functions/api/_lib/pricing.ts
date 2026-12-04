@@ -11,6 +11,7 @@
  *   cost_usd = Σ tokens(category) × price_per_million(category) / 1_000_000
  *   credits  = round_to_quantum(
  *                cost_usd × credits_per_usd × (1 + margin%/100) × (1 + provider_adjustment%/100)
+ *                × credit_multiplier                    // per model: 2 = premium, 0.5 = cheap
  *              )
  *   credits  = max(credits, min_request_credits)        // only when cost_usd > 0
  *
@@ -39,6 +40,8 @@ export const MAX_PRICE_PER_MTOK = Decimal.from("100000");
 export const MAX_CREDITS_PER_USD = Decimal.from("1000000");
 export const MAX_MARGIN_PERCENT = Decimal.from("1000");
 export const MAX_MIN_REQUEST_CREDITS = Decimal.from("1000000");
+/** A per-model credit multiplier is a business knob, not a price: 0.01 – 100. */
+export const MAX_CREDIT_MULTIPLIER = Decimal.from("100");
 /** `numeric(18,6)` / `numeric(14,6)` in Postgres. */
 export const PRICE_DECIMALS = 6;
 export const CREDIT_DECIMALS = 6;
@@ -74,6 +77,11 @@ export interface ModelPricing {
   enabled: boolean;
   /** Trust the provider's own USD cost (OpenRouter `usage.cost`) over the registry. */
   useProviderReportedCost: boolean;
+  /**
+   * What the model is worth to the site, on top of the USD conversion:
+   * 2 = twice the base rate, 0.5 = half, 1 = exactly the registry price.
+   */
+  creditMultiplier: Decimal;
   notes: string | null;
 }
 
@@ -126,6 +134,8 @@ export interface CreditConversion {
   adjustmentPercent: Decimal;
   /** creditsPerUsd × margin × provider adjustment. */
   effectiveCreditsPerUsd: Decimal;
+  /** The answering model's credit multiplier (1 when none applies). */
+  creditMultiplier: Decimal;
   quantum: Decimal;
   minRequestApplied: boolean;
 }
@@ -157,6 +167,9 @@ export function parsePricingRow(row: unknown): ModelPricing | null {
   if (!id || !providerId || !upstreamId || !input || !output || !pricingSource) return null;
   if (input.isNegative() || output.isNegative()) return null;
   if (row.currency !== undefined && row.currency !== null && row.currency !== PRICING_CURRENCY) return null;
+  // A row written before migration 0019 has no multiplier: exactly the price.
+  const creditMultiplier = Decimal.fromDb(row.credit_multiplier) ?? Decimal.one();
+  if (!creditMultiplier.isPositive() || creditMultiplier.gt(MAX_CREDIT_MULTIPLIER)) return null;
   const other: Record<string, Decimal> = {};
   if (isObject(row.other_prices)) {
     for (const [key, value] of Object.entries(row.other_prices)) {
@@ -180,6 +193,7 @@ export function parsePricingRow(row: unknown): ModelPricing | null {
     lastVerifiedAt: nonEmptyString(row.last_verified_at, 80),
     enabled: row.enabled !== false,
     useProviderReportedCost: row.use_provider_reported_cost === true,
+    creditMultiplier,
     notes: nonEmptyString(row.notes, 500),
   };
 }
@@ -317,18 +331,25 @@ export function calculateCost(pricing: ModelPricing, usage: NormalizedUsage): Co
   return { costUsd, lines, flags, uncertain: flags.some((flag) => UNCERTAIN_PRICE_FLAGS.test(flag)) };
 }
 
-/** Converts a monetary cost into credits with the configured rate, margin and quantum. */
+/**
+ * Converts a monetary cost into credits with the configured rate, margin,
+ * provider adjustment and the model's own credit multiplier.
+ */
 export function convertCostToCredits(
   costUsd: Decimal,
   settings: BillingSettings,
   policy?: ProviderBillingPolicy | null,
+  creditMultiplier?: Decimal | null,
 ): CreditConversion {
   const hundred = Decimal.from(100);
   const adjustmentPercent = policy?.priceAdjustmentPercent ?? Decimal.zero();
   const marginFactor = Decimal.one().add(settings.marginPercent.div(hundred));
   const adjustmentFactor = Decimal.one().add(adjustmentPercent.div(hundred));
   const effectiveCreditsPerUsd = settings.creditsPerUsd.mul(marginFactor).mul(adjustmentFactor);
-  const raw = costUsd.mul(effectiveCreditsPerUsd);
+  // What a model is worth to the site is a business decision on top of the
+  // conversion: a premium model can cost twice the base rate, a cheap one half.
+  const multiplier = creditMultiplier ?? Decimal.one();
+  const raw = costUsd.mul(effectiveCreditsPerUsd).mul(multiplier);
   let credits = raw.quantize(settings.creditQuantum, "half_up");
   const minRequestCredits = policy?.minRequestCredits ?? settings.minRequestCredits;
   let minRequestApplied = false;
@@ -344,6 +365,7 @@ export function convertCostToCredits(
     marginPercent: settings.marginPercent,
     adjustmentPercent,
     effectiveCreditsPerUsd,
+    creditMultiplier: multiplier,
     quantum: settings.creditQuantum,
     minRequestApplied,
   };
@@ -395,7 +417,9 @@ export function estimateReservationHold(
     source: "actual",
   };
   const cost = calculateCost(pricing, usage);
-  const conversion = convertCostToCredits(cost.costUsd, settings, policy);
+  // The multiplier sizes the hold exactly as it sizes the charge, so a
+  // multiplier can never make a charge larger than what was reserved.
+  const conversion = convertCostToCredits(cost.costUsd, settings, policy, pricing.creditMultiplier);
   return { credits: conversion.credits.quantize(settings.creditQuantum, "up"), costUsd: cost.costUsd };
 }
 
@@ -433,6 +457,8 @@ export interface PricingInput {
   lastVerifiedAt: string | null;
   enabled: boolean;
   useProviderReportedCost: boolean;
+  /** Per-model credit multiplier; 1 when the admin does not set one. */
+  creditMultiplier: Decimal;
   notes: string | null;
 }
 
@@ -522,6 +548,26 @@ export function validatePricingInput(raw: unknown): ValidationResult<PricingInpu
   if (typeof enabled !== "boolean") errors.push("enabled must be a boolean.");
   const useProviderReportedCost = raw.useProviderReportedCost === undefined ? false : raw.useProviderReportedCost;
   if (typeof useProviderReportedCost !== "boolean") errors.push("useProviderReportedCost must be a boolean.");
+
+  // Optional: an omitted multiplier is 1 (exactly the registry price). A value
+  // that is present is never coerced: it has to be a positive decimal.
+  let creditMultiplier = Decimal.one();
+  if (raw.creditMultiplier !== undefined && raw.creditMultiplier !== null && raw.creditMultiplier !== "") {
+    if (typeof raw.creditMultiplier !== "string" && typeof raw.creditMultiplier !== "number") {
+      errors.push("creditMultiplier must be a number.");
+    } else {
+      try {
+        const parsed = Decimal.from(raw.creditMultiplier);
+        if (!parsed.isPositive() || parsed.gt(MAX_CREDIT_MULTIPLIER)) {
+          errors.push(`creditMultiplier must be greater than 0 and at most ${MAX_CREDIT_MULTIPLIER.toString()}.`);
+        } else {
+          creditMultiplier = parsed.round(3, "half_up");
+        }
+      } catch {
+        errors.push("creditMultiplier must be a decimal number.");
+      }
+    }
+  }
   const notes = raw.notes === null || raw.notes === undefined || raw.notes === "" ? null : nonEmptyString(raw.notes, 500);
   if (raw.notes !== null && raw.notes !== undefined && raw.notes !== "" && !notes) {
     errors.push("notes must be a string of at most 500 characters.");
@@ -549,6 +595,7 @@ export function validatePricingInput(raw: unknown): ValidationResult<PricingInpu
       lastVerifiedAt,
       enabled: enabled as boolean,
       useProviderReportedCost: useProviderReportedCost as boolean,
+      creditMultiplier,
       notes,
     },
   };
@@ -573,6 +620,7 @@ export function pricingInputToRow(input: PricingInput): Record<string, unknown> 
     last_verified_at: input.lastVerifiedAt,
     enabled: input.enabled,
     use_provider_reported_cost: input.useProviderReportedCost,
+    credit_multiplier: input.creditMultiplier.toFixed(3),
     notes: input.notes,
     updated_at: new Date().toISOString(),
   };

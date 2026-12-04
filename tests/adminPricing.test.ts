@@ -258,6 +258,8 @@ describe("GET /api/admin/pricing", () => {
       outputPerMtok: "0.600000",
       cachedInputPerMtok: "0.030000",
       enabled: true,
+      // A row written before 0019 has no multiplier: exactly the price.
+      creditMultiplier: "1.000",
     });
     // The priced model is not listed; the other reachable catalog model is.
     // Models a site request can never reach (disabled, unverified, reserved
@@ -329,6 +331,8 @@ describe("POST /api/admin/pricing", () => {
       pricing_source: "provider_pricing_page",
       enabled: true,
       use_provider_reported_cost: false,
+      // No multiplier was given: exactly the registry price.
+      credit_multiplier: "1.000",
     });
 
     await flushBackground();
@@ -338,6 +342,43 @@ describe("POST /api/admin/pricing", () => {
       scope: "billing.pricing.create",
       provider_id: PROVIDER_ID,
     });
+  });
+
+  it("stores the per-model credit multiplier and refuses an impossible one", async () => {
+    const token = await adminToken();
+
+    // A premium model costs twice the base rate, a cheap one half.
+    for (const [given, stored] of [["2", "2.000"], ["0.5", "0.500"], [2, "2.000"], [undefined, "1.000"]] as const) {
+      const calls = installFetchMock();
+      const res = await handleAdmin(
+        adminRequest("/pricing", { method: "POST", token, body: validPrice({ creditMultiplier: given }) }),
+        ENV,
+      );
+      expect(res.status).toBe(201);
+      const payload = (await res.json()) as { data: { entry: Record<string, unknown> } };
+      expect(payload.data.entry).toMatchObject({ creditMultiplier: stored });
+      const insert = calls.find((call) => call.path.includes("/rest/v1/model_pricing") && call.method === "POST");
+      expect((insert!.body as Record<string, unknown>[])[0]).toMatchObject({ credit_multiplier: stored });
+      await flushBackground();
+      const audit = audits(calls, "billing.pricing.create");
+      const metadata = (audit[0]!.body as { metadata: { after: Record<string, unknown> } }[])[0]!.metadata;
+      expect(metadata.after).toMatchObject({ creditMultiplier: stored });
+      vi.unstubAllGlobals();
+    }
+
+    // Never coerced: zero, a negative value, more than 100 and a non-number are refused.
+    const badCalls = installFetchMock();
+    for (const creditMultiplier of [0, "0", -1, "101", "double", true, {}]) {
+      const res = await handleAdmin(
+        adminRequest("/pricing", { method: "POST", token, body: validPrice({ creditMultiplier }) }),
+        ENV,
+      );
+      expect(res.status).toBe(400);
+      const payload = (await res.json()) as { error: { code: string; message: string } };
+      expect(payload.error.code).toBe("invalid_pricing");
+      expect(payload.error.message).toMatch(/creditMultiplier/);
+    }
+    expect(badCalls.filter((call) => call.path.includes("/rest/v1/model_pricing"))).toHaveLength(0);
   });
 
   it("rejects an invalid price instead of storing a default", async () => {

@@ -43,6 +43,8 @@ interface PricingEntry {
   lastVerifiedAt: string | null;
   enabled: boolean;
   useProviderReportedCost: boolean;
+  /** Per-model credit multiplier (0019); "1.000" = exactly the price. */
+  creditMultiplier: string | null;
   notes: string | null;
   updatedAt: string;
 }
@@ -149,6 +151,8 @@ interface PriceForm {
   cachedInputPerMtok: string;
   cacheWritePerMtok: string;
   reasoningPerMtok: string;
+  /** Per-model credit multiplier: 2 = twice the base rate, 0.5 = half. */
+  creditMultiplier: string;
   /**
    * Additional categories (`other_prices`). The form has no field for them,
    * but they are carried through an edit so saving never drops them.
@@ -170,6 +174,7 @@ const EMPTY_FORM: PriceForm = {
   cachedInputPerMtok: "",
   cacheWritePerMtok: "",
   reasoningPerMtok: "",
+  creditMultiplier: "1",
   otherPrices: {},
   pricingSource: "",
   lastVerifiedAt: "",
@@ -303,6 +308,7 @@ export function PricingTab() {
       cachedInputPerMtok: entry.cachedInputPerMtok ?? "",
       cacheWritePerMtok: entry.cacheWritePerMtok ?? "",
       reasoningPerMtok: entry.reasoningPerMtok ?? "",
+      creditMultiplier: entry.creditMultiplier ?? "1",
       otherPrices: entry.otherPrices ?? {},
       pricingSource: entry.pricingSource,
       lastVerifiedAt: entry.lastVerifiedAt ? entry.lastVerifiedAt.slice(0, 10) : "",
@@ -331,6 +337,7 @@ export function PricingTab() {
       [t("admin.pricingCached"), form.cachedInputPerMtok, false],
       [t("admin.pricingCacheWrite"), form.cacheWritePerMtok, false],
       [t("admin.pricingReasoning"), form.reasoningPerMtok, false],
+      [t("admin.pricingMultiplier"), form.creditMultiplier, true],
     ];
     const invalid = priceFields.find(([, value, required]) =>
       required ? !isDecimalInput(value) : value.trim() !== "" && !isDecimalInput(value),
@@ -350,6 +357,7 @@ export function PricingTab() {
         cachedInputPerMtok: form.cachedInputPerMtok || null,
         cacheWritePerMtok: form.cacheWritePerMtok || null,
         reasoningPerMtok: form.reasoningPerMtok || null,
+        creditMultiplier: form.creditMultiplier || "1",
         otherPrices: form.otherPrices,
         pricingSource: form.pricingSource,
         lastVerifiedAt: form.lastVerifiedAt ? new Date(`${form.lastVerifiedAt}T00:00:00Z`).toISOString() : null,
@@ -385,6 +393,7 @@ export function PricingTab() {
           cachedInputPerMtok: entry.cachedInputPerMtok,
           cacheWritePerMtok: entry.cacheWritePerMtok,
           reasoningPerMtok: entry.reasoningPerMtok,
+          creditMultiplier: entry.creditMultiplier ?? "1",
           otherPrices: entry.otherPrices,
           pricingSource: entry.pricingSource,
           lastVerifiedAt: entry.lastVerifiedAt,
@@ -607,6 +616,7 @@ export function PricingTab() {
                   <th className="py-1.5 pr-3">{t("admin.pricingModel")}</th>
                   <th className="py-1.5 pr-3">{t("admin.pricingInput")}</th>
                   <th className="py-1.5 pr-3">{t("admin.pricingOutput")}</th>
+                  <th className="py-1.5 pr-3">{t("admin.pricingMultiplier")}</th>
                   <th className="py-1.5 pr-3">{t("admin.pricingCached")}</th>
                   <th className="py-1.5 pr-3">{t("admin.pricingCacheWrite")}</th>
                   <th className="py-1.5 pr-3">{t("admin.pricingReasoning")}</th>
@@ -635,6 +645,9 @@ export function PricingTab() {
                     </td>
                     <td className="py-2 pr-3 tabular-nums" title={entry.outputPerMtok ?? ""}>
                       {price(entry.outputPerMtok)}
+                    </td>
+                    <td className="py-2 pr-3 tabular-nums" title={entry.creditMultiplier ?? ""}>
+                      ×{entry.creditMultiplier ?? "1.000"}
                     </td>
                     <td className="py-2 pr-3 tabular-nums">{price(entry.cachedInputPerMtok)}</td>
                     <td className="py-2 pr-3 tabular-nums">{price(entry.cacheWritePerMtok)}</td>
@@ -745,6 +758,16 @@ export function PricingTab() {
               value={form.reasoningPerMtok}
               onChange={(event) => setForm({ ...form, reasoningPerMtok: event.target.value })}
             />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pricing-multiplier">{t("admin.pricingMultiplier")}</Label>
+            <Input
+              id="pricing-multiplier"
+              inputMode="decimal"
+              value={form.creditMultiplier}
+              onChange={(event) => setForm({ ...form, creditMultiplier: event.target.value })}
+            />
+            <span className="text-[11px] text-[var(--muted-foreground)]">{t("admin.pricingMultiplierHint")}</span>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="pricing-source">{t("admin.pricingSource")}</Label>
