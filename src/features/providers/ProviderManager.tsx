@@ -31,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { GlowButton } from "@/components/ui/glow-button";
+import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import "./provider-manager.css";
 
 export type PModel = {
@@ -213,42 +214,6 @@ const ctx = (n: number | undefined, fa: boolean) =>
 
 const tint = (c: string) => ({ ["--c" as string]: c || "var(--primary)" }) as React.CSSProperties;
 const PAGE = 30;
-
-function SmoothCollapse({
-  open,
-  children,
-  className,
-}: {
-  open: boolean;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  const reduced = useReducedMotion();
-  return (
-    <AnimatePresence initial={false}>
-      {open ? (
-        <motion.div
-          key="pm-collapse"
-          initial={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-          animate={reduced ? { opacity: 1 } : { height: "auto", opacity: 1 }}
-          exit={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-          transition={
-            reduced
-              ? { duration: 0.12 }
-              : {
-                  height: { duration: 0.34, ease: EASE_OUT },
-                  opacity: { duration: 0.24, ease: EASE_OUT },
-                }
-          }
-          style={{ overflow: "hidden" }}
-          className={className}
-        >
-          {children}
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
-  );
-}
 
 function Switch({
   on,

@@ -5,6 +5,7 @@
 // node's svg, so it works for every icon set without rebuilding components.
 
 import * as React from "react";
+import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import { RotateCcw, SlidersHorizontal } from "lucide-react";
 import { setIconStyle } from "../engine/document";
 import type { FieldDef } from "../engine/registry";
@@ -112,7 +113,9 @@ export function IconMediaSection({
               </span>
             ) : null}
           </button>
-          {stylesOpen ? <IconStyleControls node={node} /> : null}
+          <SmoothCollapse open={stylesOpen} speed="quick">
+            {stylesOpen ? <IconStyleControls node={node} /> : null}
+          </SmoothCollapse>
         </div>
       ) : null}
     </Section>

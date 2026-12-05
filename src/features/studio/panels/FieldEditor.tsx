@@ -10,6 +10,7 @@ import { isSafeAssetUrl } from "../engine/sanitize";
 import { useStudioT } from "../i18n";
 import { inputCls, Row, SelectInput, SmallButton, TextInput } from "../ui/controls";
 import { Switch } from "@/components/ui/switch";
+import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import { cn } from "@/lib/utils";
 
 export function FieldEditor({ field, value, onChange }: { field: FieldDef; value: unknown; onChange: (value: unknown) => void }) {
@@ -135,15 +136,18 @@ function IconField({ field, value, onChange }: { field: FieldDef; value: string;
           </SmallButton>
         </div>
       </div>
-      {open ? (
-        <IconPicker
-          value={value}
-          onSelect={(key) => {
-            onChange(key);
-            setOpen(false);
-          }}
-        />
-      ) : value ? (
+      <SmoothCollapse open={open} speed="quick">
+        {open ? (
+          <IconPicker
+            value={value}
+            onSelect={(key) => {
+              onChange(key);
+              setOpen(false);
+            }}
+          />
+        ) : null}
+      </SmoothCollapse>
+      {!open && value ? (
         <p className="truncate font-mono text-[10px] text-[var(--muted-foreground)]">{value}</p>
       ) : null}
     </div>
