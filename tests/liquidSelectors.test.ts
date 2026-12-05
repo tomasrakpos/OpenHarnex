@@ -89,6 +89,20 @@ describe("selectors that were hand-made button rows now use it", () => {
     expect(src("features/studio/i18n.ts").match(/"studio\.icons\.lists"/g)?.length).toBe(2);
   });
 
+  it("Studio phone dock: the quick tools (select / move / pan) are a tab bar, hidden on desktop by a wrapper", () => {
+    const vb = src("features/studio/shell/ViewportBar.tsx");
+    expect(vb).toMatch(/<div className="flex items-center lg:hidden">\s*<Tabs value=\{canvasTool\}/);
+    expect(vb).toContain('aria-label="Quick tools"');
+    // the old tinted tool buttons are gone…
+    expect(vb).not.toMatch(/active=\{canvasTool === tool\}/);
+    // …and lg:hidden never sits on the Tabs root: the unlayered tab styles would beat it and the bar would stay on desktop
+    const open = vb.indexOf("<Tabs value={canvasTool}");
+    expect(open).toBeGreaterThan(-1);
+    expect(vb.slice(open, vb.indexOf("<TabsList", open))).not.toContain("lg:hidden");
+    // same item sizes as the breakpoint bar next to it
+    expect((vb.match(/@max-\[640px\]:\[&_\[role=tab\]\]:min-h-8!/g) ?? []).length).toBe(2);
+  });
+
   it("the places that already used Tabs (theme, accent, language, settings, Studio) did not need touching", () => {
     for (const [file, count] of [
       ["features/layout/TopBar.tsx", 3],

@@ -184,6 +184,11 @@
   outline-offset: -2px;
 }
 
+/* While the bubble is being dragged, the pressed tab is not "focused" in any way the eye should see. */
+.bar[data-dragging="true"] .item:focus-visible {
+  outline-color: transparent;
+}
+
 .item:disabled,
 .item[aria-disabled="true"] {
   pointer-events: none;

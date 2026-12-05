@@ -139,7 +139,7 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     // M8: breakpoint keyboard shortcuts (1/2/3) + ViewportBar width feedback.
     const bar = host.querySelector("[data-studio-viewport-bar]");
     expect(bar).toBeTruthy();
-    const bpTabs = Array.from(bar!.querySelectorAll('[role="tab"]'));
+    const bpTabs = Array.from(bar!.querySelectorAll('[aria-label="Breakpoint"] [role="tab"]'));
     expect(bpTabs).toHaveLength(3);
     expect(bpTabs[1]!.getAttribute("title")).toContain("768px");
     await act(async () => {
@@ -159,9 +159,6 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     for (const label of [
       "Undo",
       "Redo",
-      "Select (V)",
-      "Free Move (M)",
-      "Pan Canvas (H)",
       "Snap to grid",
       "Element outlines",
       "Zoom out (⌘−)",
@@ -171,10 +168,32 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     ]) {
       expect(barButtons.filter((l) => l === label), `viewport bar control "${label}"`).toHaveLength(1);
     }
+    // The three quick tools are tabs of the same liquid bar as the breakpoint switcher, again exactly once each,
+    // and choosing one changes the canvas tool.
+    const quick = () => Array.from(bar!.querySelectorAll<HTMLElement>('[aria-label="Quick tools"] [role="tab"]'));
+    expect(quick().map((b) => b.getAttribute("aria-label"))).toEqual(["Select (V)", "Free Move (M)", "Pan Canvas (H)"]);
+    expect(quick().map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(store().canvasTool).toBe("select");
+    await act(async () => {
+      quick()[2]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flush();
+    expect(store().canvasTool).toBe("pan");
+    expect(quick().map((b) => b.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
+    // the toolbar's own tool switcher (desktop) follows the same state
+    const toolbarTabs = Array.from(host.querySelectorAll<HTMLElement>('[aria-label="Canvas tools"] [role="tab"]'));
+    expect(toolbarTabs.map((b) => b.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
+    await act(async () => {
+      quick()[0]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flush();
+    expect(store().canvasTool).toBe("select");
     // …and nothing else: the "All screens / Only <screen>" chip left the bar (the screen-scope toggle lives in the
     // Design panel); in its place above the bar floats the "AI" chip that turns the bar into the AI chat box.
     expect(barButtons.filter((l) => /syncing edits across/i.test(l))).toHaveLength(0);
-    expect(barButtons).toHaveLength(11);
+    // 8 buttons (undo, redo, snap, outlines, zoom out / reset / in, fit) + 3 quick tools + 3 breakpoints, nothing more
+    expect(barButtons).toHaveLength(8);
+    expect(bar!.querySelectorAll('[role="tab"]')).toHaveLength(6);
     const aiChip = document.querySelector("[data-studio-ai-chip]");
     expect(aiChip).toBeTruthy();
     expect(bar!.contains(aiChip)).toBe(false);
