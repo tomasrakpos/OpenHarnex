@@ -2,7 +2,7 @@
 // build steps, live 16:9 scaled preview thumbnail, and spring-jelly Preview / Code
 // action buttons. Card chrome is intentionally kept in English regardless of site
 // language so layout, metrics, and actions stay crisp and balanced.
-import { Loader2, Terminal } from "lucide-react";
+import { AlertTriangle, Loader2, Terminal } from "lucide-react";
 import * as React from "react";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import type { ChatArtifactSplit } from "@/lib/codefiles";
@@ -16,6 +16,11 @@ interface ArtifactCardProps {
   messageId: string;
   artifact: ChatArtifactSplit;
   skillMode?: string | null;
+  /**
+   * The reply stopped before the project was finished (token limit, dropped connection). The card must not
+   * pretend otherwise: no thumbnail of a half-written page (it renders blank) and no "steps completed".
+   */
+  unfinished?: boolean;
 }
 
 const THUMB_LOCK_STYLE =
@@ -113,7 +118,7 @@ function deriveProjectKind(files: VirtualFile[], skillMode?: string | null): str
   return "Code";
 }
 
-export function ArtifactCard({ messageId, artifact, skillMode }: ArtifactCardProps) {
+export function ArtifactCard({ messageId, artifact, skillMode, unfinished = false }: ArtifactCardProps) {
   const setSelectedArtifactMessageId = useUiStore((s) => s.setSelectedArtifactMessageId);
   const setRightTab = useUiStore((s) => s.setRightTab);
   const setMobilePanelOpen = useUiStore((s) => s.setMobilePanelOpen);
@@ -141,9 +146,9 @@ export function ArtifactCard({ messageId, artifact, skillMode }: ArtifactCardPro
   // Build a stable signature for file contents so streaming trailing prose
   // (`afterText`) never rebuilds or flickers the live thumbnail iframe.
   const filesSignature = React.useMemo(() => {
-    if (artifact.isBuilding || artifact.files.length === 0) return "";
+    if (artifact.isBuilding || unfinished || artifact.files.length === 0) return "";
     return artifact.files.map((f) => `${f.path}:${f.content.length}:${f.content.slice(-32)}`).join("|");
-  }, [artifact.files, artifact.isBuilding]);
+  }, [artifact.files, artifact.isBuilding, unfinished]);
 
   const filesRef = React.useRef(artifact.files);
   filesRef.current = artifact.files;
@@ -185,7 +190,9 @@ export function ArtifactCard({ messageId, artifact, skillMode }: ArtifactCardPro
   const stepCount = artifact.steps.length;
   const stepsSummary = artifact.isBuilding
     ? "Building..."
-    : stepCount === 1
+    : unfinished
+      ? "Stopped before it finished"
+      : stepCount === 1
       ? "1 step completed"
       : `${stepCount} steps completed`;
   const kindLabel = deriveProjectKind(artifact.files, skillMode);
@@ -207,9 +214,11 @@ export function ArtifactCard({ messageId, artifact, skillMode }: ArtifactCardPro
                 if (!artifact.isBuilding) setStepsExpanded((v) => !v);
               }}
             >
-              <span className="brc-ok" aria-hidden="true">
+              <span className="brc-ok" aria-hidden="true" data-unfinished={unfinished || undefined}>
                 {artifact.isBuilding ? (
                   <Loader2 className="size-3 animate-spin" />
+                ) : unfinished ? (
+                  <AlertTriangle className="size-3 text-[var(--warning)]" />
                 ) : (
                   <svg
                     width="12"
@@ -302,6 +311,11 @@ export function ArtifactCard({ messageId, artifact, skillMode }: ArtifactCardPro
                   <span className="text-[11.5px] font-medium text-[var(--muted-foreground)]">
                     Rendering preview...
                   </span>
+                </>
+              ) : unfinished ? (
+                <>
+                  <Terminal className="size-6 opacity-80" />
+                  <span className="text-[11.5px] font-medium text-[var(--muted-foreground)]">Not finished</span>
                 </>
               ) : (
                 <Terminal className="size-6 opacity-80" />

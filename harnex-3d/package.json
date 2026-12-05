@@ -1,0 +1,23 @@
+{
+  "name": "harnex-3d",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Harnex — an immersive 3D wordmark experience (Three.js + Vite).",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "bake:glyphs": "node scripts/bake-glyphs.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.0",
+    "@fontsource/instrument-serif": "^5.3.0",
+    "@fontsource/syne": "^5.3.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "opentype.js": "^1.3.4",
+    "vite": "^6.0.7"
+  }
+}

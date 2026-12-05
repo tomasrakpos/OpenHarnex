@@ -406,11 +406,15 @@ describe("Studio Design sidebar (rendered workspace)", () => {
     expect(explicitOf(headingId)["text-align"]).toBe("right");
     expect(explicitOf(headingId, "tablet")["text-align"]).toBeUndefined();
 
-    // Turn per-breakpoint overrides ON via the real ViewportBar toggle.
-    const scopeBtn = Array.from(bar.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      /All screens|همهٔ سایزها/.test(b.textContent ?? ""),
-    );
-    expect(scopeBtn, "responsive override toggle").toBeTruthy();
+    // Turn per-breakpoint overrides ON via the real toggle. It lives in the Design panel only: the chip that used to
+    // sit above the viewport bar was replaced by the "AI" button, so the bar itself carries no scope control.
+    const isScopeToggle = (b: HTMLButtonElement) => /All screens|همهٔ سایزها/.test(b.textContent ?? "");
+    expect(Array.from(bar.querySelectorAll<HTMLButtonElement>("button")).filter(isScopeToggle), "no scope toggle in the viewport bar").toHaveLength(0);
+    const dockChip = host.querySelector("[data-studio-ai-chip]");
+    expect(dockChip, "the AI button above the bar").toBeTruthy();
+    expect(isScopeToggle(dockChip as HTMLButtonElement)).toBe(false);
+    const scopeBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) => !bar.contains(b) && isScopeToggle(b));
+    expect(scopeBtn, "responsive override toggle (Design panel)").toBeTruthy();
     await mouseClick(scopeBtn!);
     await flush(80);
     expect(store().responsiveOverride).toBe(true);

@@ -103,8 +103,31 @@ export function shouldChargeCredits(source: BillingSource): boolean {
  * leaving the user staring at a spinner. (The timer covers the wait for
  * response headers; an established SSE stream is never cut by it.)
  */
-// Phase 6.3: Sub-5s router upstream timeout so stalled/429 providers fail over rapidly (< 5s)
+// Phase 6.3: Sub-5s router upstream timeout so stalled/429 providers fail over rapidly (< 5s) -- for a SHORT prompt.
 const ROUTER_UPSTREAM_TIMEOUT_MS = 4_500;
+
+/**
+ * The edge platform wants the first byte of a response within ~25 s; every router attempt shares that budget.
+ */
+const FIRST_BYTE_BUDGET_MS = 23_000;
+
+/**
+ * How long one router member may take to START answering.
+ *
+ * A fixed 4.5 s is right for "hello" and impossible for a build request: the time to the first byte grows with the
+ * size of the prompt, so as a project grew to tens of kilobytes (and the design skills were added on top) every
+ * member "timed out", the router ran out of members and answered "the model is busy". The wait now scales with the
+ * prompt (still 4.5 s for a tiny one), is shorter for each later attempt, and never uses more than what is left
+ * of the budget. Returns 0 when there is no longer enough time for another attempt.
+ */
+export function routerAttemptTimeoutMs(promptTokens: number, elapsedMs: number): number {
+  const remaining = FIRST_BYTE_BUDGET_MS - Math.max(0, elapsedMs);
+  // Less than a useful wait is left: do not start an attempt that cannot succeed.
+  if (remaining < 4_500) return 0;
+  const wanted = Math.min(20_000, ROUTER_UPSTREAM_TIMEOUT_MS + Math.max(0, promptTokens) * 1.5);
+  // A floor of 3 s for a sensible wait, then never more than what is left (keeping 1 s to answer).
+  return Math.floor(Math.min(remaining - 1_000, Math.max(3_000, Math.min(wanted, remaining * 0.6))));
+}
 
 /**
  * Billing identity of one attempt: minted by the server, never taken from the
@@ -356,6 +379,8 @@ interface ValidBody {
   stream: boolean;
   promptEstimate: number;
   skillMode: SkillMode;
+  /** The client is carrying on a reply that was cut off inside a code block (the answer starts as code). */
+  continueInFence: boolean;
   routerId?: string;
   userProviderId?: string;
   userModelId?: string;
@@ -498,6 +523,7 @@ export function validateChatRequest(value: unknown, maxTokensCap = MAX_TOKENS): 
     stream,
     promptEstimate: estimateMessageTokens(clean),
     skillMode: normalizeSkillMode(value.skillMode),
+    continueInFence: value.continueInFence === true,
     ...(routerId ? { routerId } : {}),
     ...(userProviderId ? { userProviderId } : {}),
     ...(userModelId ? { userModelId } : {}),
@@ -813,7 +839,7 @@ async function executeByokChat(
         status: stats.streamError ? "error" : stats.interrupted ? "interrupted" : "ok",
         latency_ms: Date.now() - started,
       });
-    }, undefined, { buildMode: skillCtx.needsPreview });
+    }, undefined, { buildMode: skillCtx.needsPreview, startInFence: valid.continueInFence });
     return new Response(stream, {
       status: 200,
       headers: apiHeaders(request, env, {
@@ -1211,12 +1237,19 @@ async function executeRouterChat(
   const candidates = resolved.members.map((m) => ({ ...m, id: m.memberId }));
   const providerKeysCache = new Map<string, Awaited<ReturnType<typeof listProviderKeys>>>();
 
+  // What the upstream will really be sent: the client's messages plus the skill prompt injected below.
+  const routerPromptTokens = valid.promptEstimate + Math.ceil(skillCtx.modeASystemPrompt.length / 3.2);
+
   const failover = await executeWithRouterFailover<typeof candidates[number], SuccessPayload>({
     routerId: resolved.router.id,
     members: candidates,
     scheduler: serverRouterScheduler,
     maxAttempts: ROUTER_MAX_FAILOVER_ATTEMPTS,
     execute: async (member, { markStreamStarted }) => {
+      const attemptTimeoutMs = routerAttemptTimeoutMs(routerPromptTokens, Date.now() - started);
+      if (attemptTimeoutMs === 0) {
+        return { ok: false, error: { status: 504, message: "Upstream model timed out.", timeout: true } };
+      }
       if (member.billingSource === "site" && member.providerRow) {
         const provider = member.providerRow;
         let keys = providerKeysCache.get(provider.id);
@@ -1235,7 +1268,7 @@ async function executeRouterChat(
           );
         const outcome = await callWithRotation(env, provider, keys, build, (line) => {
           console.warn(`[server-chat:router] ${line}`);
-        }, { timeoutMs: ROUTER_UPSTREAM_TIMEOUT_MS, ctx });
+        }, { timeoutMs: attemptTimeoutMs, ctx });
         if (!outcome.response) {
           const failure = outcome.failure ?? { status: 503, message: "Upstream model unavailable." };
           return {
@@ -1270,7 +1303,7 @@ async function executeRouterChat(
           valid.stream,
         );
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), ROUTER_UPSTREAM_TIMEOUT_MS);
+        const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
         try {
           const resp = await safeFetch(
             new URL(upstreamReq.url),
@@ -1278,7 +1311,7 @@ async function executeRouterChat(
               ...upstreamReq.init,
               signal: controller.signal,
             },
-            { timeoutMs: ROUTER_UPSTREAM_TIMEOUT_MS },
+            { timeoutMs: attemptTimeoutMs },
           );
           clearTimeout(timer);
           if (!resp.ok) {
@@ -1396,7 +1429,7 @@ async function executeRouterChat(
         };
       },
       { baseUrl: member.providerRow?.base_url ?? member.userProviderRow?.base_url ?? null },
-      { buildMode: skillCtx.needsPreview },
+      { buildMode: skillCtx.needsPreview, startInFence: valid.continueInFence },
     );
     return new Response(stream, {
       status: 200,
@@ -2047,7 +2080,7 @@ export async function handleServerChat(
 
   const outcome = await callWithRotation(env, provider, keys, build, (line) => {
     console.warn(`[server-chat] ${line}`);
-  }, { ctx });
+  }, { ctx, deadlineAt: started + FIRST_BYTE_BUDGET_MS });
 
   if (!outcome.response) {
     // Nothing answered: no tokens were consumed, so the hold is released in
@@ -2092,7 +2125,7 @@ export async function handleServerChat(
         };
       },
       { baseUrl: provider.base_url },
-      { buildMode: skillCtx.needsPreview },
+      { buildMode: skillCtx.needsPreview, startInFence: valid.continueInFence },
     );
     return new Response(stream, {
       status: 200,

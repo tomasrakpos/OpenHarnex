@@ -79,7 +79,9 @@ function displacementMap(
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
+  // CPU-backed on purpose: the map is filled with putImageData and only read back
+  // via toDataURL, so a GPU canvas would add a synchronous GPU-process round trip.
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return "";
 
   let url = "";

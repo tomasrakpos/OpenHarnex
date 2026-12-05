@@ -768,12 +768,15 @@ export interface StreamSettlement {
   settlementStatus?: string;
 }
 
+/** How long the relay is silent before it sends a keep-alive comment to the browser. */
+export const STREAM_HEARTBEAT_MS = 12_000;
+
 export function pipeNormalizedStream(
   format: ApiFormat,
   upstream: ReadableStream<Uint8Array>,
   onDone: (stats: StreamStats) => void | Promise<void | StreamSettlement | null>,
   ctx?: UsageContext,
-  channelOptions?: { buildMode?: boolean },
+  channelOptions?: { buildMode?: boolean; startInFence?: boolean },
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -783,8 +786,17 @@ export function pipeNormalizedStream(
   // byte-identical (the Studio extracts them) and drops planning/reasoning
   // prose BEFORE it leaves the edge, for every provider format. Billing still
   // counts RAW upstream chars — the provider charges for everything generated.
-  const channelFilter = createChatChannelFilter({ buildMode: channelOptions?.buildMode });
+  const channelFilter = createChatChannelFilter({
+    buildMode: channelOptions?.buildMode,
+    startInFence: channelOptions?.startInFence,
+  });
   let openAiDoneEmitted = false;
+  // What the UPSTREAM said about how its answer ended. Remembered so that a stream which was simply cut (the
+  // provider hung up, a network drop between the edge and the provider) is NOT given a made-up clean ending: the
+  // browser must be able to tell "finished" from "stopped", and a real `length` / `max_tokens` finish reason must
+  // not be overwritten by a later synthetic "stop".
+  let upstreamFinish: string | null = null;
+  let upstreamDone = false;
   // Provider-specific usage is adapted per event; a provider that never sends
   // a usage frame simply leaves the tracker empty (never a silent zero).
   const usageTracker = new StreamUsageTracker(format, ctx);
@@ -851,6 +863,7 @@ export function pipeNormalizedStream(
         if (tail) out.push(`data: ${JSON.stringify({ choices: [{ delta: { content: tail } }] })}`);
         out.push("data: [DONE]");
         openAiDoneEmitted = true;
+        upstreamDone = true;
         continue;
       }
       let parsed: Record<string, unknown>;
@@ -875,6 +888,8 @@ export function pipeNormalizedStream(
         if (cached !== undefined) stats.cachedTokens = cached;
       }
       const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+      const finishReason = (choices[0] as { finish_reason?: unknown } | undefined)?.finish_reason;
+      if (typeof finishReason === "string" && finishReason) upstreamFinish = finishReason;
       const delta = (choices[0] as { delta?: { content?: unknown; reasoning_content?: unknown } } | undefined)?.delta;
       if (delta && typeof delta.content === "string") {
         stats.textChars += delta.content.length; // RAW chars for billing
@@ -941,7 +956,10 @@ export function pipeNormalizedStream(
           }
         }
         const delta = parsed.delta as { stop_reason?: string } | undefined;
-        emit(controller, { choices: [{ delta: {}, finish_reason: delta?.stop_reason ?? "stop" }] });
+        upstreamFinish = delta?.stop_reason ?? "stop";
+        emit(controller, { choices: [{ delta: {}, finish_reason: upstreamFinish }] });
+      } else if (type === "message_stop") {
+        upstreamDone = true;
       }
       return;
     }
@@ -981,7 +999,10 @@ export function pipeNormalizedStream(
         stats.completionTokens = usage.candidatesTokenCount;
         if (typeof usage.cachedContentTokenCount === "number") stats.cachedTokens = usage.cachedContentTokenCount;
       }
-      if (first.finishReason) emit(controller, { choices: [{ delta: {}, finish_reason: first.finishReason }] });
+      if (first.finishReason) {
+        upstreamFinish = first.finishReason;
+        emit(controller, { choices: [{ delta: {}, finish_reason: first.finishReason }] });
+      }
       return;
     }
 
@@ -1019,6 +1040,36 @@ export function pipeNormalizedStream(
     }
   };
 
+  let cancelled = false;
+  let pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+  /**
+   * The next chunk from the upstream. While it takes long (a reasoning model thinking, a provider queueing) a
+   * comment line is sent every few seconds: every SSE client ignores it, but proxies and the browser's own
+   * "nothing for 90 seconds" watchdog see that the connection is alive.
+   */
+  const nextChunk = async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (!pendingRead) pendingRead = reader!.read();
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const beat = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), STREAM_HEARTBEAT_MS);
+      });
+      const result = await Promise.race([pendingRead, beat]);
+      if (timer !== undefined) clearTimeout(timer);
+      if (result) {
+        pendingRead = null;
+        return result;
+      }
+      if (cancelled) return { done: true, value: undefined };
+      try {
+        controller.enqueue(encoder.encode(": keepalive\n\n"));
+      } catch {
+        // The consumer went away between the check and the write.
+        return { done: true, value: undefined };
+      }
+    }
+  };
+
   return new ReadableStream<Uint8Array>({
     start() {
       reader = upstream.getReader();
@@ -1036,7 +1087,7 @@ export function pipeNormalizedStream(
         // not stall the stream: keep reading the next chunk immediately instead
         // of returning empty and waiting for a pull that never comes.
         while (controller.desiredSize !== null && controller.desiredSize > 0) {
-          const { done, value } = await reader.read();
+          const { done, value } = await nextChunk(controller);
           if (done) {
             buffer += decoder.decode();
             const tail = buffer.trim();
@@ -1052,17 +1103,22 @@ export function pipeNormalizedStream(
             // Release any held legitimate prose before the terminal markers.
             const flushed = channelFilter.flush();
             if (flushed) emit(controller, { choices: [{ delta: { content: flushed } }] });
+            // A "custom" gateway has no ending of its own to wait for. For the known formats the upstream either said
+            // it was finished or it did not: only then is a [DONE] / "stop" sent on. A stream that was cut stays cut.
+            const knownEnding = format === "custom" || upstreamDone || upstreamFinish !== null || Boolean(stats.streamError);
             if (format === "openai") {
-              if (!openAiDoneEmitted) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+              if (!openAiDoneEmitted && knownEnding) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
             } else {
               if (!stats.streamError) {
                 const usage = {
                   ...(stats.promptTokens !== undefined ? { prompt_tokens: stats.promptTokens } : {}),
                   ...(stats.completionTokens !== undefined ? { completion_tokens: stats.completionTokens } : {}),
                 };
-                emit(controller, { choices: [{ delta: {}, finish_reason: "stop" }], usage });
+                // The real finish reason (`max_tokens`, `MAX_TOKENS`, ...) was already sent: do not overwrite it.
+                const needsStop = upstreamFinish === null && knownEnding;
+                emit(controller, { choices: [{ delta: {}, ...(needsStop ? { finish_reason: "stop" } : {}) }], usage });
               }
-              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+              if (knownEnding) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
             }
             await finalize(Boolean(stats.streamError));
             maybeEmitSettlement(controller);
@@ -1092,6 +1148,7 @@ export function pipeNormalizedStream(
       }
     },
     async cancel(reason) {
+      cancelled = true;
       try {
         await reader?.cancel(reason);
       } catch {

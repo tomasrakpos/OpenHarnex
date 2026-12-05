@@ -19,6 +19,7 @@ import { completePendingLocalWipe, enforceLocalDataOwnership } from "@/lib/owner
 import {
   loadAuthPanel,
   loadCommandPalette,
+  getLoadedGlassIntro,
   loadGlassIntro,
   loadModelPicker,
   loadProvidersPage,
@@ -56,7 +57,49 @@ const AuthPanel = React.lazy(loadAuthPanel);
 const SmokeLogin = React.lazy(loadSmokeLogin);
 const RightPanel = React.lazy(loadRightPanel);
 const RightPanelBody = React.lazy(loadRightPanelBody);
-const GlassIntro = React.lazy(loadGlassIntro);
+
+/**
+ * Plays the intro. main.tsx resolves the chunk before the first render, so the
+ * real intro normally commits on the very first frame. Going through React.lazy
+ * there would always commit a blank fallback first and only swap the intro in
+ * on a later retry render (measured: ~300 ms of an empty screen at 4x CPU).
+ * If the chunk is not in yet, the same solid cover is held until it arrives;
+ * if it never does, the intro is skipped instead of taking the page down.
+ */
+function IntroGate({
+  ready,
+  onFinish,
+  lightBackground,
+}: {
+  ready: boolean;
+  onFinish: () => void;
+  lightBackground: boolean;
+}) {
+  const [Intro, setIntro] = React.useState<ReturnType<typeof getLoadedGlassIntro>>(getLoadedGlassIntro);
+  React.useEffect(() => {
+    if (Intro) return undefined;
+    let alive = true;
+    loadGlassIntro().then(
+      (module) => {
+        if (alive) setIntro(() => module.default);
+      },
+      () => {
+        if (alive) onFinish();
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [Intro, onFinish]);
+  if (Intro) return <Intro ready={ready} onFinish={onFinish} />;
+  return (
+    <div
+      aria-hidden="true"
+      data-slot="glass-intro-fallback"
+      className={cn("fixed inset-0 z-[200]", lightBackground ? "bg-[#f2f3fa]" : "bg-[#05050a]")}
+    />
+  );
+}
 
 function ViewLoadingFallback() {
   return (
@@ -659,20 +702,7 @@ export default function App() {
       ) : null}
 
       {!introDone ? (
-        <React.Suspense
-          fallback={
-            <div
-              aria-hidden="true"
-              data-slot="glass-intro-fallback"
-              className={cn(
-                "fixed inset-0 z-[200]",
-                lightBackground ? "bg-[#f2f3fa]" : "bg-[#05050a]",
-              )}
-            />
-          }
-        >
-          <GlassIntro ready={booted} onFinish={finishIntro} />
-        </React.Suspense>
+        <IntroGate ready={booted} onFinish={finishIntro} lightBackground={lightBackground} />
       ) : null}
     </>
   );

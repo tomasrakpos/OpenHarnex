@@ -12,6 +12,7 @@
 
 import { db } from "@/db";
 import { classifyBuildIntent } from "@/lib/buildIntent";
+import { MAX_HISTORY_MESSAGES, SNAPSHOT_HEADER, buildProjectSnapshotText } from "@/lib/context";
 import { extractProjectFiles, mergeProjectFileVersions } from "@/lib/codefiles";
 import {
   CORE_SYSTEM_BLOCK,
@@ -27,7 +28,15 @@ import {
 import { uuidId } from "@/lib/id";
 import type { ChatMessageInput, Message, ProjectVersion, VirtualFile } from "@/lib/types";
 
-export const MAX_RECENT_HISTORY_MESSAGES = 15;
+/**
+ * The most messages ever sent. This used to be 15, applied silently: after about seven exchanges the start of the
+ * conversation simply stopped existing for the model. History is now limited by size (see `compactForApi` in the
+ * chats store), which keeps everything that fits and folds the rest into a summary.
+ */
+export const MAX_RECENT_HISTORY_MESSAGES = MAX_HISTORY_MESSAGES;
+
+/** A project dump in the system prompt (only used when the thread itself has none) stays under the server's cap. */
+const SYSTEM_CODE_STATE_MAX = 22_000;
 
 /**
  * Build-intent continuity directive for the browser BYOK path (anti-greeting +
@@ -70,7 +79,34 @@ export async function resolveLatestCodeState(
 ): Promise<ResolvedCodeState | null> {
   if (!conversationId) return null;
 
-  // 1. Cloud Single Source of Truth (`project_artifacts` where `is_current = true`)
+  // 1. The thread being answered is the truth about the current project. Every assistant turn's files are applied on
+  //    top of the previous state (newest wins per path, a cut-off file never replaces a complete one), so a partial
+  //    edit still yields the full project. A stored "latest version" can belong to another branch or hold only the
+  //    files of the last partial edit; it is only a fallback, and asking the cloud for it costs a round trip on
+  //    every message.
+  if (threadMessages && threadMessages.length > 0) {
+    let merged: VirtualFile[] = [];
+    let version = 0;
+    for (const msg of threadMessages) {
+      if (msg.role !== "assistant" || !msg.content.trim()) continue;
+      const extracted = extractProjectFiles(msg.content);
+      if (extracted.length === 0) continue;
+      merged = mergeProjectFileVersions(merged, extracted);
+      version += 1;
+    }
+    if (merged.length > 0) {
+      const primary = merged[0]!;
+      return {
+        version,
+        filePath: primary.path,
+        codeContent: primary.content,
+        files: merged,
+        previewType: inferPreviewType(merged),
+      };
+    }
+  }
+
+  // 2. Cloud `project_artifacts` (`is_current = true`) when online & authenticated
   const cloudLatest = await getLatestCloudArtifact(conversationId);
   if (cloudLatest && cloudLatest.codeContent.trim()) {
     return {
@@ -82,7 +118,7 @@ export async function resolveLatestCodeState(
     };
   }
 
-  // 2. Local Dexie `db.versions` cache
+  // 3. Local Dexie `db.versions` cache
   try {
     const localVersions = await db.versions.where("chatId").equals(conversationId).toArray();
     if (localVersions.length > 0) {
@@ -107,31 +143,6 @@ export async function resolveLatestCodeState(
     }
   } catch {
     // Ignore Dexie read errors in non-browser unit tests.
-  }
-
-  // 3. Rebuild the CURRENT project from the thread: every assistant turn's
-  //    files are applied on top of the previous state (newest wins per path),
-  //    so a partial edit (only the changed file) still yields the full project.
-  if (threadMessages && threadMessages.length > 0) {
-    let merged: VirtualFile[] = [];
-    let version = 0;
-    for (const msg of threadMessages) {
-      if (msg.role !== "assistant" || !msg.content.trim()) continue;
-      const extracted = extractProjectFiles(msg.content);
-      if (extracted.length === 0) continue;
-      merged = mergeProjectFileVersions(merged, extracted);
-      version += 1;
-    }
-    if (merged.length > 0) {
-      const primary = merged[0]!;
-      return {
-        version,
-        filePath: primary.path,
-        codeContent: primary.content,
-        files: merged,
-        previewType: inferPreviewType(merged),
-      };
-    }
   }
 
   return null;
@@ -224,13 +235,15 @@ export function enrichChatInputsWithCodeState(
   codeState: ResolvedCodeState | null,
 ): ChatMessageInput[] {
   const systemMsgs = inputs.filter((m) => m.role === "system");
-  const convoMsgs = inputs
-    .filter((m) => m.role !== "system")
-    .slice(-MAX_RECENT_HISTORY_MESSAGES);
+  // Every turn is kept: the size budget (compactForApi) already decided what fits.
+  const convoMsgs = inputs.filter((m) => m.role !== "system").slice(-MAX_HISTORY_MESSAGES);
 
   const existingSysText = systemMsgs.map((s) => s.content).join("\n\n").trim();
   const hasDirective = existingSysText.includes("اکیداً ممنوع است در ابتدای پیام‌ها");
   const hasCodeTag = existingSysText.includes("[CURRENT CODE STATE]");
+  // The project is already pinned in the conversation (the snapshot in the user's last message): it is not sent a
+  // second time here, where it could disagree with the first copy and push the system message past the server cap.
+  const projectAlreadyPinned = convoMsgs.some((m) => m.role === "user" && m.content.includes(SNAPSHOT_HEADER));
   // B7: chat is the default; an active project or an explicit build/edit is build.
   const intent = classifyBuildIntent(inputs, { hasProject: Boolean(codeState) }).intent;
 
@@ -245,8 +258,12 @@ export function enrichChatInputsWithCodeState(
   }
   if (existingSysText) nextSysParts.push(existingSysText);
   if (intent === "build" && !hasDirective) nextSysParts.push(ITERATIVE_SYSTEM_DIRECTIVE);
-  if (!hasCodeTag && codeState) {
-    const block = formatCurrentCodeStateBlock(codeState).trim();
+  if (!hasCodeTag && !projectAlreadyPinned && codeState) {
+    let block = formatCurrentCodeStateBlock(codeState).trim();
+    if (block.length > SYSTEM_CODE_STATE_MAX) {
+      // Too big for one message: list every file, show what fits (never silently drop files).
+      block = `[CURRENT CODE STATE]\n${buildProjectSnapshotText(codeState.files, { budget: SYSTEM_CODE_STATE_MAX - 2_000 }) ?? ""}`.trim();
+    }
     if (block) nextSysParts.push(block);
   }
 
@@ -265,9 +282,11 @@ export async function persistGeneratedArtifactVersion(
   conversationId: string,
   messageId: string,
   assistantContent: string,
+  /** The whole project after this reply. Defaults to the files in this reply alone (older callers). */
+  projectFiles?: readonly VirtualFile[],
 ): Promise<ProjectVersion | null> {
   if (!conversationId || !assistantContent.trim()) return null;
-  const files = extractProjectFiles(assistantContent);
+  const files = projectFiles && projectFiles.length > 0 ? [...projectFiles] : extractProjectFiles(assistantContent);
   if (files.length === 0) return null;
 
   const primary =

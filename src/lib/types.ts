@@ -333,4 +333,9 @@ export interface VirtualFile {
   path: string;
   language: string;
   content: string;
+  /**
+   * Set when the reply ended inside this file's code block and the file looks unfinished (a cut-off). Such a
+   * file never replaces a complete earlier version of the same file: it would turn a working page into a blank one.
+   */
+  partial?: boolean;
 }

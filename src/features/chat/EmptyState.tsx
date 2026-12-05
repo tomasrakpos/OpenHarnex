@@ -1,5 +1,5 @@
 // chat feature: EmptyState; change its UI/flow here and keep related state/API calls in sync.
-import { ArrowRight, Coins, KeyRound, Lock, MessageCircle, ShieldCheck } from "lucide-react";
+import { ArrowRight, Coins, KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import * as React from "react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { ProviderIcon } from "@/components/ProviderIcon";
 import { buildComposerModels, resolveComposerModelId } from "@/features/chat/modelOptions";
 import { IntelligencePicker, type ReasoningEffort } from "@/features/chat/IntelligencePicker";
 import { StudioEntryButton } from "@/features/studio/StudioEntryButton";
-import { preloadChatSurfaces } from "@/lib/preload";
+import { loadProviderWizard, preloadChatSurfaces, warmSignIn } from "@/lib/preload";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
@@ -268,12 +268,6 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
         className="chat-dock-hero flex w-full flex-col items-center text-center"
       >
-        <div className="mb-4 flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-glass)] px-3 py-1.5 shadow-xs backdrop-blur-md sm:mb-5">
-          <MessageCircle className="size-3.5 text-[var(--primary)]" />
-          <span className="text-[11.5px] font-medium tracking-wide text-[var(--muted-foreground)]">
-            {t("app.tagline")}
-          </span>
-        </div>
         <h1
           className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[38px]"
           dir="auto"
@@ -308,7 +302,13 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
               {t("auth.signInToUnlockDesc")}
             </p>
           </div>
-          <Button onClick={() => setAuthGateOpen(true)} className="mt-1">
+          <Button
+            onClick={() => setAuthGateOpen(true)}
+            onPointerEnter={warmSignIn}
+            onPointerDown={warmSignIn}
+            onFocus={warmSignIn}
+            className="mt-1"
+          >
             <Coins className="size-4" />
             {t("auth.signInGetCredits")}
             <ArrowRight className="size-4" />
@@ -323,7 +323,11 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
           </div>
           <p className="max-w-[360px] text-[13px] text-[var(--muted-foreground)]">{t("chat.emptyNoProvider")}</p>
           <div className="flex gap-2">
-            <Button onClick={() => openWizard()}>
+            <Button
+              onClick={() => openWizard()}
+              onPointerEnter={() => void loadProviderWizard().catch(() => undefined)}
+              onFocus={() => void loadProviderWizard().catch(() => undefined)}
+            >
               {t("chat.emptyAddProvider")}
               <ArrowRight className="size-4" />
             </Button>

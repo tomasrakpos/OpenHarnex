@@ -9,6 +9,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { LoaderCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { SoftBoundary } from "@/components/ui/soft-boundary";
 import { loadLogo3D } from "@/lib/preload";
 
 const LazyLogo3D = React.lazy(loadLogo3D);
@@ -185,20 +186,22 @@ export function SmokeLogin({
           transition={{ duration: reduce ? 0.2 : 0.65, ease: [0.22, 1, 0.36, 1] }}
           className="absolute inset-0 z-0 h-full w-full"
         >
-          <Suspense fallback={<div className="size-full" />}>
-            <LazyLogo3D
-              fullBleedAuthLayout
-              autoRotate={!reduce}
-              autoRotateSpeed={9}
-              glowIntensity={0.85}
-              glowSurge={isActive}
-              paused={stage === "covered"}
-              frostiness={0.245}
-              thickness={1.28}
-              backgroundColor="#0a0911"
-              enableZoom={false}
-            />
-          </Suspense>
+          <SoftBoundary fallback={<div className="size-full" />}>
+            <Suspense fallback={<div className="size-full" />}>
+              <LazyLogo3D
+                fullBleedAuthLayout
+                autoRotate={!reduce}
+                autoRotateSpeed={9}
+                glowIntensity={0.85}
+                glowSurge={isActive}
+                paused={stage === "covered"}
+                frostiness={0.245}
+                thickness={1.28}
+                backgroundColor="#0a0911"
+                enableZoom={false}
+              />
+            </Suspense>
+          </SoftBoundary>
         </motion.div>
 
         <div

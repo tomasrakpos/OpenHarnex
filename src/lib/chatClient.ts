@@ -17,7 +17,9 @@ import {
   withSameOriginProxyInit,
 } from "@/lib/http";
 import { redactSecrets } from "@/lib/errors";
+import { STREAM_IDLE_MS, createIdleWatchdog } from "@/lib/idleWatchdog";
 import { joinUrl } from "@/lib/normalize";
+import { learnedOutputLimit, parseMaxTokensLimit, rememberOutputLimit } from "@/lib/outputLimit";
 import { SSEDecoder, getPath, parseStreamEvent } from "@/lib/sse";
 import { sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
 import type {
@@ -145,9 +147,30 @@ export function buildOpenAIMessages(messages: ChatMessageInput[]) {
   });
 }
 
+/**
+ * Anthropic and Gemini expect turns to alternate. A project snapshot sent in several parts (or an unanswered message
+ * followed by a new one) puts two messages of the same role next to each other: they are joined into one.
+ */
+export function mergeAdjacentSameRole(messages: ChatMessageInput[]): ChatMessageInput[] {
+  const out: ChatMessageInput[] = [];
+  for (const message of messages) {
+    const previous = out[out.length - 1];
+    if (previous && previous.role === message.role && message.role !== "system") {
+      out[out.length - 1] = {
+        ...previous,
+        content: [previous.content, message.content].filter(Boolean).join("\n\n"),
+        ...(previous.images || message.images ? { images: [...(previous.images ?? []), ...(message.images ?? [])] } : {}),
+        ...(previous.videos || message.videos ? { videos: [...(previous.videos ?? []), ...(message.videos ?? [])] } : {}),
+      };
+    } else {
+      out.push(message);
+    }
+  }
+  return out;
+}
+
 export function buildAnthropicMessages(messages: ChatMessageInput[]) {
-  return messages
-    .filter((m) => m.role !== "system")
+  return mergeAdjacentSameRole(messages.filter((m) => m.role !== "system"))
     .map((m) => {
       const parts: unknown[] = [];
       if (m.content) parts.push({ type: "text", text: m.content });
@@ -158,8 +181,7 @@ export function buildAnthropicMessages(messages: ChatMessageInput[]) {
 }
 
 export function buildGeminiContents(messages: ChatMessageInput[]) {
-  return messages
-    .filter((m) => m.role !== "system")
+  return mergeAdjacentSameRole(messages.filter((m) => m.role !== "system"))
     .map((m) => {
       const parts: unknown[] = [];
       if (m.content) parts.push({ text: m.content });
@@ -479,6 +501,12 @@ export interface StreamChatOptions {
   params: ChatParams;
   signal: AbortSignal;
   proxyUrl?: string;
+  /**
+   * Set when the app raised the output budget above the user's own setting (a build needs room for a whole page).
+   * If the provider then refuses the request with a 400/422 whose wording cannot be read, it is asked once more
+   * with this value: what the user had set, which is what worked before.
+   */
+  fallbackMaxTokens?: number;
   onDelta: (delta: StreamDelta) => void;
 }
 
@@ -489,6 +517,11 @@ export interface StreamChatResult {
   latencyMs: number;
   firstTokenMs?: number;
   finishReason?: string;
+  /**
+   * True when the stream ended the way a stream ends (a finish reason, `[DONE]` or Anthropic's `message_stop`).
+   * False means the connection just stopped and the reply may be incomplete.
+   */
+  terminated?: boolean;
   /**
    * Server-reported settlement for site-billed router traffic. Absent for BYOK
    * providers (which never charge credits) and for older servers.
@@ -597,7 +630,11 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   const { provider, apiKey, modelId, messages, params, signal, proxyUrl, onDelta } = options;
   const url = chatUrl(provider, modelId);
   const headers = requestHeaders(provider, apiKey);
-  const body = buildBody(provider, modelId, messages, params, true);
+  // A provider that has already told us how much it can write is not asked for more.
+  const limitKey = `${provider.id}:${modelId}`;
+  const knownLimit = learnedOutputLimit(limitKey);
+  let requestedTokens = knownLimit && params.maxTokens > knownLimit ? knownLimit : params.maxTokens;
+  let body = buildBody(provider, modelId, messages, requestedTokens === params.maxTokens ? params : { ...params, maxTokens: requestedTokens }, true);
 
   const started = performance.now();
   let firstTokenMs: number | undefined;
@@ -663,6 +700,25 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
     // Google AI Studio Gemma `:free` behind OpenRouter).
     if (response.status === 400 || response.status === 422) {
       const preview = await response.clone().text().catch(() => "");
+      // "max_tokens is too large ... supports at most N": ask again for what the model can actually write, and
+      // remember it so the next request does not fail the same way.
+      const allowedTokens = parseMaxTokensLimit(preview);
+      if (allowedTokens && allowedTokens < requestedTokens) {
+        rememberOutputLimit(limitKey, allowedTokens);
+        requestedTokens = allowedTokens;
+        body = buildBody(provider, modelId, messages, { ...params, maxTokens: allowedTokens }, true);
+        try {
+          await response.body?.cancel().catch(() => undefined);
+          response = await fetchWithCorsFallback(
+            url,
+            { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal, cache: "no-store" },
+            provider,
+            proxyUrl,
+          );
+        } catch {
+          // Keep the original error handling below if the retry itself cannot be sent.
+        }
+      }
       const rejectParams =
         /stream_options|extra_forbidden|unrecognized|unknown field|additional properties|top_p.*temperature|temperature.*top_p/i.test(
           preview,
@@ -711,6 +767,32 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
             // Keep original error handling below if retry fails.
           }
         }
+      }
+    }
+
+    // The app raised the output budget above the user's own setting and the provider still refused the request in
+    // words that could not be read: go back to what the user had set, which is what worked before. One extra try.
+    const fallbackTokens = options.fallbackMaxTokens;
+    if (
+      !response.ok &&
+      (response.status === 400 || response.status === 422) &&
+      fallbackTokens !== undefined &&
+      fallbackTokens > 0 &&
+      fallbackTokens < requestedTokens
+    ) {
+      rememberOutputLimit(limitKey, fallbackTokens);
+      requestedTokens = fallbackTokens;
+      body = buildBody(provider, modelId, messages, { ...params, maxTokens: fallbackTokens }, true);
+      try {
+        await response.body?.cancel().catch(() => undefined);
+        response = await fetchWithCorsFallback(
+          url,
+          { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal, cache: "no-store" },
+          provider,
+          proxyUrl,
+        );
+      } catch {
+        // Keep the original error handling below if the retry itself cannot be sent.
       }
     }
   }
@@ -768,6 +850,7 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
       usage: {},
       latencyMs: Math.round(performance.now() - started),
       firstTokenMs: Math.round(tookHeaders),
+      terminated: true,
     };
   }
 
@@ -783,14 +866,13 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   let reasoning = "";
   let usage: StreamUsage = {};
   let finishReason: string | undefined;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let sawTerminal = false;
 
-  const resetIdle = () => {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => controller.abort(), 90_000);
-  };
+  // Time spent in the background does not count towards the 90 s of silence.
+  const watchdog = createIdleWatchdog(STREAM_IDLE_MS, () => controller.abort());
 
   const consume = (event: import("@/lib/sse").SSEEvent) => {
+    if (event.data.trim() === "[DONE]" || event.event === "message_stop") sawTerminal = true;
     const delta = parseStreamEvent(
       provider.apiFormat,
       event,
@@ -815,11 +897,10 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   };
 
   try {
-    resetIdle();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      resetIdle();
+      watchdog.reset();
       const chunk = decoder.decode(value, { stream: true });
       if (!chunk) continue;
       if (provider.apiFormat === "custom" && provider.custom?.streamMode === "json") {
@@ -837,12 +918,16 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
       return { text, reasoning, usage, latencyMs: Math.round(performance.now() - started), firstTokenMs, finishReason: "aborted" };
     }
     if (isAbort(err)) {
-      throw makeApiError("timeout", "The stream stalled for 90 seconds and was stopped.");
+      throw makeApiError("timeout", `The stream stalled for ${Math.round(STREAM_IDLE_MS / 1000)} seconds and was stopped.`);
     }
     if (err instanceof Error && "kind" in err) throw err;
-    throw makeApiError(classifyException(err, false), err instanceof Error ? err.message : "Stream failed");
+    // The response had already started (it was a 200 with a body), so this is the connection dying in the middle of
+    // the reply, never a CORS problem: that can only happen before the first byte. `classifyException` calls every
+    // TypeError ("network error", Safari's "Load failed", "terminated") a CORS error, which hid the real cause,
+    // showed a "blocked by CORS" hint, and kept the interrupted reply from being picked up again.
+    throw makeApiError("network", "error.network");
   } finally {
-    if (idleTimer) clearTimeout(idleTimer);
+    watchdog.stop();
     signal.removeEventListener("abort", onAbort);
   }
 
@@ -864,6 +949,9 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
     latencyMs: Math.round(performance.now() - started),
     firstTokenMs,
     finishReason,
+    // Whole-document ("json") providers answer in one piece, so there is nothing to cut short.
+    terminated:
+      Boolean(finishReason) || sawTerminal || (provider.apiFormat === "custom" && provider.custom?.streamMode === "json"),
   };
 }
 

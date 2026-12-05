@@ -24,6 +24,7 @@ import {
   fetchCloudConversationDetail,
 } from "@/lib/cloudDb";
 import { resumeLeaf } from "@/lib/branching";
+import { DEV_WALLET_STORAGE_KEY } from "@/lib/previewMockAuth";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
 import { navigateToLobby, parseChatIdFromPath } from "@/lib/urlRouter";
 
@@ -404,6 +405,19 @@ export function isOwnStorageKey(key: string): boolean {
 }
 
 /**
+ * Keys that are the app's own but are NOT account data, so a sign-out must not remove them.
+ *
+ * Today that is only the preview mock's wallet (its balance). Removing it would let "sign out, sign in" mint a new
+ * mock account with a fresh 5 credits. It holds no chats, keys or tokens: nothing of the signed-out account's work
+ * can leak through it.
+ */
+const KEPT_ON_SIGN_OUT: ReadonlySet<string> = new Set([DEV_WALLET_STORAGE_KEY]);
+
+export function survivesSignOut(key: string): boolean {
+  return KEPT_ON_SIGN_OUT.has(key);
+}
+
+/**
  * Remove only this app's keys from a Storage instance.
  *
  * `includeAdmin` is false for `localStorage`: an admin session is not the
@@ -411,13 +425,14 @@ export function isOwnStorageKey(key: string): boolean {
  * separate `/admin` page out too. `sessionStorage` is per-tab scratch state and
  * is cleared in full.
  */
-function purgeOwnStorage(storage: Storage, includeAdmin: boolean): void {
+export function purgeOwnStorage(storage: Storage, includeAdmin: boolean): void {
   try {
     const keys: string[] = [];
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index);
       if (key === null) continue;
       if (!isOwnStorageKey(key)) continue;
+      if (survivesSignOut(key)) continue;
       if (!includeAdmin && key.startsWith("openharnex.admin.")) continue;
       keys.push(key);
     }

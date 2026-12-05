@@ -8,7 +8,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import * as React from "react";
-import { loadProvidersPage, loadSettingsDialog } from "@/lib/preload";
+import { loadProvidersPage, loadSearchDialog, loadSettingsDialog } from "@/lib/preload";
 import {
   AppleSpotlight,
   type SpotlightSearchResult,
@@ -137,7 +137,7 @@ export function AppNav({ className }: { className?: string }) {
       },
       {
         id: "new-chat",
-        label: t("chat.new"),
+        label: t("nav.newChat"),
         icon: <SquarePen />,
         onSelect: () => {
           closeSearch();
@@ -264,8 +264,8 @@ export function AppNav({ className }: { className?: string }) {
     const quickActions = [
       {
         id: "act-new",
-        keywords: [t("chat.new"), "new chat", "گفتگوی جدید", "جدید"],
-        label: t("chat.new"),
+        keywords: [t("nav.newChat"), "new chat", "گفتگوی جدید", "جدید"],
+        label: t("nav.newChat"),
         description: t("nav.chats"),
         icon: <SquarePen />,
         run: () => {
@@ -330,6 +330,7 @@ export function AppNav({ className }: { className?: string }) {
   const warmProviders = React.useCallback(() => {
     void loadProvidersPage().catch(() => undefined);
     void loadSettingsDialog().catch(() => undefined);
+    void loadSearchDialog().catch(() => undefined);
   }, []);
 
   return (

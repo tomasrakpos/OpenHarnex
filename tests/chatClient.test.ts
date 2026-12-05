@@ -246,3 +246,41 @@ describe("extractText", () => {
     expect(extractText(provider(), {})).toBe("");
   });
 });
+
+import { mergeAdjacentSameRole } from "../src/lib/chatClient";
+
+describe("alternating turns for Anthropic and Gemini", () => {
+  const parts = [
+    { role: "user" as const, content: "project part 1" },
+    { role: "user" as const, content: "project part 2" },
+    { role: "user" as const, content: "add a chat room" },
+    { role: "assistant" as const, content: "done" },
+    { role: "user" as const, content: "now fix it" },
+  ];
+
+  it("joins neighbouring messages of the same role into one", () => {
+    const merged = mergeAdjacentSameRole(parts);
+    expect(merged.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(merged[0]!.content).toBe("project part 1\n\nproject part 2\n\nadd a chat room");
+  });
+
+  it("keeps the images of every merged message", () => {
+    const merged = mergeAdjacentSameRole([
+      { role: "user", content: "a", images: [{ mimeType: "image/png", data: "1" }] },
+      { role: "user", content: "b", images: [{ mimeType: "image/png", data: "2" }] },
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.images).toHaveLength(2);
+  });
+
+  it("is applied to the Anthropic and Gemini request bodies, and an alternating thread is untouched", () => {
+    expect(buildAnthropicMessages(parts).map((m) => (m as { role: string }).role)).toEqual(["user", "assistant", "user"]);
+    expect(buildGeminiContents(parts).map((m) => (m as { role: string }).role)).toEqual(["user", "model", "user"]);
+    const alternating = [{ role: "user" as const, content: "a" }, { role: "assistant" as const, content: "b" }, { role: "user" as const, content: "c" }];
+    expect(buildAnthropicMessages(alternating)).toHaveLength(3);
+  });
+
+  it("never merges system messages", () => {
+    expect(mergeAdjacentSameRole([{ role: "system", content: "a" }, { role: "system", content: "b" }])).toHaveLength(2);
+  });
+});

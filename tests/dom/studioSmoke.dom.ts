@@ -92,7 +92,7 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
 
     // Select the last inserted element and visit every inspector tab.
     const last = store().doc.nodes[rootId]!.children.at(-1)!;
-    for (const tab of ["design", "interact", "code", "ai"] as const) {
+    for (const tab of ["design", "interact", "code"] as const) {
       await act(async () => {
         store().select([last], "replace");
         store().setRightTab(tab);
@@ -153,6 +153,31 @@ describe("Harnex Studio workspace (jsdom smoke)", () => {
     await flush();
     expect(store().breakpoint).toBe("mobile");
     expect(bar!.textContent).toContain("390px");
+    // The bar re-flows into a two-row dock on phones (CSS only): every control must still be in the
+    // DOM exactly once — no duplicates for the dock, nothing lost to the regrouping.
+    const barButtons = Array.from(bar!.querySelectorAll("button:not([role='tab'])")).map((b) => b.getAttribute("aria-label") ?? "");
+    for (const label of [
+      "Undo",
+      "Redo",
+      "Select (V)",
+      "Free Move (M)",
+      "Pan Canvas (H)",
+      "Snap to grid",
+      "Element outlines",
+      "Zoom out (⌘−)",
+      "Reset zoom (100%)",
+      "Zoom in (⌘+)",
+      "Fit to screen (⌘0)",
+    ]) {
+      expect(barButtons.filter((l) => l === label), `viewport bar control "${label}"`).toHaveLength(1);
+    }
+    // …and nothing else: the "All screens / Only <screen>" chip left the bar (the screen-scope toggle lives in the
+    // Design panel); in its place above the bar floats the "AI" chip that turns the bar into the AI chat box.
+    expect(barButtons.filter((l) => /syncing edits across/i.test(l))).toHaveLength(0);
+    expect(barButtons).toHaveLength(11);
+    const aiChip = document.querySelector("[data-studio-ai-chip]");
+    expect(aiChip).toBeTruthy();
+    expect(bar!.contains(aiChip)).toBe(false);
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
     });

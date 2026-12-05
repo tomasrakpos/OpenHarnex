@@ -9,8 +9,31 @@ import {
 import { getProviderKey } from "@/db/vault";
 import { buildThread, deepestLeaf, lastLeaf, resumeLeaf } from "@/lib/branching";
 import { streamChat } from "@/lib/chatClient";
+import { ResumeCoordinator, isResumableFailure } from "@/lib/autoResume";
+import { classifyBuildIntent } from "@/lib/buildIntent";
+import {
+  MAX_HISTORY_MESSAGES,
+  MESSAGE_SOFT_LIMIT,
+  SNAPSHOT_HEADER,
+  buildProjectHistory,
+  buildProjectSnapshotText,
+  contextBudget,
+  pathsTouchedByLastAnswer,
+  slimAssistantCodeBlocks,
+  splitForMessageCap,
+} from "@/lib/context";
 import { extractProjectFiles, looksLikeWebProject, mergeProjectFileVersions } from "@/lib/codefiles";
+import {
+  MAX_AUTO_CONTINUES,
+  MIN_CONTINUATION_GROWTH,
+  buildContinuationThread,
+  recordedFinishReason,
+  replyIsCutOff,
+} from "@/lib/cutOff";
 import { flagInterruptedMessages } from "@/lib/interrupted";
+import { endsInsideCodeFence } from "@/lib/codeCompleteness";
+import { buildOutputBudget } from "@/lib/outputLimit";
+import { startStreamKeepAlive } from "@/lib/streamKeepAlive";
 import { syncBeforeUnloadGuard } from "@/lib/streamGuard";
 import { createStreamSafetySanitizer, sanitizeScratchpadLeakage } from "@/lib/streamSanitizer";
 import { checkBackendPreviewIntent, streamServerChat, type ServerBilling } from "@/lib/serverChat";
@@ -178,7 +201,22 @@ interface ChatsState {
     assistantId: string,
     seed?: { content?: string; reasoning?: string },
   ) => Promise<void>;
-  continueMessage: (messageId: string) => Promise<void>;
+  /**
+   * One streaming attempt, exactly as it always worked. `streamInto` wraps it: after the attempt it finishes the
+   * reply by itself when the model was cut off (see `finishCutOffReply`).
+   */
+  streamOnce: (
+    chat: Chat,
+    provider: Provider,
+    model: AIModel,
+    thread: Message[],
+    assistantId: string,
+    seed?: { content?: string; reasoning?: string },
+  ) => Promise<void>;
+  /** Carries a reply on from where it stopped. `auto` is set when the app (not the user) asked for it. */
+  continueMessage: (messageId: string, options?: { auto?: boolean }) => Promise<void>;
+  /** While a reply was cut off (token limit / dropped connection), keeps asking the model to carry on. */
+  finishCutOffReply: (messageId: string) => Promise<void>;
 }
 
 let activeAbort: AbortController | null = null;
@@ -404,6 +442,15 @@ function findLatestProjectFilesInThread(
   return merged.map((f) => ({ path: f.path, language: f.language, content: f.content }));
 }
 
+/** Does this turn write or change a project (so the answer may be a whole page long)? */
+function isBuildTurn(thread: Message[]): boolean {
+  const mode = useUiStore.getState().skillMode;
+  if (mode === "website" || mode === "game") return true;
+  const hasProject = findLatestProjectFilesInThread(thread, thread.length).length > 0;
+  const turns = thread.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+  return classifyBuildIntent(turns, { hasProject }).intent === "build";
+}
+
 export function formatElementEditApiContent(
   message: Message,
   isLatestEdit: boolean,
@@ -485,11 +532,9 @@ function buildIntentMessages(
   }));
 }
 
-const API_MESSAGE_SOFT_LIMIT = 28_000; // sit safely below the server per-message cap (32k)
-const API_TOTAL_SOFT_LIMIT = 110_000; // sit safely below the server total-conversation cap (160k)
-const COMPACT_SNAPSHOT_MAX = 22_000; // embedded project snapshot stays a normal-size message
-const SNAPSHOT_HEADER = "=== CURRENT ACTIVE CODE STATE ===";
-const FENCED_BLOCK_RE = /```[^\n]*\n[\s\S]*?```/g;
+/** The snapshot is merged into the user's last message while the result stays under this (the server refuses 32,000). */
+const MERGED_MESSAGE_LIMIT = 30_000;
+const SNAPSHOT_JOIN = "\n\n---\n\n";
 
 /**
  * Time-travel: every successful generation or edit that produces code leaves
@@ -497,9 +542,18 @@ const FENCED_BLOCK_RE = /```[^\n]*\n[\s\S]*?```/g;
  * panel for Undo/Redo restore). Versioning is best-effort and must never
  * break the main flow.
  */
-async function autoVersionIfCode(chatId: string, messageId: string, content: string): Promise<void> {
+async function autoVersionIfCode(
+  chatId: string,
+  messageId: string,
+  content: string,
+  thread: Message[] = [],
+): Promise<void> {
   try {
-    await persistGeneratedArtifactVersion(chatId, messageId, content);
+    // A version is the WHOLE project after this reply (earlier files with this reply's changes applied), not only the
+    // files the reply happened to contain: otherwise "the current version" is whatever the last partial edit held.
+    const earlier = findLatestProjectFilesInThread(thread, thread.length) as VirtualFile[];
+    const project = mergeProjectFileVersions(earlier, extractProjectFiles(content));
+    await persistGeneratedArtifactVersion(chatId, messageId, content, project.length > 0 ? project : undefined);
     // Prune: keep the newest 50 snapshots per chat in local Dexie cache.
     const rows = await db.versions.where("chatId").equals(chatId).toArray();
     if (rows.length > 50) {
@@ -532,67 +586,25 @@ function summarizeDroppedTurns(dropped: ChatMessageInput[]): string {
     ...picked,
   ].join("\n");
 }
-const SLIM_BLOCK_MIN = 800;
-
-/** Slim oversized fenced code blocks (assistant messages only); user text is never rewritten. */
-function slimAssistantCodeBlocks(content: string): string {
-  return content.replace(FENCED_BLOCK_RE, (block) => {
-    if (block.length <= SLIM_BLOCK_MIN) return block;
-    const info = /^```([^\n`]*)/.exec(block)?.[1]?.trim() ?? "";
-    return `\`\`\`${info}\n…[code omitted here — the current version of the project is in the snapshot message below]\n\`\`\``;
-  });
-}
-
 /**
- * Builds the pinned `=== CURRENT ACTIVE CODE STATE ===` message that re-attaches
- * the latest valid project files. Attached to EVERY request in a project-build
- * thread (not only oversized ones) — models routinely lose the thread mid-chat
- * and rebuild from scratch otherwise.
+ * Keeps project-build threads grounded and sendable.
+ *
+ * The CURRENT project (rebuilt from the thread being answered, never from a stored "latest version" that may belong
+ * to another branch or hold only the last partial edit) is attached once, right before the user's message, with a
+ * short project history. Old answers carry a placeholder instead of their code, so nothing is sent twice. The
+ * conversation keeps all of its turns while they fit the model's budget; when they do not, the oldest turns are
+ * folded into a local summary (never silently dropped). Everything stays under the server's per-message cap.
  */
-function buildProjectSnapshot(files: ElementEditFileSnapshot[]): ChatMessageInput | null {
-  if (files.length === 0) return null;
-  const fileList = files.map((file) => file.path).join(", ");
-  const fileTree = files.map((file) => `  - ${file.path}`).join("\n");
-  const header = [
-    SNAPSHOT_HEADER,
-    `File(s): ${fileList}`,
-    "Project File Tree:",
-    fileTree,
-    "Instruction: Apply the requested modifications incrementally. DO NOT rewrite from scratch unless explicitly requested.",
-    "دستورالعمل توسعه تدریجی: این پروژه در حال توسعه تدریجی است؛ کدهای موجود را حفظ کرده و تنها تغییرات درخواستی را روی فایل‌ها اعمال کن.",
-    "",
-  ].join("\n");
-  let used = header.length;
-  const blocks: string[] = [];
-  for (const file of files) {
-    const info = `\`\`\`${file.language || "text"} ${file.path}\n`;
-    const close = "\n\`\`\`";
-    const overhead = info.length + close.length + 2;
-    const room = COMPACT_SNAPSHOT_MAX - used - overhead;
-    if (room < 200) break; // nothing meaningful left in the budget
-    let body = file.content;
-    if (body.length > room) {
-      body = `${body.slice(0, Math.max(0, room - 60))}\n…[file truncated by context compaction — the visible portion is still the latest source of truth]`;
-    }
-    blocks.push(`${info}${body}${close}`);
-    used += body.length + overhead;
-  }
-  if (blocks.length === 0) return null;
-  return { role: "user", content: header + blocks.join("\n\n") };
-}
-
-/**
- * Keeps project-build threads grounded: the LATEST project files are always
- * re-attached right before the user's message so the model edits the actual
- * site instead of forgetting it. Also keeps oversized threads sendable: when an
- * assistant message exceeds what the chat API accepts, or the whole thread
- * does, fenced code blocks are slimmed and the oldest turns are folded into a
- * local summary (never silently dropped).
- */
-function compactForApi(out: ChatMessageInput[], thread: Message[]): ChatMessageInput[] {
+function compactForApi(
+  out: ChatMessageInput[],
+  thread: Message[],
+  model?: Pick<AIModel, "contextWindow">,
+): ChatMessageInput[] {
+  const budget = contextBudget(model?.contextWindow);
   const totalOf = (msgs: ChatMessageInput[]): number => msgs.reduce((n, m) => n + m.content.length, 0);
-  const needsSingle = out.some((m) => m.role === "assistant" && m.content.length > API_MESSAGE_SOFT_LIMIT);
-  const needsTotal = totalOf(out) > API_TOTAL_SOFT_LIMIT;
+  const needsSingle = out.some((m) => m.role === "assistant" && m.content.length > MESSAGE_SOFT_LIMIT);
+  const needsTotal = totalOf(out) > budget.total;
+  const tooMany = out.length > MAX_HISTORY_MESSAGES;
 
   const files = findLatestProjectFilesInThread(thread, thread.length);
   const lastMsg = out[out.length - 1];
@@ -601,23 +613,32 @@ function compactForApi(out: ChatMessageInput[], thread: Message[]): ChatMessageI
     lastMsg.role === "user" &&
     (lastMsg.content.includes(SNAPSHOT_HEADER) ||
       lastMsg.content.includes("Current project files (edit THESE exact files"));
-  const snapshot = files.length > 0 && !trailingAlreadyEmbeds ? buildProjectSnapshot(files) : null;
+  const attachProject = files.length > 0 && !trailingAlreadyEmbeds;
 
-  if (!needsSingle && !needsTotal && !snapshot) return out;
+  if (!needsSingle && !needsTotal && !tooMany && !attachProject) return out;
 
-  // Slim assistant code blocks; never rewrite what the user typed.
+  // Old code lives in the snapshot, not in old answers; user text is never rewritten.
   const compacted = out.map((m) =>
     m.role === "assistant" && m.content.length > 1_500 ? { ...m, content: slimAssistantCodeBlocks(m.content) } : m,
   );
 
-  // Still over budget? Drop oldest turns (user+assistant pairs together so
-  // role alternation survives), keeping the system prompt and the final user
-  // message. Dropped turns become a structured local summary — never lost.
-  const snapshotLen = snapshot ? snapshot.content.length : 0;
+  const turns = thread.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+  const request = [...turns].reverse().find((m) => m.role === "user")?.content ?? "";
+  const snapshotText = attachProject
+    ? buildProjectSnapshotText(files as VirtualFile[], {
+        budget: budget.snapshot,
+        recent: pathsTouchedByLastAnswer(turns),
+        request,
+        history: buildProjectHistory(turns),
+      })
+    : null;
+  const snapshotLen = snapshotText ? snapshotText.length : 0;
+
+  // Still over budget? Fold the oldest turns (user+assistant pairs together so role alternation survives) into a
+  // local summary, keeping the final user message.
   const dropped: ChatMessageInput[] = [];
-  while (totalOf(compacted) + snapshotLen > API_TOTAL_SOFT_LIMIT && compacted.length > 2) {
+  while ((totalOf(compacted) + snapshotLen > budget.total || compacted.length > MAX_HISTORY_MESSAGES) && compacted.length > 2) {
     const dropIndex = compacted[0]?.role === "system" ? 1 : 0;
-    // Never drop the final message; stop if we can only reach it.
     if (dropIndex >= compacted.length - 1) break;
     let dropCount = 1;
     if (compacted[dropIndex]?.role === "user" && compacted[dropIndex + 1]?.role === "assistant") {
@@ -635,23 +656,26 @@ function compactForApi(out: ChatMessageInput[], thread: Message[]): ChatMessageI
       compacted[sysIdx] = { ...sys, content: `${sys.content}\n\n${summary}` };
     } else if (compacted.length > 0) {
       const first = compacted[0]!;
-      compacted[0] = { role: "user", content: `${summary}\n\n${first.content}` };
+      compacted[0] = { ...first, role: "user", content: `${summary}\n\n${first.content}` };
     }
   }
 
-  if (snapshot) {
-    // Prefer merging the snapshot into the trailing user message: that keeps
-    // role alternation valid for strict chat APIs and stays one message.
+  if (snapshotText) {
+    // The snapshot rides in the user's last message when it fits (one message, roles still alternate); a big
+    // project is split across several messages, each below the server's per-message cap.
+    const parts = splitForMessageCap(snapshotText, MESSAGE_SOFT_LIMIT);
+    const head = parts.slice(0, -1).map((content) => ({ role: "user" as const, content }));
+    const tail = parts[parts.length - 1]!;
     const lastIndex = compacted.length - 1;
     const last = compacted[lastIndex];
     if (last && last.role === "user") {
-      const combined = `${snapshot.content}\n\n---\n\n${last.content}`;
-      if (combined.length <= 30_000) {
-        compacted[lastIndex] = { ...last, content: combined };
+      const combined = `${tail}${SNAPSHOT_JOIN}${last.content}`;
+      if (combined.length <= MERGED_MESSAGE_LIMIT) {
+        compacted.splice(lastIndex, 1, ...head, { ...last, content: combined });
         return compacted;
       }
     }
-    compacted.splice(Math.max(lastIndex, 0), 0, snapshot);
+    compacted.splice(Math.max(lastIndex, 0), 0, ...head, { role: "user", content: tail });
   }
   return compacted;
 }
@@ -715,7 +739,7 @@ export async function buildApiInputs(
       ...(videos.length ? { videos } : {}),
     });
   }
-  return compactForApi(out, thread);
+  return compactForApi(out, thread, model);
 }
 
 // Best-effort flush when the tab is hidden or closed mid-stream. The
@@ -731,6 +755,32 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     if (document.visibilityState === "hidden") flushIfHidden();
   });
   window.addEventListener("pagehide", flushIfHidden);
+}
+
+/**
+ * Picks an interrupted reply up again by itself once the user is back (visible) and online. See lib/autoResume.
+ * Defined before the store so the failure paths in it can note an interruption; it only reads the store lazily.
+ */
+const resumeCoordinator = new ResumeCoordinator({
+  isVisible: () => typeof document === "undefined" || document.visibilityState === "visible",
+  isOnline: () => typeof navigator === "undefined" || navigator.onLine !== false,
+  isIdle: () => !useChatsStore.getState().streaming,
+  stillRelevant: (chatId, messageId) => {
+    const state = useChatsStore.getState();
+    return state.activeChatId === chatId && state.messages.some((m) => m.id === messageId);
+  },
+  resume: (messageId) => useChatsStore.getState().continueMessage(messageId),
+  setTimer: (callback, ms) => setTimeout(callback, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  const nudge = () => {
+    if (document.visibilityState === "visible") resumeCoordinator.nudge();
+  };
+  document.addEventListener("visibilitychange", nudge);
+  window.addEventListener("online", nudge);
+  window.addEventListener("pageshow", nudge);
 }
 
 export const useChatsStore = create<ChatsState>()((set, get) => ({
@@ -1003,6 +1053,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     const trimmed = text.trim();
     if (!trimmed) return;
     if (get().streaming) return;
+    resumeCoordinator.forget(); // a new message: the interrupted reply is no longer what the user is waiting for
     const auth = useAuthStore.getState();
     if (!auth.signedIn) {
       useUiStore.getState().setAuthGateOpen(true);
@@ -1036,7 +1087,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       role: "user",
       content: trimmed,
       status: "completed",
-      parentId: chat.currentLeafId,
+      // The tip of the conversation as the message tree says it is (the same rule the screen uses). The stored
+      // `currentLeafId` can lag behind after a sync or a reload; attaching to it would drop the previous reply
+      // from what the model is shown, while the screen still looked complete.
+      parentId: resumeLeaf(get().messages, chat.currentLeafId),
       attachments: pendingAttachments,
       ...(editContext ? { editContext } : {}),
       createdAt: now,
@@ -1141,8 +1195,9 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
     await get().streamInto(updatedChat, target.provider, target.model, parentThread, assistant.id);
   },
 
-  continueMessage: async (messageId) => {
+  continueMessage: async (messageId, options) => {
     if (get().streaming) return;
+    resumeCoordinator.forget(messageId);
     const chat = get().chats.find((c) => c.id === get().activeChatId);
     const target = get().messages.find((m) => m.id === messageId);
     if (!chat || !target || target.role !== "assistant") return;
@@ -1157,25 +1212,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       set({ error: { kind: "unknown", message: resolve.error } });
       return;
     }
-    // The thread the assistant interrupted against, plus a synthetic trailing
-    // user instruction carrying the partial text (never persisted).
+    // The thread the assistant was cut off against. The end of what it already wrote and a short instruction ride
+    // along inside the user's own message (never persisted).
     const parentThread = target.parentId ? buildThread(get().messages, target.parentId) : [];
-    const instruction: Message = {
-      id: uid("msg"),
-      chatId: chat.id,
-      role: "user",
-      content: [
-        "[Continuation instruction — the assistant reply to my previous message was interrupted mid-generation.]",
-        "Here is the partial reply already produced:",
-        "---",
-        partial,
-        "---",
-        "Continue exactly from the cut-off point. Do NOT repeat, paraphrase, or restart any part of the text above. Output only the remaining continuation.",
-      ].join("\n"),
-      parentId: target.parentId,
-      attachments: [],
-      createdAt: Date.now(),
-    };
+    const continuationThread = buildContinuationThread(parentThread, partial, chat.id);
     const cleared: Message = { ...target, error: undefined, stats: undefined };
     await db.messages.put(cleared);
     const contPrompt = [...parentThread].reverse().find((m) => m.role === "user")?.content ?? "";
@@ -1191,10 +1231,32 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       messages: state.messages.map((m) => (m.id === messageId ? cleared : m)),
       error: null,
     }));
-    await get().streamInto(chat, resolve.provider, resolve.model, [...parentThread, instruction], messageId, {
-      content: partial,
-      reasoning: target.reasoning ?? "",
-    });
+    // An automatic continuation is part of a longer run that already holds the keep-alive and loops by itself.
+    const stopKeepAlive = options?.auto ? null : startStreamKeepAlive();
+    try {
+      await get().streamOnce(chat, resolve.provider, resolve.model, continuationThread, messageId, {
+        content: partial,
+        reasoning: target.reasoning ?? "",
+      });
+      if (!options?.auto) await get().finishCutOffReply(messageId);
+    } finally {
+      stopKeepAlive?.();
+    }
+  },
+
+  finishCutOffReply: async (messageId) => {
+    for (let round = 0; round < MAX_AUTO_CONTINUES; round += 1) {
+      if (get().streaming) return;
+      const message = get().messages.find((m) => m.id === messageId);
+      if (!message || !replyIsCutOff(message)) return;
+      // The user went to another chat: do not keep spending on a reply they are no longer looking at.
+      if (get().activeChatId !== message.chatId) return;
+      const before = message.content.length;
+      await get().continueMessage(messageId, { auto: true });
+      const after = get().messages.find((m) => m.id === messageId);
+      // No progress (the model repeated itself or returned nothing): stop instead of paying for more of it.
+      if (!after || after.content.length - before < MIN_CONTINUATION_GROWTH) return;
+    }
   },
 
   editAndResend: async (messageId, text) => {
@@ -1352,8 +1414,26 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
   clearError: () => set({ error: null }),
 
   streamInto: async (chat, provider, model, thread, assistantId, seed) => {
+    const stopKeepAlive = startStreamKeepAlive();
+    try {
+      await get().streamOnce(chat, provider, model, thread, assistantId, seed);
+      // The model may have stopped at its length limit, or the connection may have ended inside a file. Finish the
+      // reply instead of storing half a page as a finished answer.
+      await get().finishCutOffReply(assistantId);
+    } finally {
+      stopKeepAlive();
+    }
+  },
+
+  streamOnce: async (chat, provider, model, thread, assistantId, seed) => {
     const seedContent = seed?.content ?? "";
     const seedReasoning = seed?.reasoning ?? "";
+    // A build or an edit needs room for a whole page; plain chat keeps the user's setting. (4096 tokens cut every
+    // "login form plus chat room" reply off in the middle of a file.)
+    const outputParams: ChatParams = {
+      ...chat.params,
+      maxTokens: buildOutputBudget(chat.params.maxTokens, isBuildTurn(thread)),
+    };
     const auth = useAuthStore.getState();
     if (!auth.signedIn) {
       useUiStore.getState().setAuthGateOpen(true);
@@ -1773,7 +1853,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         await db.messages.put(finished);
         void upsertCloudMessage(chat.id, finished, finished.status);
         if (!wasAborted && finalContent) {
-          void autoVersionIfCode(chat.id, assistantId, finished.content);
+          void autoVersionIfCode(chat.id, assistantId, finished.content, thread);
           // Phase 8: Settle credit STRICTLY upon 100% stream completion!
           useAuthStore.getState().consumeLocalCredit(1);
           if (auth.profile) {
@@ -1895,8 +1975,9 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             modelId: routerId,
             routerId,
             messages: withSystem.map((m) => ({ role: m.role, content: m.content })),
-            params: chat.params,
+            params: outputParams,
             skillMode: activeSkillMode,
+            continueInFence: endsInsideCodeFence(seedContent),
             signal: controller.signal,
             onDelta: makeDeltaHandler(),
             onPreviewIntent: (enabled) => {
@@ -1950,14 +2031,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               latencyMs: result.latencyMs,
               tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
               tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
-              finishReason: result.finishReason,
+              finishReason: recordedFinishReason(result),
               ...(typeof result.billing?.charged === "number" ? { creditsCharged: result.billing.charged } : {}),
             },
             error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
           };
           await db.messages.put(finished);
           void upsertCloudMessage(chat.id, finished, finished.status);
-          void autoVersionIfCode(chat.id, assistantId, finished.content);
+          void autoVersionIfCode(chat.id, assistantId, finished.content, thread);
           if (finalContent) void useAuthStore.getState().refresh();
           // Apply the settled balance/gauge from the server's billing frame.
           if (result.billing && typeof result.billing.balance === "number") {
@@ -1992,6 +2073,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               streaming: null,
               error: { kind: apiError.kind ?? "unknown", message: errMessage },
             }));
+            // A connection problem: carry the reply on by itself as soon as the user is back and online.
+            if (!controller.signal.aborted && isResumableFailure(apiError.kind, Boolean(partial.trim()))) {
+              resumeCoordinator.note(chat.id, assistantId);
+            }
           } else {
             set({
               streaming: null,
@@ -2013,6 +2098,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           buildIntentMessages(thread, attachmentMap),
           controller.signal,
           activeSkillMode,
+          { hasProject: findLatestProjectFilesInThread(thread, thread.length).length > 0 },
         );
         if (intent?.needsPreview && !chat.previewEnabled) {
           void get().setChatPreviewEnabled(chat.id, true);
@@ -2148,7 +2234,8 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
                   apiKey,
                   modelId: member.upstreamId,
                   messages: withSystem,
-                  params: chat.params,
+                  params: outputParams,
+                  fallbackMaxTokens: chat.params.maxTokens,
                   signal: controller.signal,
                   proxyUrl: settings.proxyUrl || undefined,
                   onDelta: makeDeltaHandler(markStreamStarted),
@@ -2231,6 +2318,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               streaming: null,
               error: { kind: "unknown", message: errMsg },
             }));
+            // The stream had started and then broke: carry the reply on once the user is back and online.
+            if (!controller.signal.aborted && failover.midStreamInterrupted && partial.trim()) {
+              resumeCoordinator.note(chat.id, assistantId);
+            }
           } else {
             set({ streaming: null, error: { kind: "unknown", message: errMsg } });
           }
@@ -2277,14 +2368,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             latencyMs: result.latencyMs,
             tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
             tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
-            finishReason: result.finishReason,
+            finishReason: recordedFinishReason(result),
             ...(typeof result.billing?.charged === "number" ? { creditsCharged: result.billing.charged } : {}),
           },
           error: finalContent ? undefined : { kind: "unknown", message: "error.empty" },
         };
         await db.messages.put(finished);
         void upsertCloudMessage(chat.id, finished, finished.status);
-        void autoVersionIfCode(chat.id, assistantId, finished.content);
+        void autoVersionIfCode(chat.id, assistantId, finished.content, thread);
         // Router traffic can charge the account server-side (site routers do,
         // BYOK members don't) — re-sync the gauge with the server either way.
         if (finalContent) void useAuthStore.getState().refresh();
@@ -2387,8 +2478,9 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         const result = await streamServerChat({
           modelId: model.modelId,
           messages: withSystem.map((message) => ({ role: message.role, content: message.content })),
-          params: chat.params,
+          params: outputParams,
           skillMode: activeSkillMode,
+          continueInFence: endsInsideCodeFence(seedContent),
           signal: controller.signal,
           onDelta: appendDelta,
           onPreviewIntent: (enabled) => {
@@ -2444,7 +2536,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
                   latencyMs: result.latencyMs,
                   tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
                   tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
-                  finishReason: result.finishReason,
+                  finishReason: recordedFinishReason(result),
                 },
                 error: finalContent ? undefined : { kind: "unknown" as ErrorKind, message: "error.empty" },
               }),
@@ -2452,7 +2544,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         await db.messages.put(finished);
         void upsertCloudMessage(chat.id, finished, finished.status);
         if (!wasAborted && finalContent) {
-          void autoVersionIfCode(chat.id, assistantId, finished.content);
+          void autoVersionIfCode(chat.id, assistantId, finished.content, thread);
           void useAuthStore.getState().refresh();
         } else if (wasAborted) {
           window.setTimeout(() => void useAuthStore.getState().refresh(), 300);
@@ -2499,6 +2591,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
             statusMessage: "",
             error: isMidStream ? null : { kind: apiError.kind ?? "unknown", message: errMessage },
           }));
+          // A connection problem: carry the reply on by itself as soon as the user is back and online.
+          if (!aborted && isResumableFailure(apiError.kind, Boolean(partial.trim()))) {
+            resumeCoordinator.note(chat.id, assistantId);
+          }
         } else {
           set({
             streaming: null,
@@ -2572,6 +2668,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
         buildIntentMessages(thread, attachmentMap),
         controller.signal,
         activeSkillMode,
+        { hasProject: findLatestProjectFilesInThread(thread, thread.length).length > 0 },
       );
       if (byokIntent?.needsPreview && !chat.previewEnabled) {
         void get().setChatPreviewEnabled(chat.id, true);
@@ -2663,7 +2760,8 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
               apiKey,
               modelId: routeModel.modelId,
               messages: withSystem,
-              params: chat.params,
+              params: outputParams,
+              fallbackMaxTokens: chat.params.maxTokens,
               signal: controller.signal,
               proxyUrl: settings.proxyUrl || undefined,
               onDelta: appendDelta,
@@ -2724,7 +2822,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           latencyMs: result.latencyMs,
           tokensIn: result.usage.promptTokens ?? estimateMessages(thread),
           tokensOut: result.usage.completionTokens ?? estimateTokens(finalContent),
-          finishReason: result.finishReason,
+          finishReason: recordedFinishReason(result),
         },
         status: controller.signal.aborted
           ? "interrupted"
@@ -2743,7 +2841,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
       // reply the user had just read vanished and every follow-up failed the same
       // way. One small row per reply is the price of reload surviving.
       void upsertCloudMessage(chat.id, finished, finished.status);
-      void autoVersionIfCode(chat.id, assistantId, finished.content);
+      void autoVersionIfCode(chat.id, assistantId, finished.content, thread);
       // Re-sync the credit gauge with the server. User-added providers never
       // drain credits server-side, so this heals any stale local drift.
       if (finalContent && !devAdminMeta) void useAuthStore.getState().refresh();
@@ -2792,6 +2890,10 @@ export const useChatsStore = create<ChatsState>()((set, get) => ({
           streaming: null,
           error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" },
         }));
+        // A connection problem: carry the reply on by itself as soon as the user is back and online.
+        if (!abortedHere && isResumableFailure(apiError.kind, Boolean(partial.trim()))) {
+          resumeCoordinator.note(chat.id, assistantId);
+        }
       } else {
         set({ streaming: null, error: { kind: apiError.kind ?? "unknown", message: apiError.message ?? "error.generic" } });
       }

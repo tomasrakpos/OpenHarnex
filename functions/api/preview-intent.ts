@@ -69,6 +69,7 @@ export async function handlePreviewIntent(request: Request, env: PreviewIntentEn
 
   const payload = parsed.value as {
     messages?: unknown;
+    hasProject?: unknown;
     skillMode?: unknown;
     providerFormat?: unknown;
     model?: unknown;
@@ -82,6 +83,7 @@ export async function handlePreviewIntent(request: Request, env: PreviewIntentEn
   const effectiveEnv = await classifierEnvFor(request, env);
   const resolved = await resolveSkillExecution({
     messages,
+    hasProject: payload?.hasProject === true,
     skillMode,
     env: effectiveEnv,
     requestUrl: request.url,

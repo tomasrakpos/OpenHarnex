@@ -1,4 +1,5 @@
 // Shared logic codefiles; change this helper here and update callers if its contract changes.
+import { looksIncompleteCode } from "@/lib/codeCompleteness";
 import type { VirtualFile } from "@/lib/types";
 
 export interface CodeBlock {
@@ -263,6 +264,9 @@ export function mergeProjectFileVersions(previous: readonly VirtualFile[], next:
   for (const file of next) {
     if (!file.content.trim()) continue;
     const path = redirectRoleDuplicatePath(file.path, existingPaths);
+    // A file the reply was cut off in must not replace a complete earlier version of itself: that is how a
+    // working page turned into a blank one. Without an earlier version it is all there is, so it is kept (flagged).
+    if (file.partial && previous.some((old) => old.path === path && !old.partial)) continue;
     normalizedByPath.set(path, { ...file, path });
   }
   const normalized = [...normalizedByPath.values()];
@@ -282,8 +286,14 @@ export function extractProjectFiles(markdown: string): VirtualFile[] {
   // A reply that was truncated mid-build (e.g. output token limit) ends inside
   // an unterminated fence: salvage the in-progress file so the preview still
   // mounts the latest project state instead of showing "nothing to preview".
-  const files = extractStreamingProjectFiles(markdown).files;
-  if (files.length > 0) return files;
+  const { files, inProgressFile } = extractStreamingProjectFiles(markdown);
+  if (files.length > 0) {
+    if (!inProgressFile) return files;
+    // The reply ended inside this file's fence: flag it when it really looks unfinished (not just a forgotten ```).
+    return files.map((file) =>
+      file.path === inProgressFile && looksIncompleteCode(file.content, file.language) ? { ...file, partial: true } : file,
+    );
+  }
   // The model emitted a bare HTML document without any fences at all.
   const raw = extractRawHtmlDocument(markdown);
   return raw ? [{ path: "index.html", language: "html", content: raw }] : [];

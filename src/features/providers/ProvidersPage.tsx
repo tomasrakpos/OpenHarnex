@@ -64,8 +64,14 @@ export function ProvidersPage() {
   const [confirmDeleteProvider, setConfirmDeleteProvider] = React.useState<Provider | null>(null);
 
   const warmWizard = React.useCallback(() => {
-    void loadProviderWizard();
+    void loadProviderWizard().catch(() => undefined);
   }, []);
+  // Every opener on this page (empty-state button, toolbar, card edit buttons)
+  // shows the wizard, so fetch its chunk as soon as the page is up instead of
+  // waiting for a hover that touch screens never send.
+  React.useEffect(() => {
+    warmWizard();
+  }, [warmWizard]);
 
   const sorted = React.useMemo(
     () =>

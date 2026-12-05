@@ -45,6 +45,7 @@ import {
   YAxis,
 } from "recharts";
 import { Badge } from "@/components/ui/badge";
+import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -2775,31 +2776,33 @@ function CreditsTab() {
         ) : null}
       </section>
 
-      {confirming && target ? (
-        <section
-          className={cn(CARD, "flex flex-col gap-3 border-[var(--warning)]/40 p-4")}
-          role="dialog"
-          aria-label={t("admin.creditConfirmTitle")}
-        >
-          <h3 className="text-[13px] font-semibold">{t("admin.creditConfirmTitle")}</h3>
-          <p className="text-[12px] text-[var(--muted-foreground)]">
-            {t("admin.creditConfirmBody", {
-              email: target.email,
-              from: format(confirming.from),
-              to: format(confirming.to),
-            })}
-          </p>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={() => void apply()} disabled={applying}>
-              {applying ? <Loader2 className="size-4 animate-spin" /> : null}
-              {t("common.confirm")}
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setConfirming(null)} disabled={applying}>
-              {t("common.cancel")}
-            </Button>
-          </div>
-        </section>
-      ) : null}
+      <SmoothCollapse open={Boolean(confirming && target)} speed="quick">
+        {confirming && target ? (
+          <section
+            className={cn(CARD, "flex flex-col gap-3 border-[var(--warning)]/40 p-4")}
+            role="dialog"
+            aria-label={t("admin.creditConfirmTitle")}
+          >
+            <h3 className="text-[13px] font-semibold">{t("admin.creditConfirmTitle")}</h3>
+            <p className="text-[12px] text-[var(--muted-foreground)]">
+              {t("admin.creditConfirmBody", {
+                email: target.email,
+                from: format(confirming.from),
+                to: format(confirming.to),
+              })}
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => void apply()} disabled={applying}>
+                {applying ? <Loader2 className="size-4 animate-spin" /> : null}
+                {t("common.confirm")}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setConfirming(null)} disabled={applying}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          </section>
+        ) : null}
+      </SmoothCollapse>
 
       <section className={cn(CARD, "flex flex-col gap-3 p-4")}>
         <h2 className="flex items-center gap-2 text-[13px] font-semibold">

@@ -2,6 +2,7 @@
 import "@/styles/jetbrains-mono.css";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   Loader2,
   Monitor,
   PanelRightClose,
+  Play,
   Redo2,
   RefreshCw,
   RotateCcw,
@@ -32,6 +34,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/CopyButton";
 import { AsciiAquarium } from "@/components/ui/ascii-aquarium";
+import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { db } from "@/db";
@@ -101,10 +104,12 @@ function PanelEmpty({
   icon,
   title,
   description,
+  action,
 }: {
   icon: React.ReactNode;
   title: string;
   description: string;
+  action?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
@@ -115,6 +120,7 @@ function PanelEmpty({
       <p className="max-w-[260px] text-balance text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
         {description}
       </p>
+      {action}
     </div>
   );
 }
@@ -311,6 +317,7 @@ function PreviewPane() {
   const setPreviewDevice = useUiStore((s) => s.setPreviewDevice);
   const setRightTab = useUiStore((s) => s.setRightTab);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
+  const continueMessage = useChatsStore((s) => s.continueMessage);
   const skillMode = useUiStore((s) => s.skillMode);
   const [consoleOpen, setConsoleOpen] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
@@ -1003,6 +1010,28 @@ function PreviewPane() {
     );
   }
 
+  // The first attempt at a page was cut off inside its file (there is no earlier complete version to fall back
+  // on). Rendering it would show a blank page: an unclosed <script> swallows the rest of the document. Say what
+  // happened and offer to finish it instead.
+  if (!isStreamingActive && !restored && files.some((file) => file.partial)) {
+    return (
+      <PanelEmpty
+        icon={<AlertTriangle className="size-5" />}
+        title={t("preview.unfinished")}
+        description={t("preview.unfinishedDesc")}
+        action={
+          <button
+            type="button"
+            onClick={() => void continueMessage(selected.message.id)}
+            className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[color-mix(in_oklab,var(--primary)_45%,var(--border-strong))] bg-[var(--primary-soft)] px-3 text-[12px] font-medium text-[var(--primary)] hover:brightness-110"
+          >
+            <Play className="size-3" /> {t("chat.continueReply")}
+          </button>
+        }
+      />
+    );
+  }
+
   const errorLines = lines.filter((line) => line.type === "error").length;
   const hideTopChrome = studioMode === "manual-edit";
 
@@ -1279,32 +1308,34 @@ function PreviewPane() {
         ) : null}
       </AnimatePresence>
 
-      {consoleOpen ? (
-        <div className="max-h-[180px] min-h-[92px] shrink-0 overflow-y-auto border-t border-[var(--border)] bg-[var(--code-bg)] px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed">
-          {lines.length === 0 ? (
-            <p className="py-3 text-center text-[var(--faint)]">{t("preview.noConsole")}</p>
-          ) : (
-            <ul className="space-y-0.5">
-              {lines.map((line, index) => (
-                <li
-                  key={`${line.at}-${index}`}
-                  className={cn(
-                    "flex gap-1.5 break-all",
-                    line.type === "error"
-                      ? "text-[var(--destructive)]"
-                      : line.type === "warn"
-                        ? "text-[var(--warning)]"
-                        : "text-[var(--foreground-soft)]",
-                  )}
-                >
-                  <span className="shrink-0 select-none opacity-50">›</span>
-                  <span>{line.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : null}
+      <SmoothCollapse open={consoleOpen} speed="quick" className="shrink-0">
+        {consoleOpen ? (
+          <div className="max-h-[180px] min-h-[92px] shrink-0 overflow-y-auto border-t border-[var(--border)] bg-[var(--code-bg)] px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed">
+            {lines.length === 0 ? (
+              <p className="py-3 text-center text-[var(--faint)]">{t("preview.noConsole")}</p>
+            ) : (
+              <ul className="space-y-0.5">
+                {lines.map((line, index) => (
+                  <li
+                    key={`${line.at}-${index}`}
+                    className={cn(
+                      "flex gap-1.5 break-all",
+                      line.type === "error"
+                        ? "text-[var(--destructive)]"
+                        : line.type === "warn"
+                          ? "text-[var(--warning)]"
+                          : "text-[var(--foreground-soft)]",
+                    )}
+                  >
+                    <span className="shrink-0 select-none opacity-50">›</span>
+                    <span>{line.text}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+      </SmoothCollapse>
 
       <PreviewStudioBar
         mode={studioMode}
@@ -1358,13 +1389,15 @@ function FileTreeNode({
         {open ? <FolderOpen className="size-3 shrink-0 opacity-70" /> : <Folder className="size-3 shrink-0 opacity-70" />}
         <span className="truncate">{node.name}</span>
       </button>
-      {open ? (
-        <div>
-          {node.children.map((child) => (
-            <FileTreeNode key={child.path} node={child} depth={depth + 1} selected={selected} onSelect={onSelect} />
-          ))}
-        </div>
-      ) : null}
+      <SmoothCollapse open={open} speed="quick">
+        {open ? (
+          <div>
+            {node.children.map((child) => (
+              <FileTreeNode key={child.path} node={child} depth={depth + 1} selected={selected} onSelect={onSelect} />
+            ))}
+          </div>
+        ) : null}
+      </SmoothCollapse>
     </div>
   );
 }
@@ -1686,53 +1719,55 @@ function VersionsPane() {
                       <Trash2 className="size-3" />
                     </button>
                   </div>
-                  {open ? (
-                    <div className="border-t border-[var(--border)] px-2 py-1.5">
-                      <p className="mb-1 text-[9.5px] uppercase tracking-[0.12em] text-[var(--faint)]">
-                        {t("preview.diff")} {t("preview.compareToLatest")}
-                      </p>
-                      {diffEntries.length === 0 ? (
-                        <p className="py-2 text-[10.5px] text-[var(--muted-foreground)]">{t("preview.noFiles")}</p>
-                      ) : (
-                        <div className="space-y-0.5">
-                          {diffEntries.map((entry) => (
-                            <button
-                              key={entry.file.path}
-                              type="button"
-                              onClick={() => setDiffPath(entry.file.path)}
-                              className={cn(
-                                "flex w-full items-center gap-1.5 rounded-[5px] px-1 py-0.5 text-left font-mono text-[9.5px] hover:bg-[var(--surface-2)]",
-                                activeDiff?.file.path === entry.file.path && "bg-[var(--surface-2)]",
-                              )}
-                            >
-                              <span className="truncate text-[var(--foreground-soft)]">{entry.file.path}</span>
-                              <span className="ml-auto shrink-0 text-[var(--success)]">+{entry.stat.added}</span>
-                              <span className="shrink-0 text-[var(--destructive)]">−{entry.stat.removed}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {activeDiff ? (
-                        <div className="mt-1.5 max-h-[190px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--code-bg)] p-1 font-mono text-[9.5px] leading-[1.6]">
-                          {activeDiff.lines.slice(0, 400).map((line, index) => (
-                            <div
-                              key={index}
-                              className={cn(
-                                "whitespace-pre",
-                                line.type === "add"
-                                  ? "bg-[var(--success-soft)] text-[var(--success)]"
-                                  : line.type === "del"
-                                    ? "bg-[var(--destructive-soft)] text-[var(--destructive)]"
-                                    : "text-[var(--faint)]",
-                              )}
-                            >
-                              {line.type === "add" ? "+" : line.type === "del" ? "−" : " "} {line.text || " "}
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  <SmoothCollapse open={open} speed="quick">
+                    {open ? (
+                      <div className="border-t border-[var(--border)] px-2 py-1.5">
+                        <p className="mb-1 text-[9.5px] uppercase tracking-[0.12em] text-[var(--faint)]">
+                          {t("preview.diff")} {t("preview.compareToLatest")}
+                        </p>
+                        {diffEntries.length === 0 ? (
+                          <p className="py-2 text-[10.5px] text-[var(--muted-foreground)]">{t("preview.noFiles")}</p>
+                        ) : (
+                          <div className="space-y-0.5">
+                            {diffEntries.map((entry) => (
+                              <button
+                                key={entry.file.path}
+                                type="button"
+                                onClick={() => setDiffPath(entry.file.path)}
+                                className={cn(
+                                  "flex w-full items-center gap-1.5 rounded-[5px] px-1 py-0.5 text-left font-mono text-[9.5px] hover:bg-[var(--surface-2)]",
+                                  activeDiff?.file.path === entry.file.path && "bg-[var(--surface-2)]",
+                                )}
+                              >
+                                <span className="truncate text-[var(--foreground-soft)]">{entry.file.path}</span>
+                                <span className="ml-auto shrink-0 text-[var(--success)]">+{entry.stat.added}</span>
+                                <span className="shrink-0 text-[var(--destructive)]">−{entry.stat.removed}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {activeDiff ? (
+                          <div className="mt-1.5 max-h-[190px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--code-bg)] p-1 font-mono text-[9.5px] leading-[1.6]">
+                            {activeDiff.lines.slice(0, 400).map((line, index) => (
+                              <div
+                                key={index}
+                                className={cn(
+                                  "whitespace-pre",
+                                  line.type === "add"
+                                    ? "bg-[var(--success-soft)] text-[var(--success)]"
+                                    : line.type === "del"
+                                      ? "bg-[var(--destructive-soft)] text-[var(--destructive)]"
+                                      : "text-[var(--faint)]",
+                                )}
+                              >
+                                {line.type === "add" ? "+" : line.type === "del" ? "−" : " "} {line.text || " "}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </SmoothCollapse>
                 </li>
               );
             })}

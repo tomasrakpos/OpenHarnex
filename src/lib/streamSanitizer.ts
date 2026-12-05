@@ -5,6 +5,7 @@
 // so internal deliberations never reach the user-visible chat message.
 
 import { parseStatusTags } from "@/lib/liveStatus";
+import { STITCH_WINDOW, stitchContinuation } from "@/lib/stitch";
 
 const COMPLETE_THOUGHT_TAG_RE =
   /^\s*<(?:think|thinking|thought|scratchpad|internal_thoughts?|internal_monologue)\b[^>]*>[\s\S]*?<\/(?:think|thinking|thought|scratchpad|internal_thoughts?|internal_monologue)\s*>\s*/i;
@@ -416,6 +417,16 @@ export function createStreamSafetySanitizer(seedContent = ""): StreamSafetySanit
   const hasSeed = seedContent.length > 0;
   let rawBuffer = seedContent;
   let liveStatus: string | null = null;
+  // When carrying on a cut-off reply, the first characters of the new text are compared with the end of the old
+  // text before they are added (a restated last line, a repeated code fence opener).
+  let headBuffer = "";
+  let stitched = !hasSeed;
+  const flushHead = () => {
+    if (stitched) return;
+    stitched = true;
+    rawBuffer += stitchContinuation(seedContent, headBuffer);
+    headBuffer = "";
+  };
   const visible = (full: string, streaming: boolean) => {
     const parsed = parseStatusTags(full, { streaming });
     if (parsed.status) liveStatus = parsed.status;
@@ -424,7 +435,13 @@ export function createStreamSafetySanitizer(seedContent = ""): StreamSafetySanit
 
   return {
     push(deltaText = "") {
-      if (deltaText) rawBuffer += deltaText;
+      if (deltaText) {
+        if (stitched) rawBuffer += deltaText;
+        else {
+          headBuffer += deltaText;
+          if (headBuffer.length >= STITCH_WINDOW) flushHead();
+        }
+      }
       const text = visible(rawBuffer, true);
       if (hasSeed) return stripTrailingSuggestionScratchpad(text);
       return sanitizeScratchpadLeakage(text, { isStreaming: true });
@@ -432,8 +449,11 @@ export function createStreamSafetySanitizer(seedContent = ""): StreamSafetySanit
     reset() {
       rawBuffer = seedContent;
       liveStatus = null;
+      headBuffer = "";
+      stitched = !hasSeed;
     },
     finalize(finalText?: string) {
+      flushHead();
       const full = finalText && finalText.length >= rawBuffer.length ? finalText : rawBuffer || finalText || "";
       if (!full) return "";
       const text = visible(full, false);
