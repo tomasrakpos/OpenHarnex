@@ -8,6 +8,18 @@
 // Production (Cloudflare Pages) builds run `npm run build` without the flag and
 // with VITE_SUPABASE_* set, so the mock can never activate there.
 
+/**
+ * localStorage key of the mock account's *wallet*: who the mock account is and what is left on it.
+ *
+ * Signing out ends the session, not the account. A real account's balance lives on the server and is read back at
+ * the next sign-in; the mock has no server, so this record is what carries the balance across a sign-out. Without it
+ * every "sign in" minted a brand-new mock account with a fresh 5 credits, which looked exactly like "spend your
+ * credits, sign out, sign in, get them back". The sign-out purge leaves this key alone (see authService).
+ *
+ * Only the mock sign-in ever reads or writes it, and only where `previewMockAuthAllowed()` is true.
+ */
+export const DEV_WALLET_STORAGE_KEY = "openharnex.devWallet.v1";
+
 /** Build-time flag; replaced with a literal by Vite, so prod builds drop it. */
 export const PREVIEW_MOCK_AUTH_FLAG: boolean = import.meta.env.VITE_PREVIEW_MOCK_AUTH === "1";
 

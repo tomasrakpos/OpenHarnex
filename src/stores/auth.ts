@@ -8,7 +8,7 @@ import {
 } from "@/lib/authService";
 import { getSupabaseAsync, supabaseConfigured } from "@/lib/supabase";
 import { enforceLocalDataOwnership, performSecureLogout } from "@/lib/ownerData";
-import { previewMockAuthAllowed } from "@/lib/previewMockAuth";
+import { DEV_WALLET_STORAGE_KEY, previewMockAuthAllowed } from "@/lib/previewMockAuth";
 
 export const DEFAULT_SIGNUP_CREDITS = 5;
 
@@ -121,11 +121,65 @@ function readDevAccount(): DevAccountSnapshot | null {
   }
 }
 
+/**
+ * What the mock account keeps between sessions: who it is and what is left on it (see DEV_WALLET_STORAGE_KEY).
+ * The session snapshot above is deleted at sign-out; this is not, so signing back in is the same account.
+ */
+interface DevWallet {
+  id: string;
+  email: string;
+  displayName: string;
+  credits: number;
+  createdAt: string;
+}
+
+function readDevWallet(): DevWallet | null {
+  if (!canUseDevInstantAuth()) return null;
+  try {
+    const raw = window.localStorage.getItem(DEV_WALLET_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DevWallet> | null;
+    if (!parsed || typeof parsed.id !== "string" || !parsed.id || typeof parsed.email !== "string") return null;
+    if (typeof parsed.credits !== "number" || !Number.isFinite(parsed.credits) || parsed.credits < 0) return null;
+    return {
+      id: parsed.id,
+      email: parsed.email,
+      displayName: typeof parsed.displayName === "string" && parsed.displayName ? parsed.displayName : (parsed.email.split("@")[0] ?? "Member"),
+      credits: parsed.credits,
+      createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeDevWallet(profile: SessionProfile): void {
+  if (!canUseDevInstantAuth()) return;
+  try {
+    const wallet: DevWallet = {
+      id: profile.id,
+      email: profile.email,
+      displayName: profile.displayName,
+      credits: profile.credits,
+      createdAt: profile.createdAt,
+    };
+    window.localStorage.setItem(DEV_WALLET_STORAGE_KEY, JSON.stringify(wallet));
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+}
+
 function writeDevAccount(snapshot: DevAccountSnapshot | null): void {
   if (!canUseDevInstantAuth()) return;
   try {
-    if (snapshot) window.localStorage.setItem(DEV_ACCOUNT_KEY, JSON.stringify(snapshot));
-    else window.localStorage.removeItem(DEV_ACCOUNT_KEY);
+    if (snapshot) {
+      window.localStorage.setItem(DEV_ACCOUNT_KEY, JSON.stringify(snapshot));
+      // Every change of the balance (a reply, a reset) lands here, so the wallet always holds the latest one.
+      writeDevWallet(snapshot.profile);
+    } else {
+      // Sign-out: the session ends, the wallet stays.
+      window.localStorage.removeItem(DEV_ACCOUNT_KEY);
+    }
   } catch {
     // Storage may be unavailable in private browsing.
   }
@@ -142,6 +196,29 @@ function randomTokenSecret(): string {
 
 function createDevAccountSnapshot(): DevAccountSnapshot {
   const now = new Date().toISOString();
+  // Signing out ended the session, not the account: sign back in as the SAME mock account with whatever is left on
+  // it. A new account (and a fresh 5 credits) is only minted when this browser has never had one — or after the
+  // explicit "reset demo credits" button.
+  const wallet = readDevWallet();
+  if (wallet) {
+    return {
+      user: { id: wallet.id, email: wallet.email, name: wallet.displayName, avatarUrl: null },
+      profile: {
+        id: wallet.id,
+        email: wallet.email,
+        displayName: wallet.displayName,
+        role: "user",
+        status: "active",
+        credits: wallet.credits,
+        dailyTokenLimit: null,
+        monthlyTokenLimit: null,
+        createdAt: wallet.createdAt,
+        lastSeenAt: now,
+        isAdmin: false,
+      },
+      tokens: [],
+    };
+  }
   const suffix = Math.random().toString(36).slice(2, 6);
   const id = `dev-user-${suffix}`;
   const email = `user.${suffix}@openharnex.local`;
