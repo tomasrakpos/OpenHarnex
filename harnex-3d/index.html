@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Harnex</title>
+    <meta name="description" content="Harnex. Every model, one calm workspace." />
+    <meta name="theme-color" content="#06040d" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/png" href="/brand/mark.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Harnex" />
+    <meta property="og:description" content="Every model. One calm workspace." />
+    <noscript>
+      <style>
+        .fallback { display: grid !important; }
+        #loader, #gl, .ui { display: none !important; }
+      </style>
+    </noscript>
+  </head>
+  <body>
+    <canvas id="gl" aria-hidden="true"></canvas>
+
+    <!-- shown if WebGL2 is missing or the GPU context is lost -->
+    <div class="fallback" aria-hidden="true"><span>harnex</span></div>
+
+    <div id="loader" aria-hidden="true"><span class="ring"></span></div>
+
+    <main class="ui">
+      <h1 class="sr-only">Harnex</h1>
+
+      <header class="top">
+        <a class="brand" href="./" aria-label="Harnex">
+          <img src="/brand/mark.png" alt="" width="26" height="26" decoding="async" />
+          <span>harnex</span>
+        </a>
+        <button class="chip" id="replay" type="button" aria-label="Replay the intro animation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4v5h5" /></svg>
+          <span>Replay</span>
+        </button>
+      </header>
+
+      <section class="copy">
+        <p class="tagline">Every model. <em>One calm workspace.</em></p>
+      </section>
+
+      <footer class="bottom">
+        <span class="hint"><i class="dot"></i><span id="hint">Move your cursor &middot; Click a letter</span></span>
+        <span class="legal">&copy; 2026 Harnex</span>
+      </footer>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
