@@ -113,24 +113,31 @@ export function ViewportBar({ onFit }: { onFit: () => void }) {
       </div>
       <Sep className="sm:hidden @max-[300px]:hidden" />
 
-      {/* Mobile/tablet quick tool toggle */}
-      <div className="flex items-center gap-0.5 lg:hidden">
-        {(
-          [
-            ["select", <MousePointer2 key="s" />, t("studio.tool.select")],
-            ["move", <Move key="m" />, t("studio.tool.move")],
-            ["pan", <Hand key="h" />, t("studio.tool.pan")],
-          ] as [CanvasTool, React.ReactNode, string][]
-        ).map(([tool, icon, label]) => (
-          <BarBtn key={tool} active={canvasTool === tool} label={label} onClick={() => s.setCanvasTool(tool)}>
-            {icon}
-          </BarBtn>
-        ))}
+      {/* Mobile/tablet quick tool toggle: the same liquid bar as the breakpoint switcher below it. The wrapper
+          carries lg:hidden (the bar's own class would lose to the unlayered tab styles). */}
+      <div className="flex items-center lg:hidden">
+        <Tabs value={canvasTool} onValueChange={(v) => s.setCanvasTool(v as CanvasTool)}>
+          <TabsList
+            aria-label="Quick tools"
+            className="[&_[role=tab]]:min-h-6 [&_[role=tab]]:px-2 [&_[role=tab]]:py-0.5 @max-[640px]:[&_[role=tab]]:min-h-8! @max-[640px]:[&_[role=tab]]:px-2.5! @max-[640px]:[&_[role=tab]_svg]:size-4! @max-[340px]:[&_[role=tab]]:px-2!"
+          >
+            {(
+              [
+                ["select", <MousePointer2 key="s" />, t("studio.tool.select")],
+                ["move", <Move key="m" />, t("studio.tool.move")],
+                ["pan", <Hand key="h" />, t("studio.tool.pan")],
+              ] as [CanvasTool, React.ReactNode, string][]
+            ).map(([tool, icon, label]) => (
+              <TabsTrigger key={tool} value={tool} title={label} aria-label={label}>
+                {icon}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
       </div>
       <Sep className="hidden max-lg:@max-[640px]:block @max-[300px]:hidden!" />
-      {/* In the pill this group sits flush against the one above (-ms-0.5 cancels the bar gap), exactly
-          as when it was a single group; its trailing divider only exists there. */}
-      <div className="-ms-0.5 flex items-center gap-0.5 lg:hidden @max-[640px]:ms-0">
+      {/* Its trailing divider only exists in the one-row pill. */}
+      <div className="flex items-center gap-0.5 lg:hidden">
         <BarBtn active={snapGrid} label={t("studio.tool.snap")} onClick={() => s.setSnapGrid(!snapGrid)}>
           <Magnet />
         </BarBtn>

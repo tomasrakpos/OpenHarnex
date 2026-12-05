@@ -22,6 +22,7 @@ import {
 } from "../engine/iconRegistry";
 import { useStudioStore } from "../state/store";
 import { useStudioT } from "../i18n";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { getFavoriteIcons, getRecentIcons, pushRecentIcon, toggleFavoriteIcon } from "./iconPrefs";
 
@@ -129,21 +130,6 @@ export function IconPicker({ value, onSelect }: { value: string; onSelect: (key:
     setTab("custom");
   };
 
-  const tabBtn = (id: Tab, label: string) => (
-    <button
-      key={id}
-      type="button"
-      aria-pressed={tab === id}
-      onClick={() => setTab(id)}
-      className={cn(
-        "rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors",
-        tab === id ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "bg-[var(--surface-2)] text-[var(--muted-foreground)] hover:text-foreground",
-      )}
-    >
-      {label}
-    </button>
-  );
-
   const renderTile = (entry: IconIndexEntry) => {
     const meta = getSetMeta(entry.s);
     const preview = getIconPreview(entry.k);
@@ -209,11 +195,18 @@ export function IconPicker({ value, onSelect }: { value: string; onSelect: (key:
       </div>
 
       <div className="flex flex-wrap items-center gap-1">
-        {tabBtn("all", t("studio.icons.allSets"))}
-        {tabBtn("recents", t("studio.icons.recents"))}
-        {tabBtn("favorites", t("studio.icons.favorites"))}
-        {tabBtn("brands", t("studio.icons.brands"))}
-        {tabBtn("custom", t("studio.icons.custom"))}
+        <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="max-w-full min-w-0">
+          <TabsList
+            aria-label={t("studio.icons.lists")}
+            className="p-0.5! [&_[role=tab]]:min-h-6! [&_[role=tab]]:px-2! [&_[role=tab]]:py-0.5! [&_[role=tab]]:text-[10.5px]!"
+          >
+            <TabsTrigger value="all">{t("studio.icons.allSets")}</TabsTrigger>
+            <TabsTrigger value="recents">{t("studio.icons.recents")}</TabsTrigger>
+            <TabsTrigger value="favorites">{t("studio.icons.favorites")}</TabsTrigger>
+            <TabsTrigger value="brands">{t("studio.icons.brands")}</TabsTrigger>
+            <TabsTrigger value="custom">{t("studio.icons.custom")}</TabsTrigger>
+          </TabsList>
+        </Tabs>
         {tab !== "recents" && tab !== "favorites" && tab !== "custom" ? (
           <select
             value={category}

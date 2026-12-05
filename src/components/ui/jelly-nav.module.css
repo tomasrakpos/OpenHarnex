@@ -1,0 +1,218 @@
+/*
+ * The liquid tab bar: a glass pill with a bubble that wobbles to the chosen item (the nav the owner picked).
+ *
+ * Plain layers, no backdrop-filter: on the flat panels these bars live on, refracting the background shows
+ * nothing, and Studio can have a dozen bars on screen at once, each of them a live filter. Light/dark follows
+ * the `.dark` class on <html>; every colour comes from the site's own tokens, so Studio's orange theme works
+ * without a line of its own.
+ *
+ * Sizes are the ones the old tabs had (30px items, 4px between item and edge: 3px padding + 1px border before),
+ * so nothing around a bar moves.
+ * These rules sit outside any cascade layer on purpose, like the old tab styles did: call sites that need a
+ * different size use Tailwind's `!` modifier, as before.
+ */
+
+.bar {
+  --jn-ink: color-mix(in oklab, var(--foreground) 70%, transparent);
+  --jn-ink-active: var(--foreground);
+  /* The light-catching edge of the glass, shared by pill and bubble. */
+  --jn-rim: inset 0 1.5px 0.5px -0.5px rgba(255, 255, 255, 0.85), inset 1.5px 1.5px 0.5px -1px rgba(255, 255, 255, 0.9),
+    inset -1px -1px 0.5px -1px rgba(255, 255, 255, 0.7), inset 0 0 0 0.5px rgba(255, 255, 255, 0.45),
+    inset 0 -8px 18px -10px rgba(255, 255, 255, 0.35);
+  --jn-pill-fill: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --jn-pill-wash: rgba(255, 255, 255, 0.32);
+  --jn-pill-edge: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
+  --jn-pill-drop: 0 1px 2px rgb(0 0 0 / 0.06);
+  --jn-bubble-fill: rgba(255, 255, 255, 0.96);
+  --jn-bubble-wash: rgba(255, 255, 255, 0.16);
+  --jn-bubble-drop: 0 1px 2px rgb(0 0 0 / 0.12), 0 4px 10px -2px rgb(0 0 0 / 0.16), 0 10px 22px -10px rgb(0 0 0 / 0.22);
+  --jn-glow-strength: 1;
+
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 9999px;
+  /* Vertical swipes still scroll the page; sideways moves belong to the bubble. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:global(.dark) .bar {
+  --jn-ink: color-mix(in oklab, var(--foreground) 64%, transparent);
+  --jn-ink-active: #fff;
+  --jn-rim: inset 0 1px 0.5px -0.5px rgba(255, 255, 255, 0.34), inset 1px 1px 0.5px -1px rgba(255, 255, 255, 0.4),
+    inset -1px -1px 0.5px -1px rgba(255, 255, 255, 0.22), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+    inset 0 -8px 18px -10px rgba(255, 255, 255, 0.12);
+  --jn-pill-fill: rgba(255, 255, 255, 0.075);
+  --jn-pill-wash: rgba(255, 255, 255, 0.025);
+  --jn-pill-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --jn-pill-drop: 0 1px 2px rgb(0 0 0 / 0.3);
+  --jn-bubble-fill: rgba(255, 255, 255, 0.2);
+  --jn-bubble-wash: rgba(255, 255, 255, 0.05);
+  --jn-bubble-drop: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 14px -4px rgb(0 0 0 / 0.45);
+  --jn-glow-strength: 0.55;
+}
+
+/* ── glass ──────────────────────────────────────────────────────────────── */
+
+.pill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--jn-pill-fill);
+  box-shadow: var(--jn-rim), var(--jn-pill-edge), var(--jn-pill-drop);
+}
+
+.pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--jn-pill-wash);
+}
+
+/* Sized and moved from script (transform), so it never takes part in the page's layout. */
+.bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+  will-change: transform;
+}
+
+.bubble[data-ready="true"] {
+  opacity: 1;
+}
+
+.bubbleGlass {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--jn-bubble-fill);
+  box-shadow: var(--jn-rim), var(--jn-bubble-drop);
+}
+
+.bubbleGlass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--jn-bubble-wash);
+}
+
+/* A bar can colour its bubble (free / paid / hidden): set --jn-tone (and --jn-tone-ink for the label) on it. */
+.bubbleGlass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--jn-tone, transparent);
+  opacity: 0.22;
+  transition: background-color 220ms ease;
+}
+
+.glowWrap {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--jn-glow-strength);
+}
+
+.glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* While the bubble is being dragged. */
+.bar[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+/* ── items ──────────────────────────────────────────────────────────────── */
+
+.item {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--jn-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.item:hover,
+.item[data-state="active"] {
+  color: var(--jn-ink-active);
+}
+
+.item[data-state="active"] {
+  color: var(--jn-tone-ink, var(--jn-ink-active));
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: -2px;
+}
+
+/* While the bubble is being dragged, the pressed tab is not "focused" in any way the eye should see. */
+.bar[data-dragging="true"] .item:focus-visible {
+  outline-color: transparent;
+}
+
+.item:disabled,
+.item[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+.label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.label svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item,
+  .bubble {
+    transition: none;
+  }
+}

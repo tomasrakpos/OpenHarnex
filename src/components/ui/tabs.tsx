@@ -15,6 +15,7 @@ import {
   ChevronRight as NavArrowRight,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
+import { JELLY_ITEM_ATTR, JELLY_VALUE_ATTR, JellyBar, JellyLabel, jellyItemClass } from "@/components/ui/jelly-nav";
 import { motionTokens } from "@/components/ui/tabs-utils/motion-tokens";
 import styles from "@/components/ui/tabs-utils/tabs.module.css";
 
@@ -39,8 +40,17 @@ export function Tabs({
   const [hasSwitched, setHasSwitched] = useState(false);
   const active = value ?? internal;
   const root = useRef<HTMLDivElement>(null);
+  const justReported = useRef<string | null>(null);
 
   function handleChange(next: string) {
+    // One press can reach us twice: Radix selects a tab on mousedown and again when the press focuses it,
+    // and the second call arrives before React has re-rendered with the new value. Report it once, so a
+    // handler that saves something (a model's visibility, say) is not run twice for one click.
+    if (justReported.current === next) return;
+    justReported.current = next;
+    queueMicrotask(() => {
+      if (justReported.current === next) justReported.current = null;
+    });
     if (next !== active) setHasSwitched(true);
     if (value === undefined) setInternal(next);
     onValueChange?.(next);
@@ -59,13 +69,6 @@ export function Tabs({
   );
 }
 
-interface PillRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
 export function TabsList({
   className,
   children,
@@ -76,64 +79,11 @@ export function TabsList({
   const shell = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const hasMeasuredRef = useRef(false);
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const [pill, setPill] = useState<PillRect | null>(null);
-  const [instant, setInstant] = useState(true);
   const [edges, setEdges] = useState({
     overflow: false,
     left: false,
     right: false,
   });
-
-  const measurePill = useCallback((shouldAnimate: boolean) => {
-    const listEl = list.current;
-    if (!listEl) return;
-    const currentActive = activeRef.current;
-    const escapedActive =
-      currentActive && typeof CSS !== "undefined" && typeof CSS.escape === "function"
-        ? CSS.escape(currentActive)
-        : currentActive.replace(/"/g, '\\"');
-    const activeTab =
-      (currentActive
-        ? listEl.querySelector<HTMLElement>(
-            `[role="tab"][data-value="${escapedActive}"]`,
-          )
-        : null) ??
-      listEl.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
-    if (!activeTab) {
-      setPill(null);
-      return;
-    }
-
-    // Local offsetLeft/offsetTop/offsetWidth/offsetHeight inside `.list`
-    // are immune to ancestor CSS transforms (scale, translate, dialog zoom)
-    // and work identically in LTR and RTL without layoutId projection jumps.
-    const next: PillRect = {
-      left: activeTab.offsetLeft,
-      top: activeTab.offsetTop,
-      width: activeTab.offsetWidth,
-      height: activeTab.offsetHeight,
-    };
-    if (next.width <= 0 || next.height <= 0) return;
-
-    const first = !hasMeasuredRef.current;
-    hasMeasuredRef.current = true;
-    setPill((prev) => {
-      if (
-        prev &&
-        prev.left === next.left &&
-        prev.top === next.top &&
-        prev.width === next.width &&
-        prev.height === next.height
-      ) {
-        return prev;
-      }
-      setInstant(first || !shouldAnimate);
-      return next;
-    });
-  }, []);
 
   const updateEdges = useCallback(() => {
     const frame = shell.current;
@@ -142,7 +92,7 @@ export function TabsList({
     if (!frame || !scroll) return;
     const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
     // Compare the tabs' own width with the frame. `scroll.scrollWidth` also counts the
-    // absolutely-positioned selection pill, which still sits at its old offset for a frame when the
+    // absolutely-positioned bubble, which still sits at its old offset for a frame when the
     // list narrows (e.g. a responsive layout switch) and would flag a false, never-cleared overflow.
     const overflow = (content ? content.offsetWidth : scroll.scrollWidth) > frame.clientWidth + 1;
     if (!overflow) {
@@ -200,7 +150,6 @@ export function TabsList({
 
     const observer = new ResizeObserver(() => {
       updateEdges();
-      measurePill(false);
     });
     observer.observe(frame);
     observer.observe(scroll);
@@ -209,16 +158,14 @@ export function TabsList({
     const onScroll = () => updateEdges();
     scroll.addEventListener("scroll", onScroll, { passive: true });
     updateEdges();
-    measurePill(false);
 
     return () => {
       observer.disconnect();
       scroll.removeEventListener("scroll", onScroll);
     };
-  }, [updateEdges, measurePill]);
+  }, [updateEdges]);
 
   useLayoutEffect(() => {
-    measurePill(true);
     const raf = requestAnimationFrame(() => {
       reveal(
         list.current?.querySelector<HTMLElement>(
@@ -227,7 +174,7 @@ export function TabsList({
       );
     });
     return () => cancelAnimationFrame(raf);
-  }, [active, measurePill, reveal]);
+  }, [active, reveal]);
 
   const scrollTabs = (dir: number) =>
     viewport.current?.scrollBy({
@@ -266,28 +213,11 @@ export function TabsList({
           }
         }}
       >
-        <TabsPrimitive.List
-          {...props}
-          ref={list}
-          className={[styles.list, className].filter(Boolean).join(" ")}
-        >
-          {pill ? (
-            <motion.span
-              className={styles.selection}
-              aria-hidden="true"
-              initial={false}
-              animate={{
-                x: pill.left,
-                y: pill.top,
-                width: pill.width,
-                height: pill.height,
-              }}
-              transition={
-                reduced || instant ? { duration: 0 } : motionTokens.spring.morph
-              }
-            />
-          ) : null}
-          {children}
+        <TabsPrimitive.List {...props} asChild>
+          {/* A bar that scrolls sideways cannot also be dragged: the sideways move means scrolling there. */}
+          <JellyBar ref={list} className={className} active={active || null} drag={!edges.overflow}>
+            {children}
+          </JellyBar>
         </TabsPrimitive.List>
       </div>
       {edges.overflow && (
@@ -311,14 +241,16 @@ export function TabsTrigger({
   value,
   ...props
 }: ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>) {
+  const { active } = useContext(TabsContext);
   return (
     <TabsPrimitive.Trigger
       {...props}
       value={value}
       data-value={value}
-      className={[styles.trigger, className].filter(Boolean).join(" ")}
+      {...{ [JELLY_ITEM_ATTR]: "", [JELLY_VALUE_ATTR]: value }}
+      className={[jellyItemClass, className].filter(Boolean).join(" ")}
     >
-      <span className={styles.triggerLabel}>{children}</span>
+      <JellyLabel active={active === value}>{children}</JellyLabel>
     </TabsPrimitive.Trigger>
   );
 }
