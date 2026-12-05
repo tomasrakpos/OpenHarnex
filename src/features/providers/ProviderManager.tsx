@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { GlowButton } from "@/components/ui/glow-button";
 import { SmoothCollapse } from "@/components/ui/smooth-collapse";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import "./provider-manager.css";
 
 export type PModel = {
@@ -101,7 +102,6 @@ export type ProviderManagerProps = {
 };
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
-const SPRING_PILL = { type: "spring", stiffness: 420, damping: 32, mass: 0.72 } as const;
 const SPRING_CHIP = { type: "spring", stiffness: 380, damping: 28, mass: 0.75 } as const;
 
 const T = {
@@ -579,39 +579,27 @@ function Card({
       <SmoothCollapse open={open}>
         <div className="pm-panel">
           <div className="pm-bar">
-            <div className="pm-seg" role="group">
-              {(
-                [
-                  ["all", t.all, p.models.length],
-                  ["free", t.free, nFree],
-                  ["paid", t.paid, p.models.length - nFree],
-                ] as const
-              ).map(([k, l, n]) => {
-                const active = f === k;
-                return (
-                  <button
-                    type="button"
-                    key={k}
-                    aria-pressed={active}
-                    onClick={() => {
-                      setF(k);
-                      setShown(PAGE);
-                    }}
-                  >
-                    {active ? (
-                      <motion.span
-                        layoutId={`pm-seg-${p.id}`}
-                        className="pm-seg-pill"
-                        transition={reduced ? { duration: 0.1 } : SPRING_PILL}
-                      />
-                    ) : null}
-                    <span className="pm-seg-lbl">
-                      {l} {N(n)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <Tabs
+              value={f}
+              onValueChange={(next) => {
+                setF(next as typeof f);
+                setShown(PAGE);
+              }}
+            >
+              <TabsList aria-label={t.modelsBtn}>
+                {(
+                  [
+                    ["all", t.all, p.models.length],
+                    ["free", t.free, nFree],
+                    ["paid", t.paid, p.models.length - nFree],
+                  ] as const
+                ).map(([k, l, n]) => (
+                  <TabsTrigger key={k} value={k} className="tabular-nums">
+                    {l} {N(n)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
             <span className="pm-spacer" />
             <GlowButton size="sm" variant="secondary" icon={<Plus />} onClick={() => setAdding((v) => !v)}>
               {t.addModel}

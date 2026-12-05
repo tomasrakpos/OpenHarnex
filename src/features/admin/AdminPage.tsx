@@ -50,6 +50,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PROVIDER_PRESETS } from "@/data/presets";
 import { apiFetch } from "@/lib/api";
 import { uuidId } from "@/lib/id";
@@ -285,24 +286,16 @@ export function AdminPage({ initialDiagnostics }: { initialDiagnostics?: AdminDi
         </div>
       ) : null}
 
-      <div className="mb-5 flex flex-wrap gap-1 rounded-[13px] border border-[var(--border)] bg-[var(--surface-2)] p-1">        {tabs.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            onClick={() => setTab(entry.id)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[9px] px-3 text-[12.5px] font-medium transition-colors",
-              tab === entry.id
-                ? "bg-[var(--surface-1)] text-foreground shadow-sm"
-                : "text-[var(--muted-foreground)] hover:text-foreground",
-            )}
-            aria-pressed={tab === entry.id}
-          >
-            {entry.icon}
-            {entry.label}
-          </button>
-        ))}
-      </div>
+      <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="mb-5 max-w-full">
+        <TabsList aria-label={t("admin.title")}>
+          {tabs.map((entry) => (
+            <TabsTrigger key={entry.id} value={entry.id}>
+              {entry.icon}
+              {entry.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {tab === "providers" ? <ProvidersTab /> : null}
       {tab === "users" ? <UsersTab /> : null}
@@ -1758,47 +1751,26 @@ function ProviderCard({
                         </div>
                         <p className="truncate font-mono text-[10px] text-[var(--faint)]">{model.upstream_id}</p>
                       </div>
-                      <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-1)] p-0.5 text-[10px]">
-                        <button
-                          type="button"
-                          onClick={() => onSetModelVisibility(model, "free")}
-                          aria-pressed={visState === "free"}
-                          className={cn(
-                            "rounded-[6px] px-2 py-0.5 font-medium transition-colors",
-                            visState === "free"
-                              ? "bg-[var(--success)]/18 text-[var(--success)]"
-                              : "text-[var(--faint)] hover:text-foreground",
-                          )}
+                      <Tabs
+                        value={visState}
+                        onValueChange={(next) => onSetModelVisibility(model, next as "free" | "paid" | "hidden")}
+                        className="shrink-0"
+                      >
+                        <TabsList
+                          aria-label={t("admin.modelAvailability")}
+                          className="p-0.5! [&_[role=tab]]:min-h-5! [&_[role=tab]]:px-2! [&_[role=tab]]:py-0.5! [&_[role=tab]]:text-[10px]!"
+                          style={
+                            {
+                              "--jn-tone": visState === "free" ? "var(--success)" : visState === "paid" ? "var(--warning)" : undefined,
+                              "--jn-tone-ink": visState === "free" ? "var(--success)" : visState === "paid" ? "var(--warning)" : undefined,
+                            } as React.CSSProperties
+                          }
                         >
-                          {t("admin.free")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSetModelVisibility(model, "paid")}
-                          aria-pressed={visState === "paid"}
-                          className={cn(
-                            "rounded-[6px] px-2 py-0.5 font-medium transition-colors",
-                            visState === "paid"
-                              ? "bg-[var(--warning)]/18 text-[var(--warning)]"
-                              : "text-[var(--faint)] hover:text-foreground",
-                          )}
-                        >
-                          {t("admin.paid")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSetModelVisibility(model, "hidden")}
-                          aria-pressed={visState === "hidden"}
-                          className={cn(
-                            "rounded-[6px] px-2 py-0.5 font-medium transition-colors",
-                            visState === "hidden"
-                              ? "bg-[var(--surface-3)] text-foreground"
-                              : "text-[var(--faint)] hover:text-foreground",
-                          )}
-                        >
-                          {t("admin.hidden")}
-                        </button>
-                      </div>
+                          <TabsTrigger value="free">{t("admin.free")}</TabsTrigger>
+                          <TabsTrigger value="paid">{t("admin.paid")}</TabsTrigger>
+                          <TabsTrigger value="hidden">{t("admin.hidden")}</TabsTrigger>
+                        </TabsList>
+                      </Tabs>
                     </li>
                   );
                 })}
@@ -2025,27 +1997,21 @@ function UsersTab() {
             className="pl-8"
           />
         </div>
-        <div className="flex gap-1 rounded-[11px] border border-[var(--border)] bg-[var(--surface-2)] p-0.5">
-          {(["all", "online", "active", "blocked"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setStatus(value)}
-              className={cn(
-                "h-7 rounded-[8px] px-2.5 text-[11.5px] font-medium transition-colors",
-                status === value ? "bg-[var(--surface-1)] text-foreground shadow-sm" : "text-[var(--muted-foreground)] hover:text-foreground",
-              )}
-            >
-              {value === "all"
-                ? t("admin.statusAll")
-                : value === "online"
-                  ? t("admin.filterOnline")
-                  : value === "active"
-                    ? t("admin.statusActive")
-                    : t("admin.statusBlocked")}
-            </button>
-          ))}
-        </div>
+        <Tabs value={status} onValueChange={(next) => setStatus(next as typeof status)}>
+          <TabsList aria-label={t("admin.tabUsers")}>
+            {(["all", "online", "active", "blocked"] as const).map((value) => (
+              <TabsTrigger key={value} value={value}>
+                {value === "all"
+                  ? t("admin.statusAll")
+                  : value === "online"
+                    ? t("admin.filterOnline")
+                    : value === "active"
+                      ? t("admin.statusActive")
+                      : t("admin.statusBlocked")}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         <Button size="xs" variant="ghost" onClick={() => void load()}>
           <RefreshCw className="size-3.5" />
           {t("common.refresh")}

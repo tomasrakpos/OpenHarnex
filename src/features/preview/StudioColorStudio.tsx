@@ -9,6 +9,7 @@ import { motion } from "framer-motion";
 import { ArrowLeft, Ban, Check, Pipette, Trash2 } from "lucide-react";
 import * as React from "react";
 import { GlassButton } from "@/components/ui/glass-button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useT } from "@/lib/i18n";
 
 const DESIGNER_SWATCHES = [
@@ -599,30 +600,26 @@ export function StudioColorStudio({
         {/* Format switcher + value input + transparent shortcut */}
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
-            <div
-              role="group"
-              aria-label={t("preview.studio.formatLabel")}
-              className="flex shrink-0 overflow-hidden rounded-[9px] border border-[var(--border-strong)]"
+            <Tabs
+              value={format}
+              onValueChange={(next) => {
+                const fmt = next as ColorFormat;
+                setFormat(fmt);
+                if (!varRaw) setTextDraft(formatInFormat(h, s, v, a, fmt));
+              }}
+              className="shrink-0"
             >
-              {(["hex", "rgb", "hsl"] as const).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => {
-                    setFormat(fmt);
-                    if (!varRaw) setTextDraft(formatInFormat(h, s, v, a, fmt));
-                  }}
-                  aria-pressed={format === fmt}
-                  className={`px-2 py-1 text-[9.5px] font-bold uppercase tracking-wide transition-colors ${
-                    format === fmt
-                      ? "bg-[var(--primary)] text-white"
-                      : "bg-[color-mix(in_oklab,var(--surface-2)_72%,transparent)] text-[var(--muted-foreground)] hover:text-foreground"
-                  }`}
-                >
-                  {fmt}
-                </button>
-              ))}
-            </div>
+              <TabsList
+                aria-label={t("preview.studio.formatLabel")}
+                className="p-0.5! [&_[role=tab]]:min-h-6! [&_[role=tab]]:px-2! [&_[role=tab]]:py-0.5! [&_[role=tab]]:text-[9.5px]! [&_[role=tab]]:font-bold! [&_[role=tab]]:uppercase! [&_[role=tab]]:tracking-wide!"
+              >
+                {(["hex", "rgb", "hsl"] as const).map((fmt) => (
+                  <TabsTrigger key={fmt} value={fmt}>
+                    {fmt}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
             <div className="flex h-8 min-w-0 flex-1 items-center rounded-[10px] border border-[var(--border-strong)] bg-[color-mix(in_oklab,var(--surface-2)_72%,transparent)] px-2.5">
               <input
                 type="text"
@@ -680,46 +677,16 @@ export function StudioColorStudio({
         <div className="space-y-1.5 pt-0.5">
           {showTabs ? (
             <div className="flex items-center gap-1">
-              {tokens.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setTab("tokens")}
-                  aria-pressed={tab === "tokens"}
-                  className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-                    tab === "tokens"
-                      ? "bg-[var(--primary)] text-white"
-                      : "bg-[var(--surface-2)] text-[var(--muted-foreground)] hover:text-foreground"
-                  }`}
+              <Tabs value={tab} onValueChange={(next) => setTab(next as typeof tab)} className="min-w-0">
+                <TabsList
+                  aria-label={t("preview.studio.paletteLabel")}
+                  className="p-0.5! [&_[role=tab]]:min-h-6! [&_[role=tab]]:px-2.5! [&_[role=tab]]:py-0.5! [&_[role=tab]]:text-[10px]! [&_[role=tab]]:font-semibold!"
                 >
-                  {t("preview.studio.tokenPalette")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => setTab("swatches")}
-                aria-pressed={tab === "swatches"}
-                className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-                  tab === "swatches"
-                    ? "bg-[var(--primary)] text-white"
-                    : "bg-[var(--surface-2)] text-[var(--muted-foreground)] hover:text-foreground"
-                }`}
-              >
-                {t("preview.studio.swatches")}
-              </button>
-              {recents.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setTab("recents")}
-                  aria-pressed={tab === "recents"}
-                  className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-                    tab === "recents"
-                      ? "bg-[var(--primary)] text-white"
-                      : "bg-[var(--surface-2)] text-[var(--muted-foreground)] hover:text-foreground"
-                  }`}
-                >
-                  {t("preview.studio.recents")}
-                </button>
-              ) : null}
+                  {tokens.length > 0 ? <TabsTrigger value="tokens">{t("preview.studio.tokenPalette")}</TabsTrigger> : null}
+                  <TabsTrigger value="swatches">{t("preview.studio.swatches")}</TabsTrigger>
+                  {recents.length > 0 ? <TabsTrigger value="recents">{t("preview.studio.recents")}</TabsTrigger> : null}
+                </TabsList>
+              </Tabs>
               {tab === "recents" && recents.length > 0 ? (
                 <button
                   type="button"

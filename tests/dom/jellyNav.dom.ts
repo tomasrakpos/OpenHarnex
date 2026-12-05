@@ -172,6 +172,27 @@ describe("liquid tab bar", () => {
     await b.unmount();
   });
 
+  it("reports one press once, although Radix selects on mousedown and again when the press focuses the tab", async () => {
+    const calls: string[] = [];
+    const b = await mountBar({ onPick: (v) => calls.push(v) });
+    await settle(b.React);
+    await b.React.act(async () => {
+      b.item("b").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(calls).toEqual(["b"]);
+    // a later, separate press of another tab is reported as usual
+    await b.React.act(async () => {
+      b.item("c").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(calls).toEqual(["b", "c"]);
+    // …and so is going back to the first one
+    await b.React.act(async () => {
+      b.item("b").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(calls).toEqual(["b", "c", "b"]);
+    await b.unmount();
+  });
+
   it("shows no bubble while no tab is chosen (a toggle group with nothing set)", async () => {
     const b = await mountBar({ noMatch: true });
     await settle(b.React);

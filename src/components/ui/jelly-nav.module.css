@@ -113,6 +113,17 @@
   background: var(--jn-bubble-wash);
 }
 
+/* A bar can colour its bubble (free / paid / hidden): set --jn-tone (and --jn-tone-ink for the label) on it. */
+.bubbleGlass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--jn-tone, transparent);
+  opacity: 0.22;
+  transition: background-color 220ms ease;
+}
+
 .glowWrap {
   position: absolute;
   inset: 0;
@@ -162,6 +173,10 @@
 .item:hover,
 .item[data-state="active"] {
   color: var(--jn-ink-active);
+}
+
+.item[data-state="active"] {
+  color: var(--jn-tone-ink, var(--jn-ink-active));
 }
 
 .item:focus-visible {

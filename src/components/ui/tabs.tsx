@@ -40,8 +40,17 @@ export function Tabs({
   const [hasSwitched, setHasSwitched] = useState(false);
   const active = value ?? internal;
   const root = useRef<HTMLDivElement>(null);
+  const justReported = useRef<string | null>(null);
 
   function handleChange(next: string) {
+    // One press can reach us twice: Radix selects a tab on mousedown and again when the press focuses it,
+    // and the second call arrives before React has re-rendered with the new value. Report it once, so a
+    // handler that saves something (a model's visibility, say) is not run twice for one click.
+    if (justReported.current === next) return;
+    justReported.current = next;
+    queueMicrotask(() => {
+      if (justReported.current === next) justReported.current = null;
+    });
     if (next !== active) setHasSwitched(true);
     if (value === undefined) setInternal(next);
     onValueChange?.(next);
