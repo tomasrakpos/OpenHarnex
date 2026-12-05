@@ -8,7 +8,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import * as React from "react";
-import { loadProvidersPage, loadSettingsDialog } from "@/lib/preload";
+import { loadProvidersPage, loadSearchDialog, loadSettingsDialog } from "@/lib/preload";
 import {
   AppleSpotlight,
   type SpotlightSearchResult,
@@ -330,6 +330,7 @@ export function AppNav({ className }: { className?: string }) {
   const warmProviders = React.useCallback(() => {
     void loadProvidersPage().catch(() => undefined);
     void loadSettingsDialog().catch(() => undefined);
+    void loadSearchDialog().catch(() => undefined);
   }, []);
 
   return (

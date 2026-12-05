@@ -477,6 +477,27 @@ export default defineConfig(({ mode }) => {
             });
           }
         }
+        // The glass intro is the first thing a first-time visitor sees, but its
+        // chunk is lazy: without a hint the browser asks for it only after the
+        // entry has run, and for the mark image only after that - two extra
+        // round trips on a slow link. Fetch both next to the entry instead.
+        for (const item of Object.values(bundle)) {
+          if (
+            item.type === "chunk" &&
+            /[\\/]features[\\/]intro[\\/]GlassIntro\.tsx$/.test(item.facadeModuleId ?? "")
+          ) {
+            tags.push({
+              tag: "link",
+              attrs: { rel: "modulepreload", crossorigin: "", href: `/${item.fileName}` },
+              injectTo: "head",
+            });
+          }
+        }
+        tags.push({
+          tag: "link",
+          attrs: { rel: "preload", as: "image", type: "image/webp", href: "/brand/openharnex-mark.webp" },
+          injectTo: "head",
+        });
         return tags;
       },
     },

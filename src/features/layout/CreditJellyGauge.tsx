@@ -7,7 +7,7 @@ import { LiquidGlass } from "@/components/ui/apple-tahoe-liquid-glass-button";
 import { WaterRippleFill } from "@/components/ui/water-ripple-image";
 import { useT } from "@/lib/i18n";
 import { attachOutsideDismiss } from "@/lib/outsideDismiss";
-import { loadAuthPanel } from "@/lib/preload";
+import { loadAuthPanel, warmSignIn } from "@/lib/preload";
 import {
   SORT_CLOSE_MS,
   SORT_OPEN_MS,
@@ -776,6 +776,9 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
             ref={guestTriggerRef}
             type="button"
             onClick={() => setAuthGateOpen(true)}
+            onPointerEnter={warmSignIn}
+            onPointerDown={warmSignIn}
+            onFocus={warmSignIn}
             className={cn(
               "cj-pill text-[11px] font-medium",
               tone === "dark" ? "text-[#F1F7FF]" : "text-[#0B132B]",

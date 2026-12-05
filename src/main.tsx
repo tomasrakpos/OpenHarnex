@@ -5,6 +5,7 @@ import "@/styles/fonts.css";
 import App from "@/App";
 import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { loadGlassIntro } from "@/lib/preload";
 import "@/index.css";
 
 const container = document.getElementById("root");
@@ -18,6 +19,16 @@ if (!container) throw new Error("Root container is missing");
 const isAdminRoute = /^\/admin(\/|$)/.test(window.location.pathname);
 
 async function render(): Promise<void> {
+  if (!isAdminRoute) {
+    // The intro chunk is already in flight (modulepreload in index.html), so this
+    // normally resolves before the entry has even finished running. With it in
+    // hand App commits the real intro on the first frame; the cap keeps a stalled
+    // request from holding the first render back.
+    await Promise.race([
+      loadGlassIntro().catch(() => undefined),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+    ]);
+  }
   const Page = isAdminRoute
     ? (await import("@/features/admin/AdminApp")).AdminApp
     : App;

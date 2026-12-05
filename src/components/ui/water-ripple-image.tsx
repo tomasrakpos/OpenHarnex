@@ -502,8 +502,11 @@ function getSharedWaterEngine(): SharedEngine | null {
   const offscreen = document.createElement("canvas");
   offscreen.width = OFFSCREEN_MAX;
   offscreen.height = OFFSCREEN_MAX;
+  // The shader paints one full-viewport quad, so multisampling has no edges to
+  // smooth: output is bit-identical with antialias off, but the context is
+  // cheaper to create and skips an MSAA resolve on every tile copy.
   const gl =
-    offscreen.getContext("webgl", { alpha: true, antialias: true, powerPreference: "low-power" }) ||
+    offscreen.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" }) ||
     (offscreen.getContext("experimental-webgl") as WebGLRenderingContext | null);
   if (!gl) return null;
 
@@ -547,6 +550,15 @@ function getSharedWaterEngine(): SharedEngine | null {
     });
   }
   return sharedEngine;
+}
+
+/**
+ * Build the shared GL context and compile its shader ahead of the first icon
+ * tile, so opening Providers / Add provider never pays for it on the click.
+ * Safe to call repeatedly; does nothing without WebGL.
+ */
+export function warmWaterEngine(): void {
+  getSharedWaterEngine();
 }
 
 function wakeSharedWater() {

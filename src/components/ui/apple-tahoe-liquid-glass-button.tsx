@@ -525,6 +525,15 @@ function resolveRadius(value: string, w: number, h: number): number {
 // Map planes
 // --------------------------------------------------------------------------
 
+/**
+ * The refraction/overlay maps are computed pixel by pixel on the CPU and only
+ * ever read back as PNG data URLs. Keep their canvases CPU-backed: a GPU-backed
+ * canvas turns every `toDataURL` into a synchronous round trip to the GPU
+ * process, which queues behind the WebGL shader compiles that happen during
+ * first paint (measured: ~880 ms of main-thread stall on load, ~2 ms CPU-backed).
+ */
+const CPU_CANVAS: CanvasRenderingContext2DSettings = { willReadFrequently: true };
+
 const sat = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const pow = Math.pow;
 const sqrt = Math.sqrt;
@@ -554,7 +563,7 @@ function renderCanvases(
     const fieldCanvas = document.createElement("canvas");
     fieldCanvas.width = mw;
     fieldCanvas.height = mh;
-    const fctx = fieldCanvas.getContext("2d");
+    const fctx = fieldCanvas.getContext("2d", CPU_CANVAS);
     if (!fctx) return { field: null, overlay: null };
     const fimg = fctx.createImageData(mw, mh);
 
@@ -566,7 +575,7 @@ function renderCanvases(
     const overlayCanvas = document.createElement("canvas");
     overlayCanvas.width = omw;
     overlayCanvas.height = omh;
-    const octx = overlayCanvas.getContext("2d");
+    const octx = overlayCanvas.getContext("2d", CPU_CANVAS);
     if (!octx) return { field: null, overlay: null };
     const oimg = octx.createImageData(omw, omh);
 
@@ -660,7 +669,7 @@ function slicedURLs(
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(cw * scale));
     canvas.height = Math.max(1, Math.round(ch * scale));
-    const ctx = canvas.getContext("2d")!;
+    const ctx = canvas.getContext("2d", CPU_CANVAS)!;
     const sh = source.height;
     const sk = sh / (h + sourcePad * 2);
     const startX = sourcePad * sk;
