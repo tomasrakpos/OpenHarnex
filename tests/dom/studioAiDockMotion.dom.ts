@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // The phases of the dock's morph with REAL motion. The other dock test forces reduced motion (everything instant);
-// here the animation runs on the real clock. jsdom has no layout, so every size is 0 and nothing can be said about
+// here the animation runs, on a clock this test owns (fake timers: nothing moves unless the test lets time pass, so a
+// slow or busy CI machine cannot change what it sees; on the wall clock a loaded runner let the whole 640 ms opening
+// play out inside one 260 ms wait). jsdom has no layout, so every size is 0 and nothing can be said about
 // pixels — that is covered by tests/studioDockMotion.test.ts (the motion model) and by frame-by-frame captures in a
 // real browser. What this checks is the machine around the animation:
 //   closed → opening → open, open → closing → closed,
@@ -19,6 +21,10 @@ class RO {
 }
 
 beforeAll(() => {
+  // Installed before the Studio (and framer-motion, which grabs requestAnimationFrame when it loads) is imported.
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "performance", "Date"],
+  });
   (globalThis as unknown as { ResizeObserver: typeof RO }).ResizeObserver = RO;
   window.matchMedia = ((q: string) =>
     ({
@@ -46,16 +52,18 @@ beforeAll(() => {
 });
 afterAll(() => {
   console.error = origError;
+  vi.useRealTimers();
 });
 
+/** Lets `ms` of (fake) time pass, frame by frame, inside act so React is happy. */
 async function flush(ms = 40) {
   const { act } = await import("react");
   await act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
+    await vi.advanceTimersByTimeAsync(ms);
   });
 }
 
-/** Lets the clock run (inside act, so React is happy) until the condition holds. */
+/** Lets the clock run until the condition holds (time is fake here too, so the timeout is in animation time). */
 async function until(what: string, cond: () => boolean, timeout = 4000) {
   const start = Date.now();
   while (!cond()) {
