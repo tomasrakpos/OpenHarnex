@@ -2,6 +2,7 @@
 import "@/styles/jetbrains-mono.css";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   Loader2,
   Monitor,
   PanelRightClose,
+  Play,
   Redo2,
   RefreshCw,
   RotateCcw,
@@ -32,9 +34,9 @@ import * as React from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/CopyButton";
 import { AsciiAquarium } from "@/components/ui/ascii-aquarium";
+import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SmoothCollapse } from "@/components/ui/smooth-collapse";
 import { db } from "@/db";
 import { PreviewCropOverlay } from "@/features/preview/PreviewCropOverlay";
 import {
@@ -102,10 +104,12 @@ function PanelEmpty({
   icon,
   title,
   description,
+  action,
 }: {
   icon: React.ReactNode;
   title: string;
   description: string;
+  action?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
@@ -116,6 +120,7 @@ function PanelEmpty({
       <p className="max-w-[260px] text-balance text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
         {description}
       </p>
+      {action}
     </div>
   );
 }
@@ -312,6 +317,7 @@ function PreviewPane() {
   const setPreviewDevice = useUiStore((s) => s.setPreviewDevice);
   const setRightTab = useUiStore((s) => s.setRightTab);
   const setAuthGateOpen = useUiStore((s) => s.setAuthGateOpen);
+  const continueMessage = useChatsStore((s) => s.continueMessage);
   const skillMode = useUiStore((s) => s.skillMode);
   const [consoleOpen, setConsoleOpen] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
@@ -1000,6 +1006,28 @@ function PreviewPane() {
         icon={<Eye className="size-5" />}
         title={t("preview.empty")}
         description={t("preview.emptyDesc")}
+      />
+    );
+  }
+
+  // The first attempt at a page was cut off inside its file (there is no earlier complete version to fall back
+  // on). Rendering it would show a blank page: an unclosed <script> swallows the rest of the document. Say what
+  // happened and offer to finish it instead.
+  if (!isStreamingActive && !restored && files.some((file) => file.partial)) {
+    return (
+      <PanelEmpty
+        icon={<AlertTriangle className="size-5" />}
+        title={t("preview.unfinished")}
+        description={t("preview.unfinishedDesc")}
+        action={
+          <button
+            type="button"
+            onClick={() => void continueMessage(selected.message.id)}
+            className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[color-mix(in_oklab,var(--primary)_45%,var(--border-strong))] bg-[var(--primary-soft)] px-3 text-[12px] font-medium text-[var(--primary)] hover:brightness-110"
+          >
+            <Play className="size-3" /> {t("chat.continueReply")}
+          </button>
+        }
       />
     );
   }

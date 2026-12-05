@@ -43,6 +43,7 @@ import { resolveStatusMode } from "@/lib/statusManager";
 import { MessageStatusSlot } from "./StreamStatus";
 import { splitChatAndArtifact, looksLikeWebProject } from "@/lib/codefiles";
 import { isTechnicalErrorMessage, localizeError } from "@/lib/errors";
+import { replyIsCutOff } from "@/lib/cutOff";
 import { errorHint } from "@/lib/http";
 import { copyToClipboard } from "@/lib/export";
 import { providerDisplayName } from "@/lib/bundled";
@@ -641,7 +642,12 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
               <Markdown content={artifact.beforeText} streaming={isStreaming && !artifact.hasCode} />
             ) : null}
             {artifact.hasCode ? (
-              <ArtifactCard messageId={message.id} artifact={artifact} skillMode={activeSkillId} />
+              <ArtifactCard
+                messageId={message.id}
+                artifact={artifact}
+                skillMode={activeSkillId}
+                unfinished={!isStreaming && replyIsCutOff(message)}
+              />
             ) : null}
             {artifact.afterText ? (
               <Markdown content={artifact.afterText} streaming={isStreaming} />
@@ -684,6 +690,26 @@ export function MessageItem({ message, streaming, isLast }: MessageItemProps) {
                 </div>
               </div>
             </div>
+          </div>
+        ) : null}
+
+        {!isStreaming && !message.error && replyIsCutOff(message) ? (
+          // The model stopped at its length limit, or the connection ended inside the answer. The app already tried
+          // to finish it by itself; if the reply is still unfinished, this is the way to carry it on.
+          <div
+            role="status"
+            data-slot="reply-cut-off"
+            className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[12px] border border-[color-mix(in_oklab,var(--warning)_35%,transparent)] bg-[color-mix(in_oklab,var(--warning)_10%,transparent)] px-3 py-2.5"
+          >
+            <AlertTriangle className="size-3.5 shrink-0 text-[var(--warning)]" />
+            <span className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-[var(--foreground-soft)]">{t("chat.cutOff")}</span>
+            <button
+              type="button"
+              onClick={() => void continueMessage(message.id)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[color-mix(in_oklab,var(--primary)_45%,var(--border-strong))] bg-[var(--primary-soft)] px-2.5 text-[11.5px] font-medium text-[var(--primary)] hover:brightness-110"
+            >
+              <Play className="size-3" /> {t("chat.continueReply")}
+            </button>
           </div>
         ) : null}
 

@@ -137,7 +137,7 @@ export function AppNav({ className }: { className?: string }) {
       },
       {
         id: "new-chat",
-        label: t("chat.new"),
+        label: t("nav.newChat"),
         icon: <SquarePen />,
         onSelect: () => {
           closeSearch();
@@ -264,8 +264,8 @@ export function AppNav({ className }: { className?: string }) {
     const quickActions = [
       {
         id: "act-new",
-        keywords: [t("chat.new"), "new chat", "گفتگوی جدید", "جدید"],
-        label: t("chat.new"),
+        keywords: [t("nav.newChat"), "new chat", "گفتگوی جدید", "جدید"],
+        label: t("nav.newChat"),
         description: t("nav.chats"),
         icon: <SquarePen />,
         run: () => {
