@@ -109,6 +109,7 @@ export function Canvas({
   const t = useStudioT();
   const doc = useDisplayedDoc();
   const breakpoint = useStudioStore((s) => s.breakpoint);
+  const aiOpen = useStudioStore((s) => s.aiOpen);
   const zoom = useStudioStore((s) => s.zoom);
   const canvasTool = useStudioStore((s) => s.canvasTool);
   const showOutlines = useStudioStore((s) => s.showOutlines);
@@ -599,8 +600,16 @@ export function Canvas({
     >
       <div
         data-canvas-pad="1"
-        className="flex min-h-full justify-center"
-        style={{ minWidth: frameW * zoom + pad * 2, padding: `${pad}px ${pad}px ${pad + 56}px` }}
+        className={`flex min-h-full justify-center ${
+          // Room to scroll the end of the page above the bottom dock: the bar + its "AI" chip normally, the dock on
+          // phones / in the Mobile template (two rows), and the whole AI chat box while it is open.
+          aiOpen
+            ? "pb-[calc(19rem+env(safe-area-inset-bottom,0px))]! @max-[640px]:pb-[calc(19rem+env(safe-area-inset-bottom,0px))]!"
+            : breakpoint === "mobile"
+              ? "pb-[calc(10rem+env(safe-area-inset-bottom,0px))]! @max-[640px]:pb-[calc(10rem+env(safe-area-inset-bottom,0px))]!"
+              : "@max-[640px]:pb-[calc(10rem+env(safe-area-inset-bottom,0px))]!"
+        }`}
+        style={{ minWidth: frameW * zoom + pad * 2, padding: `${pad}px ${pad}px ${pad + 84}px` }}
       >
         <div className="relative shrink-0" style={{ width: frameW * zoom, height: frameH * zoom }}>
           <div

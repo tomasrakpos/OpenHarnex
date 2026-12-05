@@ -111,6 +111,8 @@ export interface PromptComposerProps {
   attachments?: PromptComposerAttachment[];
   attachPending?: boolean;
   onAttach?: (files: File[]) => void | Promise<void>;
+  /** Hide the paperclip (and its file input) for surfaces that only take text, e.g. Studio's AI box. */
+  hideAttach?: boolean;
   onRemoveAttachment?: (id: string) => void;
   /** Increment to focus the textarea (used by the global shortcut). */
   focusSignal?: number;
@@ -417,6 +419,7 @@ export default function PromptComposer({
   attachments = [],
   attachPending = false,
   onAttach,
+  hideAttach = false,
   onRemoveAttachment,
   focusSignal = 0,
   value,
@@ -1227,41 +1230,43 @@ export default function PromptComposer({
                     </motion.div>
                   ) : null}
 
-                  <motion.div
-                    className="ppc-attach-motion"
-                    layout="position"
-                    transition={springTransition}
-                  >
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <GlassButton
-                          variant="icon"
-                          aria-label={labels?.attach ?? "Attach files"}
-                          aria-busy={attachPending || undefined}
-                          onClick={() => {
-                            if (lastPointerTypeRef.current !== "mouse") setTouchOpen(true);
-                            fileRef.current?.click();
-                          }}
-                        >
-                          {attachPending ? (
-                            <Loader2 size={14} strokeWidth={1.75} className="ppc-spin" aria-hidden="true" />
-                          ) : (
-                            <Paperclip size={14} strokeWidth={1.75} aria-hidden="true" />
-                          )}
-                        </GlassButton>
-                      </TooltipTrigger>
-                      <TooltipContent>{labels?.attach ?? "Attach files"}</TooltipContent>
-                    </Tooltip>
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      multiple
-                      accept="image/*,video/*,application/pdf,text/*,.md,.json,.csv,.yaml,.yml,.ts,.tsx,.js,.jsx,.py,.css,.html,.sql,.log"
-                      className="ppc-sr"
-                      tabIndex={-1}
-                      onChange={handleFiles}
-                    />
-                  </motion.div>
+                  {hideAttach ? null : (
+                    <motion.div
+                      className="ppc-attach-motion"
+                      layout="position"
+                      transition={springTransition}
+                    >
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <GlassButton
+                            variant="icon"
+                            aria-label={labels?.attach ?? "Attach files"}
+                            aria-busy={attachPending || undefined}
+                            onClick={() => {
+                              if (lastPointerTypeRef.current !== "mouse") setTouchOpen(true);
+                              fileRef.current?.click();
+                            }}
+                          >
+                            {attachPending ? (
+                              <Loader2 size={14} strokeWidth={1.75} className="ppc-spin" aria-hidden="true" />
+                            ) : (
+                              <Paperclip size={14} strokeWidth={1.75} aria-hidden="true" />
+                            )}
+                          </GlassButton>
+                        </TooltipTrigger>
+                        <TooltipContent>{labels?.attach ?? "Attach files"}</TooltipContent>
+                      </Tooltip>
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        multiple
+                        accept="image/*,video/*,application/pdf,text/*,.md,.json,.csv,.yaml,.yml,.ts,.tsx,.js,.jsx,.py,.css,.html,.sql,.log"
+                        className="ppc-sr"
+                        tabIndex={-1}
+                        onChange={handleFiles}
+                      />
+                    </motion.div>
+                  )}
 
                   {trailingActions || showPlatforms ? (
                     <motion.div
@@ -1294,7 +1299,7 @@ export default function PromptComposer({
                       >
                         {trailingActions ? (
                           <>
-                            <span className="ppc-sep" aria-hidden="true" />
+                            {hideAttach ? null : <span className="ppc-sep" aria-hidden="true" />}
                             {trailingActions}
                           </>
                         ) : null}

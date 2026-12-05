@@ -87,7 +87,7 @@ export function ContextMenu({ state, onClose, onExportComponent }: { state: Cont
     { icon: allHidden ? <Eye /> : <EyeOff />, label: allHidden ? t("studio.ctx.show") : t("studio.ctx.hide"), run: () => toggle("hidden", !allHidden), disabled: !hasSel || onlyRoot },
     { icon: allLocked ? <Unlock /> : <Lock />, label: allLocked ? t("studio.ctx.unlock") : t("studio.ctx.lock"), run: () => toggle("locked", !allLocked), disabled: !hasSel || onlyRoot },
     "sep",
-    { icon: <Bot />, label: t("studio.ctx.ai"), run: () => store.setRightTab("ai"), disabled: !hasSel },
+    { icon: <Bot />, label: t("studio.ctx.ai"), run: () => store.setAiOpen(true), disabled: !hasSel },
     { icon: <Package />, label: t("studio.ctx.saveComponent"), run: () => void saveSelectionAsComponent(t), disabled: selection.length !== 1 || onlyRoot },
     { icon: <Package />, label: t("studio.ctx.exportComponent"), run: onExportComponent, disabled: selection.length !== 1 || onlyRoot },
     "sep",

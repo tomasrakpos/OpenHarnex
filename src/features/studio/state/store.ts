@@ -30,7 +30,7 @@ const COALESCE_MS = 700;
 
 export type SaveStatus = "idle" | "unsaved" | "saving" | "saved" | "error";
 export type LeftTab = "components" | "layers";
-export type RightTab = "design" | "interact" | "code" | "ai";
+export type RightTab = "design" | "interact" | "code";
 export type CanvasTool = "select" | "move" | "pan";
 
 /**
@@ -114,6 +114,8 @@ interface StudioState {
   clipboard: NodeSpec[];
   aiDraft: AiDraft | null;
   aiHistory: AcceptedAiChange[];
+  /** The bottom bar is expanded into the AI chat box (see shell/BottomDock). */
+  aiOpen: boolean;
   /** Ephemeral status line (errors from rejected operations etc.). */
   notice: { kind: "error" | "info"; text: string; at: number } | null;
 
@@ -135,6 +137,7 @@ interface StudioState {
   setPreviewOpen: (open: boolean) => void;
   setLeftTab: (tab: LeftTab) => void;
   setRightTab: (tab: RightTab) => void;
+  setAiOpen: (open: boolean) => void;
   setCanvasTool: (tool: CanvasTool) => void;
   setSnapGrid: (snap: boolean) => void;
   setShowOutlines: (show: boolean) => void;
@@ -215,6 +218,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
     clipboard: readClipboard(),
     aiDraft: null,
     aiHistory: [],
+    aiOpen: false,
     notice: null,
 
     load: (doc) =>
@@ -228,6 +232,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
         editingTextId: null,
         aiDraft: null,
         aiHistory: [],
+        aiOpen: false,
         saveStatus: "saved",
         lastSavedAt: doc.updatedAt,
       }),
@@ -324,6 +329,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
     setPreviewOpen: (previewOpen) => set({ previewOpen }),
     setLeftTab: (leftTab) => set({ leftTab }),
     setRightTab: (rightTab) => set({ rightTab }),
+    setAiOpen: (aiOpen) => set({ aiOpen }),
     setCanvasTool: (canvasTool) => set({ canvasTool }),
     setSnapGrid: (snapGrid) => set({ snapGrid }),
     setShowOutlines: (showOutlines) => set({ showOutlines }),

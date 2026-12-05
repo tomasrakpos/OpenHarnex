@@ -138,9 +138,13 @@ export function TabsList({
   const updateEdges = useCallback(() => {
     const frame = shell.current;
     const scroll = viewport.current;
+    const content = list.current;
     if (!frame || !scroll) return;
     const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-    const overflow = scroll.scrollWidth > frame.clientWidth + 1;
+    // Compare the tabs' own width with the frame. `scroll.scrollWidth` also counts the
+    // absolutely-positioned selection pill, which still sits at its old offset for a frame when the
+    // list narrows (e.g. a responsive layout switch) and would flag a false, never-cleared overflow.
+    const overflow = (content ? content.offsetWidth : scroll.scrollWidth) > frame.clientWidth + 1;
     if (!overflow) {
       setEdges((p) => (!p.overflow && !p.left && !p.right ? p : { overflow: false, left: false, right: false }));
       return;

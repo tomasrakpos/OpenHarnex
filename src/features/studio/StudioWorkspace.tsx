@@ -11,7 +11,6 @@ import { Canvas, type CanvasContextMenuRequest } from "./canvas/Canvas";
 import { createDocument } from "./engine/document";
 import { collectDocIconKeys, ensureIconKeys, registerCustomIcons, subscribeIcons } from "./engine/iconRegistry";
 import { useStudioT } from "./i18n";
-import { AiDraftCard, AiPanel } from "./panels/AiPanel";
 import { CodePanel } from "./panels/CodePanel";
 import { DesignPanel } from "./panels/DesignPanel";
 import { ExportDialog, PreviewDialog, SettingsDialog } from "./panels/Dialogs";
@@ -20,7 +19,8 @@ import { LayersPanel } from "./panels/LayersPanel";
 import { LibraryPanel } from "./panels/LibraryPanel";
 import { ContextMenu, type ContextMenuState } from "./shell/ContextMenu";
 import { stepZoom, Toolbar } from "./shell/Toolbar";
-import { ViewportBar } from "./shell/ViewportBar";
+import { AiDraftCard } from "./shell/AiDraftCard";
+import { BottomDock } from "./shell/BottomDock";
 import { addVersion, lastProjectId, listProjects, loadProject, rememberLastProject, saveProject } from "./state/persistence";
 import { useStudioStore, type LeftTab, type RightTab } from "./state/store";
 import { cn } from "@/lib/utils";
@@ -231,6 +231,8 @@ export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
   const leftTab = useStudioStore((s) => s.leftTab);
   const rightTab = useStudioStore((s) => s.rightTab);
   const aiDraft = useStudioStore((s) => !!s.aiDraft);
+  const mobileTemplate = useStudioStore((s) => s.breakpoint === "mobile");
+  const aiOpen = useStudioStore((s) => s.aiOpen);
 
   // Universal icons: keep the custom-icon cache in sync and preload the set
   // chunks this document references. Non-reactive on purpose — the workspace
@@ -355,6 +357,9 @@ export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
     };
   }, [onKeyDown]);
 
+  // The Studio always opens with the normal bar, never mid-conversation with the AI box left open.
+  React.useEffect(() => () => useStudioStore.getState().setAiOpen(false), []);
+
   const openMenu = React.useCallback((x: number, y: number) => setMenu({ x, y }), []);
   const onCanvasMenu = React.useCallback((req: CanvasContextMenuRequest) => setMenu({ x: req.x, y: req.y }), []);
 
@@ -366,7 +371,6 @@ export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
     { value: "design", label: t("studio.right.design") },
     { value: "interact", label: t("studio.right.interact") },
     { value: "code", label: t("studio.right.code") },
-    { value: "ai", label: t("studio.right.ai") },
   ];
   // Desktop: panels sit beside the canvas. Phones: they slide over it.
   const panelMotion = (side: "left" | "right") =>
@@ -485,13 +489,30 @@ export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
             ) : null}
           </AnimatePresence>
 
-          <main className="relative flex min-w-0 flex-1 flex-col">
+          <main className="@container relative flex min-w-0 flex-1 flex-col">
             <Canvas onContextMenu={onCanvasMenu} onKeyDown={onKeyDown} fitSignal={fitSignal} />
-            <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[2] flex justify-center px-2">
-              <ViewportBar onFit={fit} />
+            <div
+              className={cn(
+                "pointer-events-none absolute inset-x-0 bottom-3 z-[2] @max-[640px]:bottom-[max(0.75rem,env(safe-area-inset-bottom))]",
+                // Mobile template: the bar lives in a phone-wide box (≤ 400px, centred under the frame). Its
+                // container-query tiers then see a phone, so it is the compact dock — never wider than the
+                // 390px device frame — even when the canvas itself is wide.
+                mobileTemplate && "@container mx-auto max-w-[25rem]",
+              )}
+            >
+              <div className="flex justify-center px-2">
+                <BottomDock onFit={fit} />
+              </div>
             </div>
-            {aiDraft && (rightTab !== "ai" || !rightOpen) ? (
-              <div className="absolute inset-x-0 bottom-16 z-[3] flex justify-center px-4">
+            {aiDraft && !aiOpen ? (
+              <div
+                className={cn(
+                  // above the "AI" chip that floats over the bar: bar (48) + chip (32) + gaps
+                  "absolute inset-x-0 bottom-28 z-[3] flex justify-center px-4 @max-[640px]:bottom-[calc(10rem+env(safe-area-inset-bottom,0px))]",
+                  // the Mobile template always shows the dock: two rows on windows < 1024px, one row above
+                  mobileTemplate && "max-lg:bottom-[calc(10rem+env(safe-area-inset-bottom,0px))] lg:bottom-[calc(7.5rem+env(safe-area-inset-bottom,0px))]",
+                )}
+              >
                 <AiDraftCard floating />
               </div>
             ) : null}
@@ -542,7 +563,7 @@ export default function StudioWorkspace({ onClose }: { onClose: () => void }) {
                   closeLabel={closeLabel}
                 />
                 <div className="hx-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-                  {rightTab === "design" ? <DesignPanel /> : rightTab === "interact" ? <InteractPanel /> : rightTab === "code" ? <CodePanel /> : <AiPanel />}
+                  {rightTab === "design" ? <DesignPanel /> : rightTab === "interact" ? <InteractPanel /> : <CodePanel />}
                 </div>
               </motion.aside>
             ) : null}
