@@ -1,5 +1,5 @@
 // chat feature: EmptyState; change its UI/flow here and keep related state/API calls in sync.
-import { ArrowRight, Coins, KeyRound, Lock, MessageCircle, ShieldCheck } from "lucide-react";
+import { ArrowRight, Coins, KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import * as React from "react";
 import { toast } from "sonner";
@@ -268,12 +268,6 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
         className="chat-dock-hero flex w-full flex-col items-center text-center"
       >
-        <div className="mb-4 flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-glass)] px-3 py-1.5 shadow-xs backdrop-blur-md sm:mb-5">
-          <MessageCircle className="size-3.5 text-[var(--primary)]" />
-          <span className="text-[11.5px] font-medium tracking-wide text-[var(--muted-foreground)]">
-            {t("app.tagline")}
-          </span>
-        </div>
         <h1
           className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[38px]"
           dir="auto"
