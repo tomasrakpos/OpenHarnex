@@ -129,3 +129,29 @@ No new dependencies. No table, column or row is dropped, and RLS is never disabl
 3. Deploy, then check that `GET /api/health` returns `{"status":"ok"}`.
 4. Add your site origin to Supabase Auth → Redirect URLs, so reset links work.
 5. Sign up a test user and confirm the balance equals `app_settings.default_signup_credits` (5.00), not 100.
+
+---
+
+## 7. Chat reliability: blank pages after follow-ups, forgotten history, dropped streams (2026-12-04)
+
+Symptoms reported: a second request ("add a chat room") ends in a blank page; "fix it" ends in another blank page and each round is worse; replies are cut when the user switches apps; the model forgets earlier sites and messages, especially after switching model; a message sometimes gets no answer.
+
+Verification levels as above. Everything below is **Unit-tested**; the two flows marked ◆ were also **driven in a real Chromium against the real app code and a local mock provider** (not a real phone, not a real provider, not a deployed Vercel/Supabase).
+
+| Cause found in the code | Change |
+|---|---|
+| Every chat asked for at most **4096 output tokens**. A login form fits, a login form plus a chat room does not; the reply was cut inside a file and stored as a finished answer. The finish reason was recorded and never read. | Build/edit requests ask for 16,384 when the setting is still the 4096 default (`src/lib/outputLimit.ts`). A provider that refuses is asked again with the limit it names (client and edge); if the wording is unreadable the client goes back to the user's own setting, the edge to 8192. |
+| A cut-off reply was never finished. | `finishCutOffReply` continues it (max 4 rounds, stops without progress, only the end of the reply is re-sent, overlap and repeated code fences are stitched away). Replies that end mid-file are detected even when the provider reports no finish reason. ◆ |
+| The relay (`pipeNormalizedStream`) always appended `[DONE]` / a synthetic `stop`, so a provider that hung up looked like a finished answer, and a real `max_tokens` / `MAX_TOKENS` reason was overwritten by that `stop`. | It now reports only endings the upstream really reported, and sends a keep-alive comment every 12 s during long silences. |
+| A half-written file became "the current project": the preview rendered a blank page (an unclosed `<script>` swallows the document) and it was sent back to the model as the base. | Files from a reply that ended inside them are flagged `partial` and never replace a complete version. The preview, the chat card and the message say "cut off / Continue" instead of showing a blank page. ◆ |
+| The project was sent up to three times (system prompt, old answer, snapshot), the copies could disagree (the stored "latest version" held only the last partial edit), the snapshot cut files at 22 KB without saying so, history was cut to the last 15 messages with no trace, and a system message over 32,000 characters is refused by `/api/chat`. | One snapshot built from the thread being answered (`src/lib/context.ts`), every file accounted for (full or outline), split below the server cap, sized to the model's context window, plus a short deterministic project history (what was asked, which files each answer wrote). |
+| `send()` attached the new message to a stored leaf pointer that can lag behind; the screen healed it, the model's context did not. | It uses the same tree-derived leaf as the screen. |
+| The heavy design skills (a first build injects ~12k tokens) and an extra classifier call were sent again on "fix it". | An edit of an existing project gets the lean core rules only (~1.3k tokens) and skips the classifier (`src/lib/followUp.ts`). |
+| Router members got a fixed 4.5 s to start answering; direct models 45 s per key although the platform wants the first byte within ~25 s. | The router wait scales with the prompt and every attempt shares one 23 s budget; `callWithRotation` takes a deadline. |
+| Own-key sends waited on `/api/preview-intent` (LLM classifier plus web search) with no limit. | 8 s limit. |
+| A connection dying mid-reply was classified as **CORS** (`classifyException` calls every `TypeError` CORS) and never retried; four error messages (`error.network`, `error.signInRequired`, `error.accountBlocked`, `error.quotaReached`) and two more keys existed in no dictionary, so users saw raw key text. | Mid-stream failures are `network`; the keys exist; a test fails if a used key is undefined. |
+| Nothing picked an interrupted reply up again. | `ResumeCoordinator`: after a connection failure, once the page is visible and online, the reply continues by itself (3 tries with growing pauses, never over a newer message). A Web Lock and a screen wake lock are held while streaming (best effort). The 90 s silence limit no longer counts time in the background, is 150 s, and is 25 s after a long absence. ◆ |
+
+Knobs: `BUILD_MAX_OUTPUT_TOKENS` (`outputLimit.ts`), `STREAM_HEARTBEAT_MS` (`upstream.ts`), `FIRST_BYTE_BUDGET_MS` / `ROUTER_UPSTREAM_TIMEOUT_MS` (`serverChat.ts`), `MAX_AUTO_CONTINUES` / `MAX_AUTO_RESUMES`, and the existing `SKILL_MAX_TOKENS` / `SKILL_MAX_TOKENS_PER_SKILL` environment variables for the first-build skill weight.
+
+Not done, on purpose: a reply that keeps being generated **on the server** while the user is away. iOS suspends background pages whatever they hold, so the page can only resume when the user returns. Server-side persistence would change billing and needs a live Supabase and Vercel to test. The platform limits assumed here (first byte within ~25 s, streaming up to ~300 s on the Edge runtime) come from Vercel's documentation and were not checked on the live project.
