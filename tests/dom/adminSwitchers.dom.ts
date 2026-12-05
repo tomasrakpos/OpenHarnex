@@ -112,15 +112,17 @@ describe("admin panel switchers (liquid tab bar)", () => {
     document.body.appendChild(host);
     const root = createRoot(host);
     await React.act(async () => {
+      // the page takes an optional first reading of the system check, which spares a diagnostics request here
+      const Page = AdminPage as unknown as import("react").ComponentType<{ initialDiagnostics: unknown }>;
       root.render(
-        React.createElement(AdminPage, {
+        React.createElement(Page, {
           initialDiagnostics: {
             ok: true,
             authMode: "password",
             checks: { adminAuth: { ok: true, detail: "password" }, database: { ok: true, detail: "connected" }, encryption: { ok: true, detail: "set" } },
             counts: {},
             checkedAt: NOW,
-          } as never,
+          },
         }),
       );
     });
