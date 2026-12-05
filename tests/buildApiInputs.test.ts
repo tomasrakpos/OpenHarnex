@@ -54,7 +54,7 @@ describe("buildApiInputs compaction", () => {
     expect(out.map((m) => m.content)).toEqual(thread.map((m) => m.content));
   });
 
-  it("slims an oversized assistant message and folds the latest snapshot into the final user message", async () => {
+  it("slims an oversized assistant message; the latest project is shown in full, split across messages that each stay under the server's 32k", async () => {
     const thread = [
       msg({ role: "user", content: "build me a site" }),
       msg({ role: "assistant", content: bigSite(34_000) }),
@@ -63,14 +63,19 @@ describe("buildApiInputs compaction", () => {
     const out = await buildApiInputs(thread, noAttachments, provider, model);
     const assistant = out.find((m) => m.role === "assistant");
     expect(assistant).toBeDefined();
-    expect(assistant!.content.length).toBeLessThan(2_000); // giant code block slimmed
+    expect(assistant!.content.length).toBeLessThan(2_000); // giant code block slimmed (the project travels once, below)
     const finalUser = out[out.length - 1]!;
     expect(finalUser.role).toBe("user");
     expect(finalUser.content).toContain("change the hero headline to red"); // newest intent verbatim
-    expect(finalUser.content).toContain("=== CURRENT ACTIVE CODE STATE ==="); // latest site rides along
-    expect(finalUser.content).toContain("DO NOT rewrite from scratch"); // incremental-edit instruction
-    expect(finalUser.content).toContain("index.html");
-    expect(finalUser.content.length).toBeLessThanOrEqual(30_000);
+    // A 34 KB file used to be cut at 22 KB with a note; now the model sees all of it, in parts.
+    const userText = out.filter((m) => m.role === "user").map((m) => m.content).join("\n");
+    expect(userText).toContain("=== CURRENT ACTIVE CODE STATE ===");
+    expect(userText).toContain("DO NOT rewrite from scratch");
+    expect(userText).toContain("index.html");
+    expect(userText).toContain("x".repeat(20_000));
+    expect(userText).toContain("</body></html>"); // the end of the file is there too
+    expect(userText).not.toContain("file truncated by context compaction");
+    for (const m of out) expect(m.content.length).toBeLessThanOrEqual(30_000);
   });
 
   it("drops oldest turns when the whole thread exceeds the total budget, keeping the final user message", async () => {

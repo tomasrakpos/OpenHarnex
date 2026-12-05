@@ -102,7 +102,7 @@ describe("12-Phase Cloud Architecture & AI Studio Upgrade", () => {
     expect(standalone).toContain("PreviewErrorBoundary");
   });
 
-  it("Phase 5: injects [CURRENT CODE STATE], anti-greeting directive, and caps conversation history to 15 turns", async () => {
+  it("Phase 5: injects [CURRENT CODE STATE] and the anti-greeting directive, and keeps the whole conversation (no silent 15-turn cut)", async () => {
     const manyTurns = Array.from({ length: 22 }, (_, i) => ({
       role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
       content: `Turn ${i + 1}`,
@@ -120,9 +120,13 @@ describe("12-Phase Cloud Architecture & AI Studio Upgrade", () => {
     expect(enriched[0]?.content).toContain("[CURRENT CODE STATE]");
     expect(enriched[0]?.content).toContain("File: App.tsx (Version 3)");
     expect(enriched[0]?.content).toContain("اکیداً ممنوع است در ابتدای پیام‌ها");
+    // Before, only the last 15 messages survived: after about seven exchanges the start of the conversation (what was
+    // built, what was asked for) stopped existing for the model. Size, not a message count, decides what is folded.
     const nonSystem = enriched.filter((m) => m.role !== "system");
-    expect(nonSystem.length).toBe(MAX_RECENT_HISTORY_MESSAGES);
+    expect(nonSystem.length).toBe(manyTurns.length);
+    expect(nonSystem[0]?.content).toBe("Turn 1");
     expect(nonSystem[nonSystem.length - 1]?.content).toBe("Turn 22");
+    expect(MAX_RECENT_HISTORY_MESSAGES).toBeGreaterThan(manyTurns.length);
 
     const directPayload = await buildChatPayload("", "رنگ دکمه را آبی کن", []);
     expect(directPayload[0]?.role).toBe("system");

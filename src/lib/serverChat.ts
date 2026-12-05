@@ -2,6 +2,7 @@
 import { currentAccessToken, getSupabaseAsync } from "@/lib/supabase";
 import { classifyHttpStatus, makeApiError, type ApiError } from "@/lib/http";
 import { redactSecrets } from "@/lib/errors";
+import { STREAM_IDLE_MS, createIdleWatchdog } from "@/lib/idleWatchdog";
 import { SSEDecoder, parseStreamEvent, type SSEEvent } from "@/lib/sse";
 import type { ChatParams, SkillId, SkillMode, StreamDelta, StreamUsage } from "@/lib/types";
 
@@ -20,6 +21,11 @@ export interface ServerChatResult {
   latencyMs: number;
   firstTokenMs?: number;
   finishReason?: string;
+  /**
+   * True when the stream ended the way a stream ends: a finish reason or `[DONE]` arrived. False means the
+   * connection just stopped (a platform time limit, a proxy, the network) and the reply may be incomplete.
+   */
+  terminated?: boolean;
   /** Exact charge reported by the server in the terminal `billing` frame. */
   billing?: ServerBilling;
   previewIntent?: boolean;
@@ -34,6 +40,8 @@ export interface ServerChatOptions {
   messages: { role: string; content: string }[];
   params: ChatParams;
   skillMode?: SkillMode;
+  /** True when this request carries on a reply that was cut off inside a code block. */
+  continueInFence?: boolean;
   signal: AbortSignal;
   onDelta: (delta: StreamDelta) => void;
   onPreviewIntent?: (enabled: boolean, category?: string) => void;
@@ -100,11 +108,24 @@ function parseSkillIdHeader(raw: string | null): SkillId | undefined {
  * request (`website`, `game`, `chat`, `deep_thinking`, `other`) and return the
  * selected external skills system prompt + preview-slider decision.
  */
+/** The classification is a nicety; the message itself must never wait longer than this for it. */
+export const PREVIEW_INTENT_TIMEOUT_MS = 8_000;
+
 export async function checkBackendPreviewIntent(
   messages: { role: string; content: string; hasImages?: boolean }[],
   signal?: AbortSignal,
   skillMode: SkillMode = "auto",
+  options: { hasProject?: boolean; timeoutMs?: number } = {},
 ): Promise<BackendPreviewIntent | null> {
+  // Own-key chats call this BEFORE the provider is contacted, so a slow or unreachable classifier (an LLM call plus
+  // a possible web search on the server) used to hold the user's message back, sometimes for tens of seconds,
+  // before anything was sent at all. After the limit the message goes out without the extra skill prompt.
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), options.timeoutMs ?? PREVIEW_INTENT_TIMEOUT_MS);
+  const forwardAbort = () => timeout.abort();
+  signal?.addEventListener("abort", forwardAbort, { once: true });
+  // A signal that was aborted before we started never fires its event again.
+  if (signal?.aborted) timeout.abort();
   try {
     const token = await currentAccessToken().catch(() => null);
     const response = await fetch("/api/preview-intent", {
@@ -115,13 +136,16 @@ export async function checkBackendPreviewIntent(
       },
       body: JSON.stringify({
         skillMode,
+        // The server only sees the last few messages: say outright that this conversation has a project, so an
+        // edit far down a long chat is not mistaken for a first build (and given the heavy design skills).
+        ...(options.hasProject ? { hasProject: true } : {}),
         messages: messages.slice(-16).map((m) => ({
           role: m.role,
           content: typeof m.content === "string" ? m.content : "",
           ...(m.hasImages ? { hasImages: true } : {}),
         })),
       }),
-      signal,
+      signal: timeout.signal,
       cache: "no-store",
     });
     if (!response.ok) return null;
@@ -161,6 +185,9 @@ export async function checkBackendPreviewIntent(
     };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", forwardAbort);
   }
 }
 
@@ -202,6 +229,7 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     top_p: options.params.topP,
     max_tokens: options.params.maxTokens,
     ...(options.skillMode && options.skillMode !== "auto" ? { skillMode: options.skillMode } : {}),
+    ...(options.continueInFence ? { continueInFence: true } : {}),
     stream: true,
   });
 
@@ -296,6 +324,7 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
       reasoning: "",
       usage: normalizedUsage,
       latencyMs: Math.round(performance.now() - started),
+      terminated: true,
       previewIntent,
       previewCategory,
       skillId,
@@ -325,15 +354,13 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   let usage: StreamUsage = {};
   let finishReason: string | undefined;
   let idleTimedOut = false;
-  let idleTimer: number | undefined;
+  let sawDone = false;
 
-  const resetIdle = () => {
-    if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      idleTimedOut = true;
-      controller.abort();
-    }, 90_000) as unknown as number;
-  };
+  // Time spent in the background does not count towards the 90 s of silence.
+  const watchdog = createIdleWatchdog(STREAM_IDLE_MS, () => {
+    idleTimedOut = true;
+    controller.abort();
+  });
 
   let billing: ServerBilling | undefined;
   const consume = (event: SSEEvent) => {
@@ -342,6 +369,7 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
       billing = bill;
       return;
     }
+    if (event.data.trim() === "[DONE]") sawDone = true;
     const delta = parseStreamEvent("openai", event, "choices[0].delta.content");
     if (!delta) return;
     if (delta.error) {
@@ -358,11 +386,10 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
   };
 
   try {
-    resetIdle();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      resetIdle();
+      watchdog.reset();
       const chunk = decoder.decode(value, { stream: true });
       if (!chunk) continue;
       for (const event of sse.push(chunk)) consume(event);
@@ -383,12 +410,12 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
       };
     }
     if (idleTimedOut) {
-      throw makeApiError("timeout", "The stream stalled for 90 seconds and was stopped.");
+      throw makeApiError("timeout", `The stream stalled for ${Math.round(STREAM_IDLE_MS / 1000)} seconds and was stopped.`);
     }
     if (error instanceof Error && "kind" in error) throw error;
     throw makeApiError("network", "error.network");
   } finally {
-    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    watchdog.stop();
     options.signal.removeEventListener("abort", onAbort);
   }
 
@@ -399,6 +426,7 @@ export async function streamServerChat(options: ServerChatOptions): Promise<Serv
     latencyMs: Math.round(performance.now() - started),
     firstTokenMs,
     finishReason,
+    terminated: Boolean(finishReason) || sawDone,
     previewIntent,
     previewCategory,
     skillId,
