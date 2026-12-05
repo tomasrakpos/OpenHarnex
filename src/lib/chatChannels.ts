@@ -30,6 +30,11 @@ export interface ChatChannelFilterOptions {
    * holds genuinely ambiguous openings.
    */
   buildMode?: boolean;
+  /**
+   * True when this response carries on a reply that was cut off inside a code block: the first characters are
+   * code, not prose, so they must pass through untouched until the block closes.
+   */
+  startInFence?: boolean;
 }
 
 export interface ChatChannelFilter {
@@ -198,7 +203,7 @@ export function filterChatText(text: string, options: ChatChannelFilterOptions =
 export function createChatChannelFilter(options: ChatChannelFilterOptions = {}): ChatChannelFilter {
   const buildMode = Boolean(options.buildMode);
   let buf = "";
-  let inFence = false;
+  let inFence = Boolean(options.startInFence);
   let inThink = false;
   let lineBuf = "";
   let lineReleased = false;

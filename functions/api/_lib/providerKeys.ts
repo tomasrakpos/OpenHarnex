@@ -1,4 +1,5 @@
 // Shared server logic providerKeys; update API callers when changing its contract.
+import { SAFE_OUTPUT_TOKENS, complainsAboutOutputLength, parseMaxTokensLimit, withLoweredMaxTokens } from "../../../src/lib/outputLimit";
 import { runInBackground, type HandlerContext } from "./background";
 import { decryptSecret } from "./crypto";
 import { eq, sbJson, type SupabaseEnv } from "./supabase";
@@ -177,12 +178,27 @@ export async function callWithRotation(
   keys: ProviderKeyRow[],
   build: (apiKey: string) => Promise<{ url: string; init: RequestInit }>,
   log: (line: string) => void = () => undefined,
-  options?: { timeoutMs?: number; ctx?: HandlerContext },
+  options?: {
+    timeoutMs?: number;
+    ctx?: HandlerContext;
+    /**
+     * Epoch ms by which the response must have started. The edge platform kills a request whose first byte is not
+     * out after ~25 s, with an HTML error page the browser cannot read: a slow first key must not use the whole
+     * allowance and leave nothing for a clean answer or a second key.
+     */
+    deadlineAt?: number;
+  },
 ): Promise<RotationOutcome> {
   const timeoutMs =
     options && Number.isFinite(options.timeoutMs) && (options.timeoutMs as number) > 0
       ? Math.floor(options.timeoutMs as number)
       : 45_000;
+  /** The wait for the next upstream call: the usual timeout, but never past the deadline. 0 = out of time. */
+  const waitBudget = (): number => {
+    if (options?.deadlineAt === undefined) return timeoutMs;
+    const left = options.deadlineAt - Date.now() - 1_000;
+    return left < 2_500 ? 0 : Math.floor(Math.min(timeoutMs, left));
+  };
   const healthy = keys
     .filter((key) => key.enabled && keyStatus(key) === "ok")
     .sort((a, b) => a.fail_count - b.fail_count || a.created_at.localeCompare(b.created_at));
@@ -201,6 +217,10 @@ export async function callWithRotation(
   let last: { status: number; message: string } | undefined;
 
   for (const key of healthy) {
+    if (waitBudget() === 0) {
+      last = last ?? { status: 504, message: "The provider did not respond in time. Please retry." };
+      break;
+    }
     attempts += 1;
     const index = keys.findIndex((entry) => entry.id === key.id) + 1;
     let plain: string;
@@ -222,7 +242,7 @@ export async function callWithRotation(
 
     let response: Response;
     try {
-      response = await safeFetch(new URL(request.url), request.init, { timeoutMs });
+      response = await safeFetch(new URL(request.url), request.init, { timeoutMs: waitBudget() || timeoutMs });
     } catch (err) {
       const isTimeout =
         err instanceof Error &&
@@ -249,10 +269,30 @@ export async function callWithRotation(
         if (/stream_options|extra_forbidden|unrecognized|unknown field|additional properties/i.test(preview)) {
           try {
             await response.body?.cancel().catch(() => undefined);
-            response = await safeFetch(new URL(request.url), stripped, { timeoutMs });
+            response = await safeFetch(new URL(request.url), stripped, { timeoutMs: waitBudget() || timeoutMs });
           } catch {
             // Fall through to standard error handling below.
           }
+        }
+      }
+    }
+
+    // The model cannot write as much as the request asked for ("max_tokens is too large ... at most 8192"):
+    // ask again for what it can write instead of failing a request that was fine apart from that number. The key
+    // is not at fault, so it is neither burned nor put on cooldown.
+    if (!response.ok && (response.status === 400 || response.status === 422) && typeof request.init.body === "string") {
+      const preview = await response.clone().text().catch(() => "");
+      // The provider says how much it can write, or only that what we asked for was too much: then a length nearly
+      // every model accepts.
+      const allowed = parseMaxTokensLimit(preview) ?? (complainsAboutOutputLength(preview) ? SAFE_OUTPUT_TOKENS : null);
+      const lowered = allowed ? withLoweredMaxTokens(request.init.body, allowed) : null;
+      if (lowered) {
+        try {
+          await response.body?.cancel().catch(() => undefined);
+          request = { ...request, init: { ...request.init, body: lowered } };
+          response = await safeFetch(new URL(request.url), request.init, { timeoutMs: waitBudget() || timeoutMs });
+        } catch {
+          // Fall through to the standard error handling below.
         }
       }
     }

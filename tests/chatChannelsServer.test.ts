@@ -159,11 +159,17 @@ describe("B3 server: openai format (was a raw passthrough)", () => {
     expect(raw).not.toContain("sk-ant-ABCDEF1234567890abcdef");
   });
 
-  it("emits [DONE] even when the upstream never sends one", async () => {
+  it("still closes, and delivers the text, when the upstream never sends [DONE] (it does not invent one: the browser must be able to see the stream was cut)", async () => {
     const chunks = [openAiEvent("پاسخ بدون DONE.\n")];
     const { raw, text } = await collect("openai", chunks, true);
-    expect(raw).toContain("data: [DONE]");
+    expect(raw).not.toContain("data: [DONE]");
     expect(text).toContain("پاسخ بدون DONE.");
+  });
+
+  it("does add the [DONE] clients expect when the upstream reported a finish reason but forgot [DONE]", async () => {
+    const chunks = [openAiEvent("تمام.\n"), `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`];
+    const { raw } = await collect("openai", chunks, true);
+    expect(raw).toContain("data: [DONE]");
   });
 });
 
@@ -206,11 +212,21 @@ describe("B3 server: gemini format", () => {
 });
 
 describe("B3 server: stream never stalls on no-output chunks", () => {
-  it("an anthropic stream of only message_start/ping still closes with [DONE]", async () => {
+  it("an anthropic stream of only message_start/ping still closes (no hang) and still reports usage; it was cut, so it gets no made-up ending", async () => {
     const chunks = [
       `data: ${JSON.stringify({ type: "message_start", message: { usage: { input_tokens: 7 } } })}\n\n`,
       `data: ${JSON.stringify({ type: "ping" })}\n\n`,
       `data: ${JSON.stringify({ type: "content_block_stop" })}\n\n`,
+    ];
+    const { raw, stats } = await collect("anthropic", chunks, true);
+    expect(raw).not.toContain("data: [DONE]");
+    expect(stats.promptTokens).toBe(7);
+  });
+
+  it("an anthropic stream that ends with message_stop closes with [DONE], even with no text at all", async () => {
+    const chunks = [
+      `data: ${JSON.stringify({ type: "message_start", message: { usage: { input_tokens: 7 } } })}\n\n`,
+      `data: ${JSON.stringify({ type: "message_stop" })}\n\n`,
     ];
     const { raw, stats } = await collect("anthropic", chunks, true);
     expect(raw).toContain("data: [DONE]");

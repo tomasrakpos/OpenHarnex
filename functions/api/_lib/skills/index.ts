@@ -1,5 +1,6 @@
 // Public entry point for the external skills subsystem.
 
+import { inferProjectCategory, isIterativeProjectTurn } from "../../../../src/lib/followUp";
 import {
   classifyRequestCategory,
   type ClassifierCaller,
@@ -118,6 +119,11 @@ export interface ResolvedSkillExecution {
 
 export interface ResolveSkillExecutionOptions {
   messages: SkillChatMessage[];
+  /**
+   * The caller knows the conversation already holds a project (it may only be sending the last few messages, so the
+   * message that contains the project could be missing here).
+   */
+  hasProject?: boolean;
   skillMode?: SkillMode | string;
   env?: SkillRuntimeEnv;
   requestUrl?: string;
@@ -197,6 +203,32 @@ export async function resolveSkillExecution(
       selection,
       needsPreview: true,
       modeASystemPrompt: SURGICAL_ELEMENT_EDIT_SYSTEM_PROMPT,
+      modeBSystemPrompt: "",
+      readSkillTool: null,
+    };
+  }
+
+  // An edit of a project that already exists ("add a chat room", "it is a blank page, fix it"): no design skills and no
+  // classifier call. Those belong to the first build; sent again with a fix request they pull the model towards
+  // redesigning everything, which is the long answer that runs out of room and ends up as a blank page. The lean core
+  // rules and the project itself are all an edit needs.
+  if (isIterativeProjectTurn(options.messages, { hasProject: options.hasProject })) {
+    const category = inferProjectCategory(options.messages, options.skillMode);
+    const classification: ClassificationResult = { category, confidence: 1, source: "manual" };
+    const selection: SkillSelectionResult = {
+      category,
+      mode: "direct",
+      selected: [],
+      candidateMetadata: [],
+      totalTokens: 0,
+      maxTokens: 0,
+      skippedDueToBudget: [],
+    };
+    return {
+      classification,
+      selection,
+      needsPreview: true,
+      modeASystemPrompt: "",
       modeBSystemPrompt: "",
       readSkillTool: null,
     };
