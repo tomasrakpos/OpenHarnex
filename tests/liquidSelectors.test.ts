@@ -35,6 +35,22 @@ describe("liquid tab bar: the shared pieces", () => {
     expect(bar).not.toMatch(/LiquidGlass|backdropFilter/);
   });
 
+  it("the bubble is moved by the browser's animation engine, not by a script that runs every frame", () => {
+    // no framer-motion springs, derived values or animated components in the bar: only its reduced-motion hook
+    expect(bar).toMatch(/import \{ useReducedMotion \} from "framer-motion";/);
+    expect(bar).not.toMatch(/useSpring|useTransform|useVelocity|useMotionValue|useAnimate|<motion\./);
+    const player = src("lib/bubblePlayer.ts");
+    expect(player).toContain(".animate(");
+    expect(player).toContain('easing: "linear", fill: "both"');
+    // the glow is painted once per layer; nothing in the style sheet animates, only opacity is played on the layers
+    const css = src("components/ui/jelly-nav.module.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).not.toMatch(/@keyframes|animation:/);
+    expect(css).toMatch(/\.glow \{[^}]*opacity: 0;[^}]*box-shadow: var\(--jn-glow-shadow\);[^}]*\}/);
+    expect(css).toMatch(/\.bubble \{[^}]*will-change: transform;/);
+    // a weak device keeps the wash and drops the halo, decided by the style sheet, so it follows the page's tier live
+    expect(css).toMatch(/html\[data-perf-tier="low"\]\) \.glow,\s*:global\(html\.low-end-device\) \.glow \{\s*box-shadow: none;/);
+  });
+
   it("the bubble honours reduced motion (no springs, no glow, no bounce)", () => {
     expect(bar).toContain("useReducedMotion");
     expect(bar).toContain("reducedRef.current");

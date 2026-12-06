@@ -6,7 +6,7 @@
 // looks like: the bubble takes the chosen tab's box, a drag drops onto the tab under the pointer, a drag is
 // never also a tap, a bar with no chosen tab shows no bubble, and the tabs stay real Radix tabs.
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -421,5 +421,194 @@ describe("liquid tab bar", () => {
       window.removeEventListener = remove as typeof window.removeEventListener;
     }
     expect(errors.filter((e) => !/not wrapped in act|Not implemented/i.test(e))).toEqual([]);
+  });
+});
+
+// ── how the bar moves its bubble: a plan the browser plays, not a script that runs every frame ─────────────────
+
+interface Clip {
+  target: Element;
+  frames: Array<Record<string, unknown>>;
+  options: Record<string, unknown>;
+  cancelled: boolean;
+  duringDrag: boolean;
+  onfinish: (() => void) | null;
+  cancel(): void;
+}
+
+describe("liquid tab bar: the bubble is moved by clips the browser plays", () => {
+  const clips: Clip[] = [];
+  const savedAnimate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+
+  function installAnimate() {
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value(this: Element, frames: Array<Record<string, unknown>>, options: Record<string, unknown>) {
+        const clip: Clip = {
+          target: this,
+          frames,
+          options,
+          cancelled: false,
+          duringDrag: document.querySelector('[data-dragging="true"]') !== null,
+          onfinish: null,
+          cancel() {
+            this.cancelled = true;
+          },
+        };
+        clips.push(clip);
+        return clip;
+      },
+    });
+  }
+
+  afterEach(() => {
+    clips.length = 0;
+    if (savedAnimate) Object.defineProperty(Element.prototype, "animate", savedAnimate);
+    else delete (Element.prototype as unknown as Record<string, unknown>).animate;
+  });
+
+  const REST_B = "translate(66px, 4px) scale(1, 1)";
+  const last = <T,>(list: T[]) => list[list.length - 1]!;
+
+  it("the first placement is not animated: nothing moves, nothing lights up, nothing bounces", async () => {
+    installAnimate();
+    const b = await mountBar();
+    await settle(b.React, 100);
+    expect(clips).toHaveLength(0);
+    expect(b.bubble.dataset.ready).toBe("true");
+    await b.unmount();
+  });
+
+  it("choosing another tab plays one transform clip that ends on that tab's box, lights the glow and bounces the label", async () => {
+    installAnimate();
+    const b = await mountBar();
+    await settle(b.React);
+    await b.React.act(async () => {
+      b.item("b").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await settle(b.React, 100);
+
+    const move = clips.filter((c) => c.target === b.bubble);
+    expect(move).toHaveLength(1);
+    expect(move[0]!.options).toMatchObject({ easing: "linear", fill: "both" });
+    expect(last(move[0]!.frames).transform).toBe(REST_B);
+    expect(move[0]!.frames.length).toBeGreaterThan(30);
+    // the bubble takes the chosen tab's size at once (the clip's scale carries it from the old size to the new)
+    expect(b.bubble.style.width).toBe("100px");
+    expect(b.bubble.style.height).toBe("30px");
+
+    // the glow: opacity clips, one per layer, nothing else (nothing the page would have to repaint every frame)
+    const glow = clips.filter((c) => c.target.parentElement === b.bubble.querySelector("[class*='glowWrap']"));
+    expect(glow).toHaveLength(6);
+    for (const clip of glow) for (const frame of clip.frames) expect(Object.keys(frame).sort()).toEqual(["offset", "opacity"]);
+
+    // the label of the chosen tab bounces
+    const label = clips.filter((c) => c.target === b.item("b").querySelector("[class*='label']"));
+    expect(label).toHaveLength(1);
+    expect(label[0]!.options.duration).toBeCloseTo(550, 6);
+    await b.unmount();
+  });
+
+  it("pressing the bar swells the bubble: the clip it plays puffs up past its tab's size and comes back to it", async () => {
+    installAnimate();
+    const b = await mountBar();
+    await settle(b.React);
+    await b.React.act(async () => {
+      pointer("pointerdown", { clientX: 30 }, b.item("a"));
+    });
+    await settle(b.React, 80);
+    const swell = clips.filter((c) => c.target === b.bubble);
+    expect(swell).toHaveLength(1);
+    const scales = swell[0]!.frames.map((f) => Number(/scale\(([\d.]+), ([\d.]+)\)/.exec(f.transform as string)![2]));
+    expect(Math.max(...scales)).toBeGreaterThan(1.1); // the quick spring overshoots the 1.14 a little
+    expect(scales[0]).toBeCloseTo(1, 1);
+    // letting go sends it back
+    await b.React.act(async () => {
+      pointer("pointerup", { clientX: 31 }, window);
+    });
+    await settle(b.React, 80);
+    const back = clips.filter((c) => c.target === b.bubble).pop()!;
+    expect(last(back.frames).transform).toBe("translate(4px, 4px) scale(1, 1)");
+    await b.unmount();
+  });
+
+  it("no frame-by-frame styles are written to the bubble while a clip plays: the clip's end is on the element already", async () => {
+    installAnimate();
+    const b = await mountBar();
+    await settle(b.React);
+    await b.React.act(async () => {
+      b.item("c").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await settle(b.React, 100);
+    const probe = document.createElement("span");
+    probe.style.transform = "translate(168px, 4px) scale(1, 1)";
+    expect(b.bubble.style.transform).toBe(probe.style.transform);
+    await b.unmount();
+  });
+
+  it("a drag moves the bubble by frames, not by clips; letting go plays one clip that ends on the tab it was dropped on", async () => {
+    installAnimate();
+    const b = await mountBar();
+    await settle(b.React);
+    const React = b.React;
+    await React.act(async () => {
+      pointer("pointerdown", { clientX: 30 }, b.item("a"));
+    });
+    await React.act(async () => {
+      pointer("pointermove", { clientX: 120 }, window);
+    });
+    await React.act(async () => {
+      pointer("pointermove", { clientX: 200 }, window);
+    });
+    await settle(React, 60); // frames pass while the finger is down
+    expect(b.bar.dataset.dragging).toBe("true");
+    expect(clips.filter((c) => c.target === b.bubble)).toHaveLength(0);
+    const before = b.bubble.style.transform;
+    await React.act(async () => {
+      pointer("pointerup", { clientX: 200 }, window);
+    });
+    await settle(React, 120);
+    expect(b.picked.current).toBe("c");
+    const move = clips.filter((c) => c.target === b.bubble);
+    expect(move.length).toBeGreaterThanOrEqual(1);
+    expect(move.every((c) => !c.duringDrag)).toBe(true);
+    expect(last(move).frames[last(move).frames.length - 1]!.transform).toBe("translate(168px, 4px) scale(1, 1)");
+    expect(b.bubble.style.transform).not.toBe(before);
+    await b.unmount();
+  });
+
+  it("unmounting stops every clip, and nothing is left running", async () => {
+    installAnimate();
+    const b = await mountBar();
+    await settle(b.React);
+    await b.React.act(async () => {
+      b.item("b").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await settle(b.React, 40);
+    expect(clips.length).toBeGreaterThan(0);
+    await b.unmount();
+    expect(clips.every((c) => c.cancelled)).toBe(true);
+    const count = clips.length;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(clips).toHaveLength(count);
+    expect(errors.filter((e) => !/not wrapped in act|Not implemented/i.test(e))).toEqual([]);
+  });
+
+  it("without Web Animations the bubble still gets to the chosen tab (frame by frame)", async () => {
+    // (Element.prototype.animate is not defined in jsdom: this is the fallback)
+    const b = await mountBar();
+    await settle(b.React);
+    await b.React.act(async () => {
+      b.item("b").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await settle(b.React, 40);
+    const probe = document.createElement("span");
+    probe.style.transform = REST_B;
+    // on its way, not there yet
+    expect(b.bubble.style.transform).not.toBe(probe.style.transform);
+    await settle(b.React, 2200);
+    expect(b.bubble.style.transform).toBe(probe.style.transform);
+    await b.unmount();
   });
 });

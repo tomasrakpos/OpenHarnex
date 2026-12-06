@@ -15,39 +15,32 @@
  * It decorates; it does not decide. Items stay the real buttons of whoever renders them (Radix tabs, a plain
  * button), so keyboard use, screen readers and every existing handler work exactly as before. A drag ends by
  * pressing the item under the pointer, the way a tap would.
+ *
+ * None of the motion is computed frame by frame in script. The springs are closed-form, so the bubble's whole
+ * path is planned in one go (`liquidMotion`) and handed to the browser as keyframes, which it plays on its
+ * compositor thread; the glow and the label bounce are keyframes too (`bubblePlayer`). A busy main thread (a
+ * theme change repainting the page, a panel mounting) therefore no longer makes the bubble stutter. Only a drag,
+ * whose target moves with the pointer, is moved by a small per-frame loop.
  */
 
 import * as React from "react";
+import { useReducedMotion } from "framer-motion";
 import {
-  animate,
-  motion,
-  useAnimate,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-  useTransform,
-  useVelocity,
-} from "framer-motion";
-import {
-  BUBBLE_SIZE_SPRING,
-  BUBBLE_SPRING,
   DRAG_THRESHOLD_PX,
-  GLOW_PULSE,
-  ICON_BOUNCE,
   PRESS_SCALE,
-  PRESS_SPRING,
-  bubbleSpan,
   clampBubbleLeft,
-  glowBackground,
-  glowOpacity,
-  glowShadow,
-  squashY,
-  stretchX,
+  glowLayers,
   tabIndexAt,
   type TabSpan,
 } from "@/lib/liquidTabs";
-import { useThemeFlags } from "@/lib/useThemeFlags";
+import { BubblePlayer, GlowPulse, playBounce } from "@/lib/bubblePlayer";
 import styles from "@/components/ui/jelly-nav.module.css";
+
+/** The glow's layers: painted once, here, and never touched again (the pulse only changes their opacity). */
+const GLOW_LAYERS = glowLayers().map((layer) => ({
+  "--jn-glow-shadow": layer.shadow,
+  "--jn-glow-wash": layer.wash,
+})) as React.CSSProperties[];
 
 /** Marks an element as one of the bar's choices. */
 export const JELLY_ITEM_ATTR = "data-jelly-item";
@@ -143,38 +136,13 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
   forwardedRef,
 ) {
   const reduced = useReducedMotion() ?? false;
-  const { lowPerf } = useThemeFlags();
 
   const barRef = React.useRef<HTMLDivElement | null>(null);
   const bubbleRef = React.useRef<HTMLSpanElement | null>(null);
-
-  // Left / top / width / height the bubble is heading to. Position wobbles; size settles more calmly.
-  const x = useSpring(0, BUBBLE_SPRING);
-  const y = useSpring(0, BUBBLE_SIZE_SPRING);
-  const w = useSpring(0, BUBBLE_SIZE_SPRING);
-  const h = useSpring(0, BUBBLE_SIZE_SPRING);
-  const press = useSpring(1, PRESS_SPRING);
-  // The size the element really has (it takes the chosen item's size at once); the rest is drawn with scale.
-  const boxW = useMotionValue(1);
-  const boxH = useMotionValue(1);
-  const barW = useMotionValue(0);
-  const glow = useMotionValue(0);
-
-  const velocity = useVelocity(x);
-  const stretch = useTransform([velocity, w], ([v, vw]: number[]) => stretchX(v!, vw!));
-  const squash = useTransform(velocity, squashY);
-  const span = (inputs: number[]) =>
-    bubbleSpan({ left: inputs[0]!, width: inputs[1]!, stretch: inputs[2]!, press: inputs[3]!, barWidth: inputs[4]! });
-  const scaleX = useTransform([x, w, stretch, press, barW, boxW], (v: number[]) => span(v).width / v[5]!);
-  const moveX = useTransform([x, w, stretch, press, barW, boxW], (v: number[]) => {
-    const s = span(v);
-    return s.left + s.width / 2 - v[5]! / 2;
-  });
-  const scaleY = useTransform([h, boxH, squash, press], ([vh, bh, sq, p]: number[]) => (vh! / bh!) * sq! * p!);
-  const moveY = useTransform([y, h, boxH], ([vy, vh, bh]: number[]) => vy! + vh! / 2 - bh! / 2);
-  const glowLight = useTransform(glow, glowShadow);
-  const glowAlpha = useTransform(glow, glowOpacity);
-  const glowWash = useTransform(glow, glowBackground);
+  const glowRef = React.useRef<HTMLSpanElement | null>(null);
+  // Moves the bubble (a plan the browser plays, or a per-frame loop while it is dragged) and lights it.
+  const player = React.useRef<BubblePlayer | null>(null);
+  const glow = React.useRef<GlowPulse | null>(null);
 
   const activeRef = React.useRef<string | null>(active ?? null);
   activeRef.current = active ?? null;
@@ -185,47 +153,37 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
   const placed = React.useRef(false);
 
   /** Send the bubble to the chosen item: with the spring, or at once. Does nothing if it is already there. */
-  const place = React.useCallback(
-    (how: "spring" | "snap") => {
-      const bar = barRef.current;
-      const bubble = bubbleRef.current;
-      if (!bar || !bubble) return;
-      barW.set(bar.offsetWidth);
-      const el = activeRef.current !== null ? findItem(bar, activeRef.current) : null;
-      if (!el) {
-        bubble.dataset.ready = "false";
-        target.current = null;
-        placed.current = false;
-        return;
-      }
-      const r = localRect(bar, el);
-      if (r.width <= 0 || r.height <= 0) return;
-      const last = target.current;
-      if (last && last.left === r.left && last.top === r.top && last.width === r.width && last.height === r.height) {
-        bubble.dataset.ready = "true";
-        return;
-      }
-      target.current = r;
-      bubble.style.width = `${r.width}px`;
-      bubble.style.height = `${r.height}px`;
-      boxW.set(r.width);
-      boxH.set(r.height);
-      if (how === "snap" || !placed.current || reducedRef.current) {
-        x.jump(r.left);
-        y.jump(r.top);
-        w.jump(r.width);
-        h.jump(r.height);
-      } else {
-        x.set(r.left);
-        y.set(r.top);
-        w.set(r.width);
-        h.set(r.height);
-      }
-      placed.current = true;
+  const place = React.useCallback((how: "spring" | "snap") => {
+    const bar = barRef.current;
+    const bubble = bubbleRef.current;
+    if (!bar || !bubble) return;
+    const mover = (player.current ??= new BubblePlayer(bubble));
+    const barW = bar.offsetWidth;
+    const el = activeRef.current !== null ? findItem(bar, activeRef.current) : null;
+    if (!el) {
+      bubble.dataset.ready = "false";
+      target.current = null;
+      placed.current = false;
+      return;
+    }
+    const r = localRect(bar, el);
+    if (r.width <= 0 || r.height <= 0) return;
+    const last = target.current;
+    if (last && last.left === r.left && last.top === r.top && last.width === r.width && last.height === r.height) {
+      mover.setBox({ ...mover.currentBox(), barW });
       bubble.dataset.ready = "true";
-    },
-    [barW, boxH, boxW, h, w, x, y],
-  );
+      return;
+    }
+    target.current = r;
+    bubble.style.width = `${r.width}px`;
+    bubble.style.height = `${r.height}px`;
+    mover.setBox({ boxW: r.width, boxH: r.height, barW });
+    const to = { left: r.left, top: r.top, width: r.width, height: r.height };
+    if (how === "snap" || !placed.current || reducedRef.current) mover.jump(to);
+    else mover.move(to);
+    placed.current = true;
+    bubble.dataset.ready = "true";
+  }, []);
 
   // Keep an eye on the bar and its items: a language switch, a font arriving or a panel resizing moves things.
   const watched = React.useRef<Set<HTMLElement>>(new Set());
@@ -254,22 +212,30 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
 
   // The chosen item changed: travel there, and light the bubble up (not for the first one).
   const lastActive = React.useRef<string | null | undefined>(undefined);
-  const glowRun = React.useRef<ReturnType<typeof animate> | null>(null);
   React.useLayoutEffect(() => {
     place("spring");
     const now = active ?? null;
     if (lastActive.current !== undefined && lastActive.current !== now && now !== null && !reducedRef.current) {
-      glowRun.current?.stop();
-      glowRun.current = animate(glow, [glow.get(), 1, 0], GLOW_PULSE.options);
+      const layers = glowRef.current;
+      if (layers) {
+        glow.current ??= new GlowPulse(layers);
+        glow.current.play(performance.now());
+      }
     }
     lastActive.current = now;
-  }, [active, glow, place]);
+  }, [active, place]);
 
   const endDrag = React.useRef<(() => void) | null>(null);
   React.useEffect(
     () => () => {
       endDrag.current?.();
-      glowRun.current?.stop();
+      glow.current?.stop();
+      glow.current = null;
+      player.current?.destroy();
+      player.current = null;
+      // a remount (React's strict mode runs effects twice) starts from a fresh placement
+      target.current = null;
+      placed.current = false;
     },
     [],
   );
@@ -277,7 +243,8 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     onPointerDown?.(event);
     const bar = barRef.current;
-    if (!drag || !bar || event.defaultPrevented || event.button !== 0 || event.isPrimary === false) return;
+    const mover = player.current;
+    if (!drag || !bar || !mover || event.defaultPrevented || event.button !== 0 || event.isPrimary === false) return;
     const item = (event.target as Element | null)?.closest?.(`[${JELLY_ITEM_ATTR}]`) as HTMLElement | null;
     if (!item || !bar.contains(item) || isDisabled(item)) return;
     endDrag.current?.();
@@ -293,7 +260,7 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
     let moved = false;
     let spans: Array<TabSpan & { el: HTMLElement }> = [];
 
-    if (!reducedRef.current) press.set(PRESS_SCALE);
+    if (!reducedRef.current) mover.move({ press: PRESS_SCALE });
 
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -306,17 +273,17 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
           const r = localRect(bar, el);
           return { el, left: r.left, width: r.width, disabled: isDisabled(el) };
         });
+        // The target now follows the pointer: the bubble is moved frame by frame until the drag ends.
+        if (!reducedRef.current) mover.setLive(true);
       }
       const at = tabIndexAt(lastX, spans);
-      const width = spans[at]?.width ?? boxW.get();
+      const width = spans[at]?.width ?? mover.currentBox().boxW;
       const left = clampBubbleLeft(lastX - width / 2, bar.offsetWidth, width);
       if (reducedRef.current) {
         // No springs for people who asked for less motion: the bubble sits under the finger.
-        w.jump(width);
-        x.jump(left);
+        mover.jump({ left, width });
       } else {
-        w.set(width);
-        x.set(left);
+        mover.move({ left, width });
       }
     };
 
@@ -325,7 +292,8 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
       endDrag.current = null;
-      press.set(1);
+      mover.move({ press: 1 });
+      mover.setLive(false);
       if (!moved) return;
       delete bar.dataset.dragging;
       const dropped = ev && ev.type === "pointerup" ? spans[tabIndexAt(lastX, spans)]?.el : undefined;
@@ -348,21 +316,14 @@ export const JellyBar = React.forwardRef<HTMLDivElement, JellyBarProps>(function
   return (
     <div ref={mergeRefs(forwardedRef, barRef)} className={jellyClass(styles.bar, className)} onPointerDown={handlePointerDown} {...rest}>
       <span className={styles.pill} aria-hidden="true" />
-      <motion.span
-        ref={bubbleRef}
-        className={styles.bubble}
-        aria-hidden="true"
-        data-jelly-bubble=""
-        style={{ x: moveX, y: moveY, scaleX, scaleY }}
-      >
+      <span ref={bubbleRef} className={styles.bubble} aria-hidden="true" data-jelly-bubble="">
         <span className={styles.bubbleGlass} />
-        <span className={styles.glowWrap}>
-          <motion.span
-            className={styles.glow}
-            style={lowPerf ? { opacity: glowAlpha, background: glowWash } : { boxShadow: glowLight, opacity: glowAlpha, background: glowWash }}
-          />
+        <span ref={glowRef} className={styles.glowWrap}>
+          {GLOW_LAYERS.map((style, i) => (
+            <span key={i} className={styles.glow} style={style} />
+          ))}
         </span>
-      </motion.span>
+      </span>
       {children}
     </div>
   );
@@ -381,16 +342,24 @@ export function JellyLabel({
   children?: React.ReactNode;
 }) {
   const reduced = useReducedMotion() ?? false;
-  const [scope, run] = useAnimate<HTMLSpanElement>();
+  const label = React.useRef<HTMLSpanElement | null>(null);
+  const run = React.useRef<Animation | null>(null);
   const wasActive = React.useRef(active);
   React.useEffect(() => {
-    if (active && !wasActive.current && !reduced && scope.current) {
-      run(scope.current, ICON_BOUNCE.keyframes, ICON_BOUNCE.options);
+    if (active && !wasActive.current && !reduced && label.current) {
+      run.current = playBounce(label.current, run.current);
     }
     wasActive.current = active;
-  }, [active, reduced, run, scope]);
+  }, [active, reduced]);
+  React.useEffect(
+    () => () => {
+      run.current?.cancel();
+      run.current = null;
+    },
+    [],
+  );
   return (
-    <span ref={scope} className={jellyClass(styles.label, className)}>
+    <span ref={label} className={jellyClass(styles.label, className)}>
       {children}
     </span>
   );

@@ -124,6 +124,11 @@
   transition: background-color 220ms ease;
 }
 
+/*
+ * The light that runs over the bubble after a choice: a stack of layers, each painted once at one level of the glow
+ * (their colours arrive as --jn-glow-shadow / --jn-glow-wash, see liquidTabs.glowLayers). All are invisible until a
+ * pulse runs; the pulse only fades the layers in and out, which the browser does without the page's main thread.
+ */
 .glowWrap {
   position: absolute;
   inset: 0;
@@ -137,6 +142,15 @@
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
+  opacity: 0;
+  box-shadow: var(--jn-glow-shadow);
+  background: var(--jn-glow-wash);
+}
+
+/* A device judged too weak for glass keeps the wash and drops the halo, as it always has. */
+:global(html[data-perf-tier="low"]) .glow,
+:global(html.low-end-device) .glow {
+  box-shadow: none;
 }
 
 /* While the bubble is being dragged. */
