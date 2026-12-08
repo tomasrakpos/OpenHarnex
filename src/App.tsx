@@ -33,6 +33,7 @@ import {
   startBackgroundPreload,
 } from "@/lib/preload";
 import { useAccent } from "@/lib/useAccent";
+import { useDocumentThemeTone } from "@/lib/theme";
 import { useIsDesktopPanel } from "@/lib/useMediaQuery";
 import { useDocumentLanguage, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -504,13 +505,14 @@ export default function App() {
     update,
   ]);
 
-  // Resolve "system" the same way applyDocumentTheme does.
-  const lightBackground =
-    settings.theme === "light" ||
-    (settings.theme === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-color-scheme: light)").matches === true);
+  // Follow the document, never a re-derivation of it: "system" and ?theme=
+  // both land on <html class="dark">, so reading the stored preference here
+  // painted the *light* plasma palette behind a dark page (a washed-out,
+  // near-white lobby whose own title became invisible).
   const accent = useAccent();
+  // Subscribe to <html class> so the shader re-calibrates the moment the theme
+  // flips (or a ?theme= link is opened), not only on the next mount.
+  const lightBackground = useDocumentThemeTone() === "light";
 
   // Strictly Lobby-only WebGL1 "Plasma" backdrop:
   // - Syncs automatically with the site accent ("ember" orange | "violet" purple) and light/dark theme.

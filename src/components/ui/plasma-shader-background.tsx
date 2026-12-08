@@ -436,6 +436,13 @@ export const PlasmaShaderBackground = React.memo(function PlasmaShaderBackground
 }: PlasmaShaderBackgroundProps) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [webglFailed, setWebglFailed] = React.useState(false);
+  // Bumped when the GPU drops the context (tab backgrounded for a long time,
+  // driver reset, VRAM pressure, a second heavy canvas on the page). Without a
+  // remount the canvas stays black forever — or, right after a theme flip,
+  // keeps its pre-flip frame and the lobby's title becomes unreadable. The
+  // socket is the same on every attempt, so only a real failure counts.
+  const [contextEpoch, setContextEpoch] = React.useState(0);
+  const contextLossesRef = React.useRef(0);
 
   const preset = React.useMemo(() => getPlasmaPreset(accent, light), [accent, light]);
   const targetPresetRef = React.useRef<PlasmaThemePreset>(preset);
@@ -472,6 +479,29 @@ export const PlasmaShaderBackground = React.memo(function PlasmaShaderBackground
       setWebglFailed(true);
       return;
     }
+
+    /*
+     * The frame on screen is the last one the GPU drew. When the context dies
+     * that frame is all a visitor sees: a stale, pre-theme-flip image. Two
+     * recoveries are needed, and neither can wait for a reload:
+     *   - the browser says it restored the context → ask for a repaint;
+     *   - it never will (lost without `webglcontextrestored`) → remount, and
+     *     fall back to the CSS gradient after the third loss so a broken GPU
+     *     cannot loop forever.
+     */
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLossesRef.current += 1;
+      if (contextLossesRef.current > 2) setWebglFailed(true);
+    };
+    const onContextRestored = () => {
+      // The browser re-created the context but everything WE made on it
+      // (program, buffers, uniforms) is gone. Remount so the effect rebuilds
+      // the pipeline; `wakeRef` alone would repaint into a dead pipeline.
+      setContextEpoch((epoch) => epoch + 1);
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost, false);
+    canvas.addEventListener("webglcontextrestored", onContextRestored, false);
 
     const vs = compileShader(gl, gl.VERTEX_SHADER, PLASMA_VERTEX_SHADER);
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, PLASMA_FRAGMENT_SHADER);
@@ -762,13 +792,15 @@ export const PlasmaShaderBackground = React.memo(function PlasmaShaderBackground
       }
       // Release VRAM/GPU context slot only when the <canvas> is actually detached from the DOM
       // (avoids losing the shared <canvas> context during React 18 StrictMode double-effect).
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       queueMicrotask(() => {
         if (!canvas.isConnected && !gl.isContextLost()) {
           gl.getExtension("WEBGL_lose_context")?.loseContext();
         }
       });
     };
-  }, [lowEnd]);
+  }, [lowEnd, contextEpoch]);
 
   if (webglFailed) {
     return (
@@ -782,13 +814,18 @@ export const PlasmaShaderBackground = React.memo(function PlasmaShaderBackground
   }
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      data-slot="plasma-canvas"
-      data-accent={accent}
-      data-theme={light ? "light" : "dark"}
-      className={className ?? "absolute inset-0 block h-full w-full"}
-    />
+    // The CSS preset sits *under* the canvas: if the GPU never draws a frame
+    // (or a lost context leaves the last one frozen), the visitor still sees
+    // the theme's own gradient instead of a blank band.
+    <div aria-hidden="true" className={className ?? "absolute inset-0"} style={{ background: preset.fallbackCss }}>
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        data-slot="plasma-canvas"
+        data-accent={accent}
+        data-theme={light ? "light" : "dark"}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 });

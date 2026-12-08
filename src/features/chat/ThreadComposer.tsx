@@ -154,7 +154,11 @@ export function ThreadComposer() {
   }
 
   return (
-    <div className="relative z-10 px-3 pb-3 pt-1 sm:px-5">
+    // The wrapper stays wider than the composer on purpose (it is the hit area
+    // for the floating stage); PromptComposer centres itself inside it, so the
+    // input lines up with the message column. Safe-area padding keeps the box
+    // clear of a phone's home indicator.
+    <div className="relative z-10 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-1 sm:px-5">
       <PromptComposer
         prompts={[]}
         placeholder={t("chat.placeholder")}

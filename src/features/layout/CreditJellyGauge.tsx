@@ -16,10 +16,11 @@ import {
   type SortMenuFrameSample,
 } from "@/lib/sortMenuMotion";
 import { JellyStretchEngine, useJellyStretch } from "@/lib/useJellyStretch";
+import { type Accent, useAccent } from "@/lib/useAccent";
+import { useDocumentThemeTone } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { DEFAULT_SIGNUP_CREDITS, useAuthStore } from "@/stores/auth";
 import { type StreamingState, useChatsStore } from "@/stores/chats";
-import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 /**
@@ -231,32 +232,50 @@ function hslToRgb01(hDeg: number, sPct: number, lPct: number): [number, number, 
   return [channel(h + 1 / 3), channel(h), channel(h - 1 / 3)];
 }
 
-/** Smoothly maps credit percentage (100% -> 0%) from emerald green -> orange -> red. */
-function creditHue(percent: number): number {
+/*
+ * Credit colour: ACCENT-tinted, and only the *warning* end stays semantic.
+ *
+ * The pill used to run emerald (142°) → amber → crimson, i.e. a green bar that
+ * turned the same blue as the site's own primary buttons into a traffic light
+ * nobody asked for: on the default ember accent the navy pill, the orange
+ * toolbar and the green gauge were three different brands in one 25px strip.
+ * Now a full balance wears the current accent (ember orange / violet), fades
+ * toward the destructive red as it drains, and keeps a tired amber in the
+ * last stretch — so the colour still *means* something, but the resting state
+ * belongs to the product.
+ */
+function creditHue(percent: number, accent: Accent): number {
   const t = Math.max(0, Math.min(1, percent / 100));
+  // Resting hue of the visit's accent (with a little warm/lilac pull).
+  const restHue = accent === "ember" ? 24 : 265;
+  const warnHue = 2; // crimson: out of credits
   if (t >= 0.5) {
-    // 50%..100% -> orange-amber (36°) up to vivid emerald green (142°)
-    return 36 + ((t - 0.5) / 0.5) * 106;
+    // 50%..100%: a shallow gradient inside the accent family.
+    const peak = accent === "ember" ? 34 : 232;
+    return peak + ((t - 0.5) / 0.5) * (restHue - peak);
   }
-  // 0%..50% -> crimson red (2°) up to orange-amber (36°)
-  return 2 + (t / 0.5) * 34;
+  // 0%..50%: accent family -> amber -> crimson as the balance empties.
+  if (t >= 0.25) {
+    return warnHue + 30 + ((t - 0.25) / 0.25) * (restHue - warnHue - 30);
+  }
+  return warnHue + (t / 0.25) * 30;
 }
 
-function waterPalette(percent: number) {
-  const hue = creditHue(percent);
-  const h1 = Math.max(0, hue - 8);
-  const h2 = Math.min(155, hue + 8);
+function waterPalette(percent: number, accent: Accent) {
+  const hue = creditHue(percent, accent);
+  const h1 = hue - 10;
+  const h2 = hue + 10;
   return {
-    colorA: hslToRgb01(h1, 80, 40),
-    colorB: hslToRgb01(h2, 86, 54),
-    colorDeep: hslToRgb01(h1, 82, 26),
+    colorA: hslToRgb01(h1, 82, 40),
+    colorB: hslToRgb01(h2, 88, 55),
+    colorDeep: hslToRgb01(h1, 84, 26),
   };
 }
 
-function jellyBubbleStyle(percent: number): React.CSSProperties {
-  const hue = creditHue(percent);
-  const h1 = Math.max(0, hue - 8);
-  const h2 = Math.min(155, hue + 8);
+function jellyBubbleStyle(percent: number, accent: Accent): React.CSSProperties {
+  const hue = creditHue(percent, accent);
+  const h1 = hue - 10;
+  const h2 = hue + 10;
   return {
     width: `calc(${percent.toFixed(2)}% - 2px)`,
     background: [
@@ -284,7 +303,8 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
   const loadTokens = useAuthStore((s) => s.loadTokens);
   const resetDevCredits = useAuthStore((s) => s.resetDevCredits);
   const streaming = useChatsStore((s) => s.streaming);
-  const theme = useSettingsStore((s) => s.settings.theme);
+  const documentTheme = useDocumentThemeTone();
+  const accent = useAccent();
   const view = useUiStore((s) => s.view);
   const wizardOpen = useUiStore((s) => s.wizardOpen);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
@@ -739,14 +759,17 @@ export function CreditJellyGauge({ hidden = false }: { hidden?: boolean }) {
 
   if (hidden || (!authReady && !signedIn)) return null;
 
-  const tone: "dark" | "light" = theme === "dark" ? "dark" : "light";
+  // Follow <html class>, not the stored preference: with theme="system" (or a
+  // ?theme= link) the store still says "light" while the page is dark, and the
+  // pill rendered dark text on a dark pill — effectively invisible.
+  const tone: "dark" | "light" = documentTheme;
   const isDraining = shouldDrainCreditsForStream(streaming, baseCredits);
   const clampedCredits = Math.max(0, Math.min(maxCredits, displayedCredits));
   const percent = maxCredits > 0 ? Math.max(0, Math.min(100, (clampedCredits / maxCredits) * 100)) : 0;
-  const hue = creditHue(percent);
+  const hue = creditHue(percent, accent);
   const accentColor = tone === "dark" ? `hsl(${hue.toFixed(1)} 82% 62%)` : `hsl(${hue.toFixed(1)} 78% 40%)`;
-  const bubbleStyle = jellyBubbleStyle(percent);
-  const palette = waterPalette(percent);
+  const bubbleStyle = jellyBubbleStyle(percent, accent);
+  const palette = waterPalette(percent, accent);
   const usedCredits = Math.max(0, maxCredits - clampedCredits);
   const streamedChars = streaming ? streaming.content.length + streaming.reasoning.length : 0;
 

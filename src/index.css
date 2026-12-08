@@ -19,7 +19,27 @@
 /* ------------------------------------------------------------------ */
 :root {
   --radius: 16px;
+  /* Two families, two jobs.
+   *
+   * `--font-sans` is the product's *voice*: the hero line, the wordmark, the
+   * welcome screen, the credit balance. Pixel faces belong there — they are
+   * what makes this app recognisably itself.
+   *
+   * `--font-ui` is everything a person actually reads: chat replies, settings,
+   * buttons, labels, form fields. A pixel face at 12-14px costs real reading
+   * speed (thin 1-2px strokes, no true lowercase rhythm) and it also arrived
+   * late, so the first ~1.5s of prose on a cold load was rendered in
+   * Pixelify while the rest of the page was not — the same paragraph changed
+   * face mid-read. Inter is self-hosted here, so nothing about the layout
+   * regresses; the personality stays in the places that carry it.
+   *
+   * `--font-display` is the pixel stack on its own, for big statements where
+   * the extra hand-crafted character is the point (and the size keeps it
+   * legible).
+   */
   --font-sans: "Geist Pixel Digits", "Pixelify Sans Variable", "Inter Variable", "Vazirmatn Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Inter Variable", "Vazirmatn Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Pixelify Sans Variable", "Geist Pixel Digits", "Vazirmatn Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
 
   --background: #f6f7fb;
@@ -190,9 +210,11 @@
 
 @theme inline {
   --font-sans: "Geist Pixel Digits", "Pixelify Sans Variable", "Inter Variable", "Vazirmatn Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-weight-normal: 540;
-  --font-weight-medium: 620;
-  --font-weight-semibold: 680;
+  --font-ui: "Inter Variable", "Vazirmatn Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Pixelify Sans Variable", "Geist Pixel Digits", "Vazirmatn Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-weight-normal: 450;
+  --font-weight-medium: 550;
+  --font-weight-semibold: 600;
   --font-weight-bold: 700;
   --color-background: var(--background);
   --color-background-deep: var(--background-deep);
@@ -267,14 +289,17 @@
   body {
     background: var(--background);
     color: var(--foreground);
-    font-family: var(--font-sans);
-    font-weight: 560;
+    /* Reading text, not display text — see the token comment above. */
+    font-family: var(--font-ui);
+    font-weight: 450;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  /* Persian renders in Vazirmatn (the pixel faces have no Arabic glyphs; the
+     old stack fell through per-glyph, which produced mixed-baseline text). */
   :lang(fa) {
-    font-family: "Geist Pixel Digits", "Pixelify Sans Variable", "Vazirmatn Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+    font-family: "Vazirmatn Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   }
   ::selection {
     background: color-mix(in oklab, var(--primary) 32%, transparent);
@@ -1921,7 +1946,14 @@ html[data-perf-tier="low"] .status-pulse-dot::after {
 /* ── Adaptive performance tier (spec 5) ─────────────────────────────
    High tier (default) is untouched. Low tier is applied to <html> only on
    weak hardware / FPS drop / low battery / reduced motion, and strips the
-   expensive effects instead of dropping features. */
+   expensive effects instead of dropping features.
+
+   Scope note: these rules intentionally target the `backdrop-blur-*`
+   utilities only. The app's own materials (.glass, .menu-frame, the
+   composer's LiquidGlass) paint their own translucent layer and keep working
+   on the low tier; widening the selector to a bare class-substring match used
+   to paint an opaque grey on any element that merely mentioned a blur in a
+   hover: variant. Always list the utilities by name. */
 html[data-perf-tier="low"] .backdrop-blur-sm,
 html[data-perf-tier="low"] .backdrop-blur,
 html[data-perf-tier="low"] .backdrop-blur-md,
@@ -1932,18 +1964,35 @@ html[data-perf-tier="low"] .backdrop-blur-3xl {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-html[data-perf-tier="low"] [class*="backdrop-blur"],
-html.low-end-device [class*="backdrop-blur"],
-html[data-low-end="true"] [class*="backdrop-blur"] {
+/* The same strip for the low-end path, still limited to real blur utilities
+   (and the two low-end aliases) rather than every class containing the word. */
+html.low-end-device .backdrop-blur-sm,
+html.low-end-device .backdrop-blur,
+html.low-end-device .backdrop-blur-md,
+html.low-end-device .backdrop-blur-lg,
+html.low-end-device .backdrop-blur-xl,
+html.low-end-device .backdrop-blur-2xl,
+html.low-end-device .backdrop-blur-3xl,
+html[data-low-end="true"] .backdrop-blur-sm,
+html[data-low-end="true"] .backdrop-blur,
+html[data-low-end="true"] .backdrop-blur-md,
+html[data-low-end="true"] .backdrop-blur-lg,
+html[data-low-end="true"] .backdrop-blur-xl,
+html[data-low-end="true"] .backdrop-blur-2xl,
+html[data-low-end="true"] .backdrop-blur-3xl {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-html.dark.low-end-device [class*="backdrop-blur"],
-html.dark[data-perf-tier="low"] [class*="backdrop-blur"] {
+html.dark.low-end-device .backdrop-blur-xl,
+html.dark[data-perf-tier="low"] .backdrop-blur-xl,
+html.dark[data-perf-tier="low"] .backdrop-blur-2xl,
+html.dark[data-perf-tier="low"] .backdrop-blur-3xl {
   background-color: rgba(24, 24, 27, 0.95) !important; /* bg-zinc-900/95 */
 }
-html:not(.dark).low-end-device [class*="backdrop-blur"],
-html:not(.dark)[data-perf-tier="low"] [class*="backdrop-blur"] {
+html:not(.dark).low-end-device .backdrop-blur-xl,
+html:not(.dark)[data-perf-tier="low"] .backdrop-blur-xl,
+html:not(.dark)[data-perf-tier="low"] .backdrop-blur-2xl,
+html:not(.dark)[data-perf-tier="low"] .backdrop-blur-3xl {
   background-color: rgba(248, 248, 250, 0.96) !important;
 }
 /* Nearly-opaque surfaces so the removed blur still reads as glass */

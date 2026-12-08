@@ -258,7 +258,7 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
     <div
       ref={rootRef}
       className={cn(
-        "relative mx-auto flex h-full max-h-full min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center overflow-hidden overscroll-none px-4 pb-6 pt-[calc(var(--header-h)+16px)] sm:px-5 sm:pb-10 sm:pt-[calc(var(--header-h)+48px)]",
+        "relative mx-auto flex h-full max-h-full min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center overflow-hidden overscroll-none px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] pt-[calc(var(--header-h)+16px)] sm:px-5 sm:pb-10 sm:pt-[calc(var(--header-h)+48px)]",
         docking && dockTarget && "chat-docking",
       )}
     >
@@ -268,8 +268,11 @@ export function EmptyState({ docking = false }: { docking?: boolean }) {
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
         className="chat-dock-hero flex w-full flex-col items-center text-center"
       >
+        {/* The one place the pixel face gets to shout: it is the first line a
+            visitor reads, it is large enough to stay legible, and it is what
+            people remember about the product. Body copy stays Inter. */}
         <h1
-          className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[38px]"
+          className="text-balance font-display text-[30px] font-semibold leading-[1.2] tracking-[0.01em] sm:text-[40px]"
           dir="auto"
         >
           {lang === "fa" ? (

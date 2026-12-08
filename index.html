@@ -82,10 +82,18 @@
   // Theme: light is the default for fresh visits; a theme chosen in the app
   // is mirrored to localStorage ("oh-theme") so this resolution happens before
   // the first paint — no dark flash on a light site, ever.
+  //
+  // ?theme=dark|light forces a theme for this visit only (same contract as
+  // ?accent=). It outranks the stored choice, is never persisted, and is what
+  // lets a preview or a bug report be opened in the theme that shows the
+  // problem — without changing what the visitor chose.
   var theme = "light";
   try {
+    var params = new URLSearchParams(window.location.search);
+    var forcedTheme = params.get("theme");
     var stored = window.localStorage.getItem("oh-theme");
     if (stored === "dark" || stored === "light") theme = stored;
+    if (forcedTheme === "dark" || forcedTheme === "light") theme = forcedTheme;
   } catch (error) {
     theme = "light";
   }

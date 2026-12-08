@@ -11,6 +11,7 @@ import {
   vaultStatus,
 } from "@/db/vault";
 import type { Settings } from "@/lib/types";
+import { readForcedTheme, setDocumentTheme } from "@/lib/theme";
 
 type Theme = Settings["theme"];
 
@@ -23,14 +24,15 @@ function resolvedTheme(theme: Theme): "dark" | "light" {
 
 export function applyDocumentTheme(settings: Settings): void {
   if (typeof document === "undefined") return;
-  const theme = resolvedTheme(settings.theme);
+  // A ?theme= link outranks the stored choice for this visit only, so the
+  // preview/QA links in the docs work without touching the visitor's setting.
+  const theme = readForcedTheme() ?? resolvedTheme(settings.theme);
   const root = document.documentElement;
-  root.classList.toggle("dark", theme === "dark");
-  root.dataset.theme = theme;
+  // The class/data-theme/meta write lives in lib/theme so the nav pill, the
+  // composer glass and this store can never drift apart again.
+  setDocumentTheme(theme);
   root.lang = settings.lang;
   root.dir = "ltr";
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0716" : "#f6f7fb");
   try {
     window.localStorage.setItem("oh-theme", theme);
   } catch {

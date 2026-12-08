@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/liquid-glass-navbar";
 import { CreditJellyGauge } from "@/features/layout/CreditJellyGauge";
 import { snippet, useChatSearch } from "@/features/layout/useChatSearch";
+import { useDocumentThemeTone } from "@/lib/theme";
 import { isBundledProvider } from "@/lib/bundled";
 import { useT } from "@/lib/i18n";
 import { formatRelativeTime } from "@/lib/tokens";
@@ -63,13 +64,12 @@ export function AppNav({ className }: { className?: string }) {
   const setNavSearchOpen = useUiStore((s) => s.setNavSearchOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
-  const theme = useSettingsStore((s) => s.settings.theme);
   const lang = useSettingsStore((s) => s.settings.lang);
   const wide = useMediaQuery("(min-width: 1280px)");
-  const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
-
-  const resolvedTone: "light" | "dark" =
-    theme === "dark" || (theme === "system" && prefersDark) ? "dark" : "light";
+  // Follow the document, not the stored preference: "system" resolves onto
+  // <html class="dark">, and so does a ?theme= preview. Reading the store here
+  // left the pill on its light model while the page was already dark.
+  const tone = useDocumentThemeTone();
 
   const selectChat = useChatsStore((s) => s.selectChat);
   const startNewChat = useChatsStore((s) => s.startNewChat);
@@ -351,7 +351,7 @@ export function AppNav({ className }: { className?: string }) {
             // The bubble sits on Settings while the settings dialog is open,
             // then returns to the current view when it closes.
             active={settingsOpen ? SETTINGS_INDEX : view === "chat" ? 0 : 1}
-            tone={resolvedTone}
+            tone={tone}
             compact={!wide}
             onChange={onSelect}
           />
@@ -359,7 +359,7 @@ export function AppNav({ className }: { className?: string }) {
         isOpen={searchMode}
         handleClose={closeSearch}
         onChromeFadeChange={setNavSearchOpen}
-        tone={resolvedTone}
+        tone={tone}
         wide={wide}
         shortcuts={spotlightShortcuts}
         searchResults={spotlightResults}
