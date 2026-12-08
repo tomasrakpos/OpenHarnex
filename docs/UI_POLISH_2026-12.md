@@ -108,3 +108,29 @@ same account, same prompts, same viewports.
 - `useAccent`/`?accent=` behaviour (untouched; `?theme=` follows the same
   contract).
 - Studio keeps its own neutral/orange `hx-theme` scope.
+
+---
+
+## Follow-up: "the site is just a white page"
+
+Reported after the first push. Two separate causes, both fixed:
+
+1. **The preview host was rejected (the actual cause).** The dev server only
+   accepted `localhost`/IP host names, so the browser-facing preview URL
+   (`<port>-<sandbox>.e2b.app`) got
+   `403 Blocked request. This host is not allowed.` — no HTML, no bundle, a
+   white tab. This checkout's gitignored `.env` now sets
+   `DEV_HOST=0.0.0.0` + `DEV_ALLOWED_HOSTS=.e2b.app,.e2b.dev` (and
+   `VITE_PREVIEW_MOCK_AUTH=1` so the chat surface can be opened without a
+   Supabase project). Both variables are documented in `.env.example`.
+   A local host header now returns **200** and the app paints.
+2. **A failed boot had nothing to say.** `index.html` rendered an empty
+   `#root` and waited for a module that could fail silently. A pre-React guard
+   now shows a theme-correct "OpenHarnex could not start / Reload" card when the
+   bundle fails to load or nothing has painted after 12s, and `main.tsx`
+   disarms it the moment React mounts. Both inline boot scripts are also scoped
+   in an IIFE so one failing line cannot abort the rest of the `<head>`.
+
+Re-checked in Chromium: preview host → app paints; entry module blocked on
+purpose → the readable card appears instead of white; guard stays silent once
+the app is up.

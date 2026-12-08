@@ -12,6 +12,15 @@ const container = document.getElementById("root");
 if (!container) throw new Error("Root container is missing");
 
 /**
+ * index.html installs a pre-React guard that shows a readable "could not
+ * start" card when the bundle never arrives (a 12s timer, or a <script> load
+ * failure). React is mounted from here on, so the guard is not needed — and
+ * the app's own ErrorBoundary owns any runtime failure after this point.
+ */
+const bootGuard = (window as Window & { __openharnexBootOk?: () => void }).__openharnexBootOk;
+bootGuard?.();
+
+/**
  * `/admin` is a completely separate page: its own bundle, its own password
  * gate, no chat shell. It is never linked from the public app, and the public
  * app never imports it, so none of its strings or routes reach visitors.

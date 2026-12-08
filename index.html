@@ -12,7 +12,8 @@
     <!-- Accent theme (ember/violet) before first paint. Inline so slow 4G does
          not pay an extra render-blocking round trip; allowed by a single sha256
          in the Content-Security-Policy script-src. -->
-    <script>/**
+    <script>(function(){
+/**
  * Accent theme chooser — runs before React renders so the first paint already
  * carries the visit's accent (no colour flash).
  *
@@ -103,7 +104,68 @@
   root.setAttribute("data-theme", theme);
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0716" : "#f6f7fb");
-})();
+})();})();
+</script>
+    <!-- Before the React bundle: a script or module that fails to load would
+         otherwise leave an empty #root and a plain white page with no
+         explanation. This shows a calm, theme-correct explanation and the two
+         things that can be tried (reload, hard reload). Installed in the head,
+         so it runs even if every later script fails; the app removes the
+         message as soon as it paints its first view. -->
+    <script>(function () {
+      var showBootError = function () {
+        var root = document.getElementById("root");
+        if (!root || root.childElementCount > 0) return;
+        var dark = document.documentElement.classList.contains("dark");
+        var box = document.createElement("div");
+        box.setAttribute("role", "alert");
+        box.setAttribute("data-slot", "boot-error");
+        box.style.cssText =
+          "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;" +
+          "padding:24px;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;" +
+          "text-align:center;color:" + (dark ? "#e9edf9" : "#0b1020") + ";" +
+          "background:" + (dark ? "#0a0c12" : "#f6f7fb") + ";";
+        var card = document.createElement("div");
+        card.style.cssText = "max-width:420px";
+        var title = document.createElement("p");
+        title.style.cssText = "margin:0 0 8px;font-weight:600";
+        title.textContent = "OpenHarnex could not start";
+        var body = document.createElement("p");
+        body.style.cssText = "margin:0 0 14px;opacity:.75;font-size:13.5px";
+        body.textContent =
+          "The app files did not load. Check the connection, then reload. " +
+          "If it keeps happening, a hard reload (or the browser console) will say why.";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Reload";
+        btn.style.cssText =
+          "cursor:pointer;border-radius:10px;padding:8px 16px;font:inherit;font-weight:600;" +
+          "border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit";
+        btn.onclick = function () {
+          window.location.reload();
+        };
+        card.appendChild(title);
+        card.appendChild(body);
+        card.appendChild(btn);
+        box.appendChild(card);
+        root.textContent = "";
+        root.appendChild(box);
+      };
+      var onResourceError = function (event) {
+        var target = event.target;
+        // Only a failed resource load (a <script>/<link>) is a boot failure;
+        // ordinary runtime errors are reported by the app's ErrorBoundary.
+        if (target && target.tagName === "SCRIPT") showBootError();
+      };
+      window.addEventListener("error", onResourceError, true);
+      // Nothing painted after 12s: the bundle is missing, blocked or crashed
+      // before React mounted. Covers a network that hangs instead of erroring.
+      var bootTimer = window.setTimeout(showBootError, 12000);
+      window.__openharnexBootOk = function () {
+        window.clearTimeout(bootTimer);
+        window.removeEventListener("error", onResourceError, true);
+      };
+    })();
 </script>
 <style>
   /* Critical pre-paint backgrounds (the async main stylesheet is not guaranteed

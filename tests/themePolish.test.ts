@@ -174,3 +174,36 @@ describe("chat surface: phone safe areas", () => {
     expect(lobby).toContain("env(safe-area-inset-bottom");
   });
 });
+
+describe("startup: a blank page is impossible", () => {
+  it("index.html installs a pre-React guard with a reload action", () => {
+    const html = read("index.html");
+    expect(html).toContain('data-slot", "boot-error"');
+    expect(html).toContain("OpenHarnex could not start");
+    expect(html).toContain("window.setTimeout(showBootError, 12000)");
+    expect(html).toContain('window.addEventListener("error", onResourceError, true)');
+    expect(html).toContain("window.location.reload()");
+  });
+
+  it("disarms the guard as soon as React mounts", () => {
+    const main = read("src/main.tsx");
+    expect(main).toContain("__openharnexBootOk");
+    const html = read("index.html");
+    // The hook must clear the timer, otherwise a slow first frame would pop
+    // the card over a perfectly healthy app.
+    expect(html).toContain("window.clearTimeout(bootTimer)");
+  });
+
+  it("keeps the boot script from taking the whole page down on a throw", () => {
+    const html = read("index.html");
+    // Both inline scripts are wrapped in a function scope so a single failure
+    // (private mode storage, exotic URLSearchParams) cannot abort the <head>.
+    const head = html.slice(0, html.indexOf("</head>"));
+    const scripts = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(scripts.length).toBeGreaterThanOrEqual(2);
+    for (const body of scripts) {
+      // Every script that runs before the bundle must open with an IIFE.
+      expect(body.trimStart().startsWith("(function")).toBe(true);
+    }
+  });
+});
