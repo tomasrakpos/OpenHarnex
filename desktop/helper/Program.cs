@@ -184,7 +184,7 @@ namespace SkyHelper
                     var fg = GetForegroundWindow();
                     if (fg != IntPtr.Zero && GetWindowRect(fg, out var r) && r.Width > 0)
                     {
-                        rect = r;
+                        rect = new Rectangle(r.Left, r.Top, r.Width, r.Height);
                         winTitle = GetTitle(fg);
                         hwnd = fg;
                     }
@@ -260,7 +260,7 @@ namespace SkyHelper
                 }
                 var codec = GetJpegCodec();
                 var parms = new EncoderParameters(1);
-                parms.Param[0] = new EncoderParameter(Encoder.Quality, 72L);
+                parms.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 72L);
                 using (var ms = new MemoryStream())
                 {
                     toEncode.Save(ms, codec, parms);
@@ -498,16 +498,13 @@ namespace SkyHelper
                 return false;
             }
             MoveAbsolute(pt);
-            uint down = button == "right" ? MouseLeftDownRight() : button == "middle" ? MouseLeftDownMiddle() : 0x0002;
-            uint up = button == "right" ? 0x0008 : button == "middle" ? 0x0020 : 0x0004;
+            uint down = button == "right" ? 0x0008u : button == "middle" ? 0x0020u : 0x0002u;
+            uint up = button == "right" ? 0x0010u : button == "middle" ? 0x0040u : 0x0004u;
             SendMouseInput(pt, 0, down);
             Thread.Sleep(30);
             SendMouseInput(pt, 0, up);
             return true;
         }
-
-        private static uint MouseLeftDownRight() { return 0x0008; }
-        private static uint MouseLeftDownMiddle() { return 0x0020; }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINTSTRUCT { public int X; public int Y; }
@@ -789,6 +786,8 @@ namespace SkyHelper
             foundTitle = "";
             rect = new Rectangle();
             IntPtr found = IntPtr.Zero;
+            string localTitle = "";
+            var localRect = new Rectangle();
             EnumWindows((hwnd, _) =>
             {
                 if (found != IntPtr.Zero) return false;
@@ -799,15 +798,17 @@ namespace SkyHelper
                     if (!string.IsNullOrEmpty(t) && t.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         found = hwnd;
-                        foundTitle = t;
+                        localTitle = t;
                         GetWindowRect(hwnd, out var r);
-                        rect = new Rectangle(r.Left, r.Top, r.Width, r.Height);
+                        localRect = new Rectangle(r.Left, r.Top, r.Width, r.Height);
                         return false;
                     }
                 }
                 catch { }
                 return true;
             }, IntPtr.Zero);
+            foundTitle = localTitle;
+            rect = localRect;
             return found;
         }
 
