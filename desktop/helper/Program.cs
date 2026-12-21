@@ -19,7 +19,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace SkyHelper
@@ -286,52 +285,80 @@ namespace SkyHelper
         /// returns a capped summary ("Button 'Send'"). Password *values* are
         /// never read; password field names are replaced with a placeholder.
         /// </summary>
+        // UI Automation via COM (CUIAutomation coclass, IDispatch late
+        // binding). Deliberately avoids a compile-time UIAutomationClient
+        // reference: net8.0-windows does not surface System.Windows.Automation
+        // from UseWindowsForms alone, and COM needs no package restore.
+        private static dynamic CreateUia()
+        {
+            var t = Type.GetTypeFromCLSID(new Guid("FF48DBA4-56AE-4FF1-AFA9-08046265A0D3"));
+            return Activator.CreateInstance(t);
+        }
+
         private static string[] MaskPasswordsAndSummarize(IntPtr hwnd, Bitmap bmp, Graphics g)
         {
             var lines = new List<string>();
             if (hwnd == IntPtr.Zero) return lines.ToArray();
             try
             {
-                var rootEl = AutomationElement.FromHandle(hwnd);
+                dynamic auto = CreateUia();
+                dynamic rootEl = auto.ElementFromHandle(hwnd);
                 if (rootEl == null) return lines.ToArray();
-                var all = rootEl.FindAll(TreeScope.Descendants, Condition.TrueCondition);
-                int cap = Math.Min(all.Count, 400);
+                dynamic cond = auto.CreateTrueCondition();
+                dynamic els = rootEl.FindAll(4 /* TreeScope_Descendants */, cond);
+                int count = 0;
+                try { count = (int)els.Length; } catch { return lines.ToArray(); }
+                int cap = Math.Min(count, 400);
                 using (var brush = new SolidBrush(Color.Black))
                 {
                     for (int i = 0; i < cap; i++)
                     {
-                        var el = all[i];
+                        dynamic el = null;
+                        try { el = els.GetElement(i); } catch { continue; }
+                        if (el == null) continue;
                         try
                         {
                             bool isPassword = false;
-                            try { isPassword = el.Current.IsPassword; } catch { /* unsupported */ }
-                            var rect = el.Current.BoundingRectangle;
-                            if (isPassword && rect.Width > 0 && rect.Height > 0 &&
-                                !double.IsNaN(rect.X) && !double.IsInfinity(rect.X))
+                            try { isPassword = (bool)el.CurrentIsPassword; } catch { /* unsupported */ }
+                            if (isPassword)
                             {
-                                // Convert screen rect → bitmap coordinates.
-                                var origin = TopLeftOf(bmp);
-                                int x = (int)Math.Round(rect.X - origin.X);
-                                int y = (int)Math.Round(rect.Y - origin.Y);
-                                int w = (int)Math.Ceiling(rect.Width);
-                                int h = (int)Math.Ceiling(rect.Height);
-                                var clip = new Rectangle(
-                                    Math.Max(0, x), Math.Max(0, y),
-                                    Math.Min(w, bmp.Width - Math.Max(0, x)),
-                                    Math.Min(h, bmp.Height - Math.Max(0, y)));
-                                if (clip.Width > 0 && clip.Height > 0) g.FillRectangle(brush, clip);
+                                try
+                                {
+                                    dynamic r = el.CurrentBoundingRectangle;
+                                    double rx = (double)r.Left, ry = (double)r.Top;
+                                    double rw = (double)r.Width, rh = (double)r.Height;
+                                    if (rw > 0 && rh > 0 && !double.IsNaN(rx) && !double.IsInfinity(rx))
+                                    {
+                                        var origin = TopLeftOf(bmp);
+                                        int x = (int)Math.Round(rx - origin.X);
+                                        int y = (int)Math.Round(ry - origin.Y);
+                                        int w = (int)Math.Ceiling(rw);
+                                        int h = (int)Math.Ceiling(rh);
+                                        var clip = new Rectangle(
+                                            Math.Max(0, x), Math.Max(0, y),
+                                            Math.Min(w, bmp.Width - Math.Max(0, x)),
+                                            Math.Min(h, bmp.Height - Math.Max(0, y)));
+                                        if (clip.Width > 0 && clip.Height > 0) g.FillRectangle(brush, clip);
+                                    }
+                                }
+                                catch { /* rect unavailable */ }
                                 if (lines.Count < 40) lines.Add("Edit '[password field]'");
                                 continue;
                             }
-                            if (lines.Count < 40 && !string.IsNullOrWhiteSpace(el.Current.Name))
+                            if (lines.Count < 40)
                             {
-                                string name = el.Current.Name.Trim();
-                                if (name.Length > 60) name = name.Substring(0, 60);
-                                string ctype = "";
-                                try { ctype = el.Current.ControlType?.ProgrammaticName ?? ""; } catch { }
-                                int dot = ctype.LastIndexOf('.');
-                                if (dot >= 0) ctype = ctype.Substring(dot + 1);
-                                lines.Add((string.IsNullOrEmpty(ctype) ? "Element" : ctype) + " '" + name + "'");
+                                string name = null;
+                                try { name = (string)el.CurrentName; } catch { }
+                                if (!string.IsNullOrWhiteSpace(name))
+                                {
+                                    name = name.Trim();
+                                    if (name.Length > 60) name = name.Substring(0, 60);
+                                    string ctype = "";
+                                    try { ctype = (string)el.CurrentControlType.ProgrammaticName ?? ""; } catch { }
+                                    int dot = ctype.LastIndexOf('.');
+                                    if (dot >= 0) ctype = ctype.Substring(dot + 1);
+                                    lines.Add((string.IsNullOrEmpty(ctype) ? "Element" : ctype) + " '" + name + "'");
+                                }
                             }
                         }
                         catch { /* element vanished mid-walk */ }
@@ -482,27 +509,36 @@ namespace SkyHelper
         private static uint MouseLeftDownRight() { return 0x0008; }
         private static uint MouseLeftDownMiddle() { return 0x0020; }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINTSTRUCT { public int X; public int Y; }
+
         private static bool TryUiaInvoke(Point pt)
         {
             try
             {
-                var el = AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
+                dynamic auto = CreateUia();
+                dynamic el = auto.ElementFromPoint(new POINTSTRUCT { X = pt.X, Y = pt.Y });
                 if (el == null) return false;
-                object pattern;
-                if (el.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
+                // UIA pattern ids: Invoke=10000, SelectionItem=10010, Toggle=10015.
+                var attempts = new[]
                 {
-                    ((InvokePattern)pattern).Invoke();
-                    return true;
-                }
-                if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
+                    new { Id = 10000, Method = "Invoke" },
+                    new { Id = 10010, Method = "Select" },
+                    new { Id = 10015, Method = "Toggle" },
+                };
+                foreach (var a in attempts)
                 {
-                    ((SelectionItemPattern)pattern).Select();
-                    return true;
-                }
-                if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
-                {
-                    ((TogglePattern)pattern).Toggle();
-                    return true;
+                    dynamic pattern = null;
+                    try { pattern = el.GetCurrentPattern(a.Id); } catch { continue; }
+                    if (pattern == null) continue;
+                    try
+                    {
+                        if (a.Method == "Invoke") pattern.Invoke();
+                        else if (a.Method == "Select") pattern.Select();
+                        else pattern.Toggle();
+                        return true;
+                    }
+                    catch { /* pattern exists but refused — try next */ }
                 }
                 return false;
             }
