@@ -59,6 +59,12 @@ produced; the Linux `npm run verify` remains the authoritative full gate.
 
 ## CI — `.github/workflows/windows-build.yml`
 
+Final verified run: **50825904858 — success** (after fixing the UIA
+compile reference, four C# errors, the smoke-test script, and the
+artifact name). Artifact `SkyHarness-Windows-6-<sha>` (278 MB) contains
+`SkyHarness-Setup-1.0.0.exe`, `SkyHarness-Portable-1.0.0.exe` and
+`SHA256SUMS.txt`, downloadable from the run's Artifacts section for 30 days.
+
 On push/tag: Node 22 → `npm ci` → typecheck → unit tests → web build →
 `dotnet publish` SkyHelper → helper ping smoke test → electron-builder
 NSIS + portable → SHA256SUMS → artifact upload; on `v*` tags also a
