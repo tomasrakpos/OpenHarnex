@@ -62,14 +62,24 @@ jobs:
       - name: Desktop smoke test (helper ping over JSON lines)
         shell: pwsh
         run: |
+          $inFile = "$env:TEMP\sky-in.txt"
+          $outFile = "$env:TEMP\sky-out.txt"
+          $errFile = "$env:TEMP\sky-err.txt"
+          [System.IO.File]::WriteAllText($inFile, "{`"id`":1,`"cmd`":`"ping`"}`n")
           $proc = Start-Process -PassThru -NoNewWindow `
-            -RedirectStandardInput "$env:TEMP\sky-in.txt" `
-            -RedirectStandardOutput "$env:TEMP\sky-out.txt" `
+            -RedirectStandardInput $inFile `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile `
             -FilePath "desktop\helper-publish\SkyHelper.exe"
-          '{"id":1,"cmd":"ping"}' | Set-Content -Path "$env:TEMP\sky-in.txt" -Encoding utf8
-          Start-Sleep -Seconds 3
-          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-          Get-Content "$env:TEMP\sky-out.txt" -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 5
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          $txt = ""
+          if (Test-Path $outFile) { $txt = Get-Content $outFile -Raw }
+          Write-Host "helper stdout: $txt"
+          if (Test-Path $errFile) { Write-Host "helper stderr: $(Get-Content $errFile -Raw)" }
+          if ($txt -notmatch '"ok":true' -or $txt -notmatch '"version"') {
+            throw "helper ping failed (see stdout above)"
+          }
 
       - name: Install desktop shell deps
         working-directory: desktop
