@@ -1,0 +1,314 @@
+// OpenHarnex desktop shell (Electron).
+// Loads the existing Vite build (`dist/`) unchanged over a secure
+// `app://` protocol. No UI is forked or rewritten; the same React app runs
+// in a sandboxed, context-isolated window. SkyHarness adds only:
+// - this main process, the preload bridge, the floating overlay window,
+// - the native helper client (C#), the optional loopback MCP server.
+// No auto-update in v1 (attack surface kept minimal, deliberate).
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Tray, Menu } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const { HelperClient } = require("./helperClient");
+const { startMcpServer } = require("./mcpServer");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function distDir() {
+  if (app.isPackaged) return path.join(process.resourcesPath, "dist");
+  return path.join(__dirname, "..", "dist");
+}
+
+function iconPath() {
+  const packed = process.resourcesPath ? path.join(process.resourcesPath, "icon.png") : "";
+  if (packed && fs.existsSync(packed)) return packed;
+  return path.join(__dirname, "icon.png");
+}
+
+/** Serve the Vite build over app:// with SPA fallback to index.html. */
+function serveAppProtocol() {
+  protocol.handle("app", async (request) => {
+    const url = new URL(request.url);
+    const root = distDir();
+    let rel = decodeURIComponent(url.pathname || "/");
+    if (rel === "/" || rel === "") rel = "/index.html";
+    // Strip the overlay hash route: app://app/index.html#sky-overlay stays index.
+    let filePath = path.join(root, rel);
+    if (!filePath.startsWith(root)) {
+      return new Response("forbidden", { status: 403 });
+    }
+    try {
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile()) throw new Error("not a file");
+    } catch {
+      // SPA fallback (client-side routes), but keep real 404s for assets tidy.
+      if (path.extname(rel)) return new Response("not found", { status: 404 });
+      filePath = path.join(root, "index.html");
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const buf = await fs.promises.readFile(filePath);
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        "content-type": MIME[ext] || "application/octet-stream",
+        "cache-control": "no-cache",
+      },
+    });
+  });
+}
+
+let mainWindow = null;
+let overlayWindow = null;
+let tray = null;
+let helper = null;
+let mcpServer = null;
+let quitting = false;
+
+function windowOptions(extra = {}) {
+  return {
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+    icon: iconPath(),
+    ...extra,
+  };
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow(
+    windowOptions({
+      width: 1320,
+      height: 860,
+      minWidth: 900,
+      minHeight: 600,
+      title: "OpenHarnex",
+      autoHideMenuBar: true,
+      show: false,
+    }),
+  );
+  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("app://")) return { action: "deny" };
+    void shell.openExternal(url).catch(() => undefined);
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith("app://")) {
+      event.preventDefault();
+      void shell.openExternal(url).catch(() => undefined);
+    }
+  });
+  mainWindow.on("close", (event) => {
+    if (!quitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+  void mainWindow.loadURL("app://app/index.html");
+  return mainWindow;
+}
+
+function createOverlayWindow() {
+  if (overlayWindow) return overlayWindow;
+  overlayWindow = new BrowserWindow(
+    windowOptions({
+      width: 920,
+      height: 76,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: true,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: false,
+      // The bar must not steal focus when it appears; the user clicks into
+      // it to type. It becomes focusable only through that click.
+      focusable: true,
+      show: false,
+      title: "SkyHarness",
+    }),
+  );
+  overlayWindow.setAlwaysOnTop(true, "screen-saver");
+  // Exclude the bar from screen captures (Windows: WDA_EXCLUDEFROMCAPTURE).
+  try {
+    overlayWindow.setContentProtection(true);
+  } catch {
+    /* older Electron/Windows: bar may appear in helper captures — the
+       renderer's change gate treats the bar region as UI chrome; the
+       helper also masks the top-center strip defensively. */
+  }
+  overlayWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  overlayWindow.on("closed", () => {
+    overlayWindow = null;
+  });
+  void overlayWindow.loadURL("app://app/index.html#sky-overlay");
+  return overlayWindow;
+}
+
+function setOverlayVisible(visible) {
+  const win = createOverlayWindow();
+  if (visible) {
+    win.showInactive();
+  } else {
+    win.hide();
+  }
+  return visible;
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(iconPath());
+  tray = new Tray(icon.isEmpty() ? icon : icon.resize({ width: 32, height: 32 }));
+  const menu = Menu.buildFromTemplate([
+    {
+      label: "Open OpenHarnex",
+      click: () => {
+        mainWindow?.show();
+        mainWindow?.focus();
+      },
+    },
+    {
+      label: "Toggle SkyHarness bar",
+      click: () => {
+        const win = createOverlayWindow();
+        if (win.isVisible()) win.hide();
+        else win.showInactive();
+      },
+    },
+    {
+      label: "Quit OpenHarnex",
+      click: () => {
+        quitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setToolTip("OpenHarnex · SkyHarness");
+  tray.setContextMenu(menu);
+  tray.on("click", () => {
+    if (mainWindow?.isVisible()) mainWindow.hide();
+    else mainWindow?.show();
+  });
+}
+
+function registerIpc() {
+  ipcMain.handle("sky:capture", async (_event, opts) => {
+    if (!helper?.available) return null;
+    try {
+      return await helper.capture(opts || {});
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle("sky:windows", async () => {
+    if (!helper?.available) return [];
+    try {
+      return (await helper.windows()) || [];
+    } catch {
+      return [];
+    }
+  });
+  ipcMain.handle("sky:execute", async (_event, action) => {
+    if (!action || typeof action.kind !== "string") return { ok: false, detail: "invalid action" };
+    if (!helper?.available) return { ok: false, detail: "native helper not available" };
+    try {
+      const result = await helper.execute(action);
+      return { ok: true, detail: result?.detail || undefined };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : "execute failed" };
+    }
+  });
+  ipcMain.handle("sky:ping-helper", async () => {
+    if (!helper?.available) return { ok: false, detail: "native helper not found (SkyHelper.exe)" };
+    try {
+      const result = await helper.ping();
+      return { ok: true, version: result?.version };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : "helper unreachable" };
+    }
+  });
+  ipcMain.handle("sky:set-overlay-visible", (_event, visible) => setOverlayVisible(Boolean(visible)));
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    mainWindow?.show();
+    mainWindow?.focus();
+  });
+
+  protocol.registerSchemesAsPrivileged([
+    { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  ]);
+
+  app.whenReady().then(() => {
+    app.setAppUserModelId("com.openharnex.desktop");
+    serveAppProtocol();
+    helper = new HelperClient((evt) => {
+      if (evt.event === "killSwitch") {
+        for (const win of [overlayWindow, mainWindow]) {
+          win?.webContents.send("sky:kill-switch");
+        }
+      }
+    });
+    helper.start();
+    registerIpc();
+    createMainWindow();
+    createTray();
+    mcpServer = startMcpServer(helper, (msg) => {
+      // Operational log only — never contains keys or screen content.
+      console.log(`[sky] ${msg}`);
+    });
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+      else mainWindow?.show();
+    });
+  });
+
+  app.on("before-quit", () => {
+    quitting = true;
+    try {
+      mcpServer?.close();
+    } catch {
+      /* noop */
+    }
+    helper?.stop();
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+
+  // A missing dist/ means the web build was not produced; fail loudly
+  // instead of showing a blank window.
+  app.on("ready", () => {
+    if (!fs.existsSync(path.join(distDir(), "index.html"))) {
+      dialog.showErrorBox(
+        "OpenHarnex",
+        "The web build (dist/index.html) was not found. Run `npm run build` first, then start the desktop app again.",
+      );
+    }
+  });
+}
