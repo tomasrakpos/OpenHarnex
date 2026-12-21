@@ -61,14 +61,15 @@ describe("PlasmaShaderBackground — Lobby WebGL1 shader, accent sync & optimiza
     expect(smallRetina.width).toBe(800);
     expect(smallRetina.height).toBe(600);
 
-    // Large 4K/Retina viewport -> bounded within 1280x800 pixel budget
+    // Large 4K/Retina viewport -> bounded within the 2560x1440 pixel budget
+    // (raised from 1280x800: the old cap upscaled soft/blurry behind the UI)
     const hiDpi = computePlasmaBufferSize(2560, 1600, 2, false);
     expect(hiDpi.dpr).toBe(2);
-    expect(hiDpi.width * hiDpi.height).toBeLessThanOrEqual(1280 * 800 + 2048);
+    expect(hiDpi.width * hiDpi.height).toBeLessThanOrEqual(2560 * 1440 + 2048);
 
-    // Low-end tier -> tighter 640x360 pixel budget
+    // Low-end tier -> tighter 1280x720 pixel budget
     const lowEndBuf = computePlasmaBufferSize(1280, 800, 2, true);
-    expect(lowEndBuf.width * lowEndBuf.height).toBeLessThanOrEqual(640 * 360 + 1024);
+    expect(lowEndBuf.width * lowEndBuf.height).toBeLessThanOrEqual(1280 * 720 + 1024);
   });
 
   it("renders an absolutely-positioned canvas with accent/theme metadata and pauses RAF when tab is hidden", () => {

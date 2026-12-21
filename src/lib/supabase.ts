@@ -45,6 +45,11 @@ export async function getSupabaseAsync(): Promise<SupabaseClient | null> {
       .then(({ createClient }) => {
         client = createClient(url!, anonKey!, {
           auth: {
+            // PKCE on both web and desktop: the desktop sign-in exchanges the
+            // returned ?code=… for a session (see stores/auth.ts), which only
+            // exists under PKCE — the implicit default would break it. The web
+            // redirect (?code=…) is picked up by detectSessionInUrl below.
+            flowType: "pkce",
             persistSession: true,
             autoRefreshToken: true,
             // Needed so the OAuth redirect (?code=… / #access_token=…) is picked up

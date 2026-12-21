@@ -46,11 +46,18 @@ describe("isLowEndDevice", () => {
     expect(isLowEndDevice()).toBe(true);
   });
 
-  it("flags 4 or fewer cores", async () => {
+  it("flags 3 or fewer cores", async () => {
     stubMatchMedia(false);
-    stubNavigator({ hardwareConcurrency: 4 });
+    stubNavigator({ hardwareConcurrency: 2 });
     const { isLowEndDevice } = await load();
     expect(isLowEndDevice()).toBe(true);
+  });
+
+  it("keeps ordinary 4-core desktops on the full experience", async () => {
+    stubMatchMedia(false);
+    stubNavigator({ hardwareConcurrency: 4, connection: { effectiveType: "4g" } });
+    const { isLowEndDevice } = await load();
+    expect(isLowEndDevice()).toBe(false);
   });
 
   it("flags 2GB or less memory (Chromium reports deviceMemory)", async () => {

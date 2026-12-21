@@ -96,37 +96,202 @@
 .sky-audit-result { color: var(--muted-foreground); }
 
 /* ---------------- Floating overlay bar ---------------- */
+/* Top-center fixed stage. The closed chip is the credits pill material
+   (LiquidGlass + jelly stretch — see CreditJellyGauge); the open bar is the
+   same glass morphed with Harnex Studio's dock motion (dockMotion). */
 
-.sky-overlay-shell {
-  width: 100vw;
-  height: 100vh;
-  display: grid;
-  place-items: start center;
-  padding: 10px;
-  background: transparent;
+.sky-root {
+  position: fixed;
+  inset-inline: 0;
+  top: 10px;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
 }
 
-.sky-bar {
+.sky-stage {
+  position: relative;
+  width: min(680px, 100%);
+  pointer-events: none;
+}
+
+.sky-bloom {
+  position: absolute;
+  inset: -40% -8% auto -8%;
+  height: 220%;
+  pointer-events: none;
+  background: radial-gradient(50% 60% at 50% 30%, color-mix(in oklab, var(--primary) 26%, transparent), transparent 70%);
+}
+
+.sky-chip-layer {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: auto;
+}
+.sky-stage[data-mounted="true"] .sky-chip-layer {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+}
+
+/* Credits-pill clone (mirror of .cj-pill-stage / .cj-pill). */
+.sky-chip-stage {
+  position: relative;
+  display: inline-flex;
+  border-radius: 9999px;
+  pointer-events: auto;
+}
+.sky-chip {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 27px;
+  padding: 2.5px 10px 2.5px 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.sky-chip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Green water voice meter (mirror of .cj-track / .cj-bubble). */
+.sky-track {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+  isolation: isolate;
+  flex: none;
+  background: color-mix(in oklab, var(--foreground) 9%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in oklab, black 18%, transparent);
+}
+.sky-track-mini {
+  width: 142px;
+  height: 15px;
+}
+@media (min-width: 640px) {
+  .sky-track-mini {
+    width: 164px;
+  }
+}
+.sky-track-box {
+  flex: 0 1 150px;
+  min-width: 84px;
+  height: 18px;
+}
+.sky-bubble {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: left center;
+}
+.sky-bubble-gloss {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(125% 155% at 28% 0%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 56%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+}
+
+/* The open bar. At rest it sits in flow; while morphing it is absolutely
+   positioned and sized per-frame by the dock motion (inline styles). */
+.sky-box {
+  pointer-events: auto;
+  border-radius: 26px;
   -webkit-app-region: drag;
+}
+.sky-box[data-mode="morph"] {
+  position: absolute;
+}
+.sky-box button,
+.sky-box input {
+  -webkit-app-region: no-drag;
+}
+.sky-clip {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.sky-box[data-mode="morph"] .sky-clip {
+  height: 100%;
+}
+.sky-surface {
+  position: absolute;
+  inset: 0;
+}
+.sky-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  color: var(--foreground);
+  font-size: 12.5px;
+  will-change: transform, opacity;
+}
+.sky-box[data-mode="morph"] .sky-content {
+  position: absolute;
+  left: 50%;
+}
+.sky-boxrow {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(880px, calc(100vw - 16px));
-  border-radius: 999px;
-  border: 1px solid var(--border-strong, var(--border));
-  background:
-    linear-gradient(180deg, color-mix(in oklab, var(--foreground) 7%, transparent), color-mix(in oklab, var(--foreground) 2%, transparent)),
-    var(--surface-1);
-  box-shadow: 0 18px 44px color-mix(in oklab, hsl(var(--shadow-color, 0 0% 0%)) 45%, transparent);
-  padding: 8px 10px;
-  color: var(--foreground);
-  font-size: 12.5px;
 }
-
-.sky-bar button,
-.sky-bar input,
-.sky-bar select {
-  -webkit-app-region: no-drag;
+.sky-boxtitle {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: none;
+  line-height: 1.2;
+  min-width: 0;
+}
+.sky-bar-name {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.sky-bar-status {
+  font-size: 10px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.sky-ghost-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.sky-ghost-btn:hover {
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+  color: var(--foreground);
 }
 
 .sky-bar-btn {
@@ -150,8 +315,8 @@
 
 .sky-bar-input {
   flex: 1;
-  min-width: 140px;
-  height: 34px;
+  min-width: 90px;
+  height: 32px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: color-mix(in oklab, var(--foreground) 4%, transparent);
@@ -162,16 +327,6 @@
 }
 
 .sky-bar-input:focus { border-color: var(--primary); }
-
-.sky-bar-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  font-size: 11px;
-  color: var(--muted-foreground);
-  max-width: 240px;
-}
 
 .sky-bar-dot {
   width: 8px;
@@ -193,39 +348,13 @@
   50% { opacity: .35; }
 }
 
-.sky-bar-wave {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 16px;
-}
-
-.sky-bar-wave span {
-  width: 3px;
-  border-radius: 2px;
-  background: #22c55e;
-  animation: sky-wave 0.9s ease-in-out infinite;
-}
-
-@keyframes sky-wave {
-  0%, 100% { height: 5px; }
-  50% { height: 14px; }
-}
-
-.sky-bar-meta {
-  flex: none;
-  font-size: 10.5px;
-  color: var(--faint, var(--muted-foreground));
-  white-space: nowrap;
-}
-
 .sky-confirm-backdrop {
   position: fixed;
   inset: 0;
   display: grid;
   place-items: center;
   background: color-mix(in oklab, black 45%, transparent);
-  z-index: 60;
+  z-index: 95;
 }
 
 .sky-confirm-card {

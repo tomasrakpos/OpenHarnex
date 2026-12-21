@@ -55,7 +55,10 @@ export function isLowEndDevice(): boolean {
       return cachedLowEnd;
     }
 
-    if (cores > 0 && cores <= 4) {
+    // 4-core desktops/laptops are the everyday norm (incl. the Electron shell),
+    // not low-end hardware — only ≤3 reported cores count as weak here. The
+    // stricter mobile rule above already covers genuinely weak phones.
+    if (cores > 0 && cores < 4) {
       cachedLowEnd = true;
       return cachedLowEnd;
     }

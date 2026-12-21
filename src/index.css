@@ -1922,6 +1922,10 @@ html[data-perf-tier="low"] .status-pulse-dot::after {
    High tier (default) is untouched. Low tier is applied to <html> only on
    weak hardware / FPS drop / low battery / reduced motion, and strips the
    expensive effects instead of dropping features. */
+/* Low tier keeps a *reduced* blur instead of removing it: the old
+   `backdrop-filter: none` + near-opaque fills made every glass surface
+   (Settings, Providers, menus, dock) look flat and blurry. A small blur is
+   far cheaper than the full one and still reads as glass. */
 html[data-perf-tier="low"] .backdrop-blur-sm,
 html[data-perf-tier="low"] .backdrop-blur,
 html[data-perf-tier="low"] .backdrop-blur-md,
@@ -1929,32 +1933,25 @@ html[data-perf-tier="low"] .backdrop-blur-lg,
 html[data-perf-tier="low"] .backdrop-blur-xl,
 html[data-perf-tier="low"] .backdrop-blur-2xl,
 html[data-perf-tier="low"] .backdrop-blur-3xl {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  backdrop-filter: blur(6px) saturate(1.3) brightness(1.03) !important;
+  -webkit-backdrop-filter: blur(6px) saturate(1.3) brightness(1.03) !important;
 }
 html[data-perf-tier="low"] [class*="backdrop-blur"],
 html.low-end-device [class*="backdrop-blur"],
 html[data-low-end="true"] [class*="backdrop-blur"] {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  backdrop-filter: blur(6px) saturate(1.3) brightness(1.03) !important;
+  -webkit-backdrop-filter: blur(6px) saturate(1.3) brightness(1.03) !important;
 }
 html.dark.low-end-device [class*="backdrop-blur"],
 html.dark[data-perf-tier="low"] [class*="backdrop-blur"] {
-  background-color: rgba(24, 24, 27, 0.95) !important; /* bg-zinc-900/95 */
+  background-color: rgba(24, 24, 27, 0.85) !important; /* bg-zinc-900/85 */
 }
 html:not(.dark).low-end-device [class*="backdrop-blur"],
 html:not(.dark)[data-perf-tier="low"] [class*="backdrop-blur"] {
-  background-color: rgba(248, 248, 250, 0.96) !important;
+  background-color: rgba(248, 248, 250, 0.87) !important;
 }
-/* Nearly-opaque surfaces so the removed blur still reads as glass */
-html[data-perf-tier="low"] .bg-\[color-mix\(in_oklab\,var\(--surface-1\)_82\%\,transparent\)\],
-html[data-perf-tier="low"] .bg-\[color-mix\(in_oklab\,var\(--surface-1\)_84\%\,transparent\)\],
-html[data-perf-tier="low"] .bg-\[color-mix\(in_oklab\,var\(--surface-1\)_78\%\,transparent\)\],
-html[data-perf-tier="low"] .bg-\[color-mix\(in_oklab\,var\(--surface-1\)_72\%\,transparent\)\],
-html[data-perf-tier="low"] .bg-\[color-mix\(in_oklab\,var\(--surface-1\)_88\%\,transparent\)\] {
-  background-color: var(--surface-1) !important;
-  background-image: none !important;
-}
+/* The color-mix translucent surfaces keep their own fill in low tier — with
+   the reduced blur above they stay glassy instead of going flat opaque. */
 html[data-perf-tier="low"] .text-shimmer {
   --ts-w: 100%;
   --ts-x: 0%;

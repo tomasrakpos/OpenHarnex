@@ -42,25 +42,8 @@ export function SkyLauncher() {
       >
         <ScanEye size={17} />
       </button>
-      {previewOverlay ? (
-        <div
-          style={{
-            position: "fixed",
-            top: 12,
-            left: 0,
-            right: 0,
-            zIndex: 80,
-            display: "grid",
-            placeItems: "start center",
-            pointerEvents: "none",
-            padding: "0 12px",
-          }}
-        >
-          <div style={{ pointerEvents: "auto", width: "min(880px, 100%)" }}>
-            <SkyOverlay standalone={false} />
-          </div>
-        </div>
-      ) : null}
+      {/* The overlay positions itself (fixed, top-center) — see SkyOverlay. */}
+      {previewOverlay ? <SkyOverlay standalone={false} /> : null}
     </>
   );
 }

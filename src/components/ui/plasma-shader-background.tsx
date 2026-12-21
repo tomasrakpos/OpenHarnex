@@ -390,7 +390,9 @@ export function computePlasmaBufferSize(
   let width = Math.max(1, Math.round(safeW * cappedDpr));
   let height = Math.max(1, Math.round(safeH * cappedDpr));
 
-  const maxPixels = lowEnd ? 640 * 360 : 1280 * 800;
+  // Render the plasma at (close to) screen resolution — the old 1280×800 cap
+  // upscaled to a full-screen canvas looked visibly soft/blurry behind the UI.
+  const maxPixels = lowEnd ? 1280 * 720 : 2560 * 1440;
   const totalPixels = width * height;
   if (totalPixels > maxPixels) {
     const scale = Math.sqrt(maxPixels / totalPixels);

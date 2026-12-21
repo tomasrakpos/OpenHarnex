@@ -50,7 +50,8 @@ function hardwareIsWeak(): boolean {
     const effectiveType = conn?.effectiveType;
     if (effectiveType === "slow-2g" || effectiveType === "2g" || effectiveType === "3g") return true;
     const cores = typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : 8;
-    if (cores > 0 && cores <= 4) return true;
+    // 4-core machines are the norm for a desktop app — not weak hardware.
+    if (cores > 0 && cores < 4) return true;
     const memory = nav.deviceMemory;
     if (typeof memory === "number" && memory > 0 && memory <= 2) return true;
     return false;
