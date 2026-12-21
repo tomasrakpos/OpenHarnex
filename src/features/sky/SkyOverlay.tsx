@@ -1,27 +1,31 @@
 // SkyHarnex floating bar — top-center of the desktop, out of the way.
 //
-// The closed state is a small pill built exactly like the credits bar
-// (CreditJellyGauge): Apple Tahoe LiquidGlass + jelly stretch, with the same
-// green WaterRippleFill track inside. Clicking it plays Harnex Studio's dock
-// motion (features/studio/shell/dockMotion — the motion behind the AI chip at
-// the bottom of Studio): one number `u` morphs the pill downward into the open
-// bar, and closing (the ✕, or Stop) is that same motion run backwards. The open
-// bar is the same LiquidGlass material; inside it sit the voice level strip —
-// the credits' green water, rising and falling with the microphone — a text
-// task field, and the chat composer's orange GlassButtons (mic mute/unmute,
-// send, stop). Pressing Stop stops the agent and closes the bar with the same
-// animation.
+// Three settled states, all morphed with Harnex Studio's dock motion
+// (features/studio/shell/dockMotion — the motion behind the AI chip at the
+// bottom of Studio; one number `u`, closing is opening run backwards):
 //
-// The shape is a window with `overflow: hidden` that clips the bar, which is
-// laid out at its final size inside it — nothing is stretched or distorted.
-// No clip-path/opacity/filter is put on the shape itself: the surface is
-// liquid glass (backdrop-filter), and any such ancestor becomes its "backdrop
-// root" and flattens the glass until the animation ends (same rule as the
-// Studio dock).
+//   1. CLOSED — the 3D OpenHarnex logo (the same Logo3D as the sign-in
+//      screen) with jelly stretch, sitting at the top of the desktop.
+//   2. BAR — clicking the logo blooms a slim pill bar out of it: the chat
+//      composer's orange GlassButton mic on the left, the real voice
+//      waveform (SiriWave, three colours, driven by the live microphone)
+//      in the middle, and a ⋯ button on the right. Pressing the mic while
+//      recording (or Stop while the agent works) closes the bar back into
+//      the logo with the same animation.
+//   3. QUICK SETTINGS — the ⋯ button morphs the bar into a larger glass
+//      panel with just what SkyHarnex needs: API key + Base URL, a real
+//      Test (auto-detects the format, lists the provider's models with the
+//      app's own free/paid classification, shows the free ones), pick one
+//      and Apply. ✕ morphs straight back to the bar. (The full SkyHarnex
+//      tab still lives in OpenHarnex Settings; ⋯ never opens that page.)
+//
+// The morph shape is a window with `overflow: hidden` clipping content laid
+// out at its final size — nothing is stretched. No clip-path/opacity/filter
+// goes on the shape itself (it would flatten the liquid glass inside).
 //
 // Rendered in its own frameless, always-on-top Electron window (hash route
-// `#sky-overlay`) so it never steals focus from the target app and can be
-// excluded from captures; the same component powers the in-app preview.
+// `#sky-overlay`, resized chip/bar/panel by the main process) so it never
+// steals focus from the target app; the same component powers the preview.
 import * as React from "react";
 import {
   animate,
@@ -31,10 +35,14 @@ import {
   useReducedMotion,
   useTransform,
 } from "framer-motion";
-import { Mic, MicOff, OctagonX, Send, Settings2, X } from "lucide-react";
+import { Mic, MicOff, MoreHorizontal, Square, X } from "lucide-react";
 import { GlassButton } from "@/components/ui/glass-button";
 import { LiquidGlass } from "@/components/ui/apple-tahoe-liquid-glass-button";
-import { WaterRippleFill } from "@/components/ui/water-ripple-image";
+import { SiriWave } from "@/components/ui/siri-wave";
+import { SoftBoundary } from "@/components/ui/soft-boundary";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { loadLogo3D } from "@/lib/preload";
 import {
   bloomLayer,
   chipLayer,
@@ -45,14 +53,22 @@ import {
   type DockGeo,
 } from "@/features/studio/shell/dockMotion";
 import { attachJellyStretch } from "@/lib/useJellyStretch";
+import { listModels } from "@/lib/chatClient";
+import { detectFormat } from "@/lib/detect";
+import { isOpenRouterHost, isServerOnlyCorsHost, sanitizeApiKey } from "@/lib/http";
+import { normalizeBaseUrl } from "@/lib/normalize";
+import { resolveTier, suggestedMeta } from "@/lib/registry";
 import { describeAction, type SkyAction } from "./types";
 import { useSkyStore } from "./store";
 import { SttError, startWebStt, sttDestination } from "./stt";
 import { skyDesktop } from "./desktopBridge";
-import { useProvidersStore } from "@/stores/providers";
+import { prettyModelName, useProvidersStore, type ProviderDraft } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 import { useT } from "@/lib/i18n";
+import type { ApiFormat, Capability, Provider, Tier } from "@/lib/types";
+
+const LazyLogo3D = React.lazy(loadLogo3D);
 
 /** Map an agent error code to a translated, user-facing message. */
 function useErrorText(code: string): string {
@@ -75,107 +91,32 @@ interface PendingConfirm {
   resolve: (approved: boolean) => void;
 }
 
-// The credits bar's emerald-green water, at 100% (CreditJellyGauge's
-// waterPalette(100) → creditHue 142° → h1 134°, h2 150°). Same helper math.
-function hslToRgb01(hDeg: number, sPct: number, lPct: number): [number, number, number] {
-  const h = (((hDeg % 360) + 360) % 360) / 360;
-  const s = sPct / 100;
-  const l = lPct / 100;
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const channel = (t: number) => {
-    let x = t;
-    if (x < 0) x += 1;
-    if (x > 1) x -= 1;
-    if (x < 1 / 6) return p + (q - p) * 6 * x;
-    if (x < 1 / 2) return q;
-    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
-    return p;
-  };
-  return [channel(h + 1 / 3), channel(h), channel(h - 1 / 3)];
-}
-
-const GREEN_A = hslToRgb01(134, 80, 40);
-const GREEN_B = hslToRgb01(150, 86, 54);
-const GREEN_DEEP = hslToRgb01(134, 82, 26);
-
-/** The credits' water track, reused as the voice level meter. The bubble's
- * width is driven straight from the level loop (no React re-renders). */
-function VoiceTrack({
-  className,
-  active,
-  registerRef,
-}: {
-  className?: string;
-  active: boolean;
-  registerRef: (el: HTMLSpanElement | null) => void;
-}) {
-  return (
-    <span className={`sky-track${className ? ` ${className}` : ""}`} aria-hidden="true">
-      <span ref={registerRef} className="sky-bubble" style={{ width: "7%" }}>
-        <WaterRippleFill
-          colorA={GREEN_A}
-          colorB={GREEN_B}
-          colorDeep={GREEN_DEEP}
-          scale={5.2}
-          illumination={0.28}
-          surfaceDistortion={0.05}
-          waterDistortion={0.03}
-          speed={1}
-          active={active}
-        />
-        <span className="sky-bubble-gloss" aria-hidden="true" />
-      </span>
-    </span>
-  );
-}
-
 type Phase = "closed" | "opening" | "open" | "closing";
 
 const INSTANT = { duration: 0 } as const;
-const blur = (px: number) => (px < 0.05 ? "none" : `blur(${px.toFixed(2)}px)`);
+const blurPx = (px: number) => (px < 0.05 ? "none" : `blur(${px.toFixed(2)}px)`);
 const BOX_RADIUS = 26;
+const BAR_WIDTH = 560;
+const PANEL_WIDTH = 440;
 
-export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
-  const t = useT();
-  const settings = useSkyStore((s) => s.settings);
-  const status = useSkyStore((s) => s.status);
-  const statusDetail = useSkyStore((s) => s.statusDetail);
-  const lastSay = useSkyStore((s) => s.lastSay);
-  const agent = useSkyStore((s) => s.agent);
-  const setStatus = useSkyStore((s) => s.setStatus);
-  const setSay = useSkyStore((s) => s.setSay);
-  const loadSky = useSkyStore((s) => s.load);
-  const providers = useProvidersStore((s) => s.providers);
-  const models = useProvidersStore((s) => s.models);
-  const getKey = useProvidersStore((s) => s.getKey);
-  const proxyUrl = useSettingsStore((s) => s.settings.proxyUrl);
-  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
-  const setView = useUiStore((s) => s.setView);
-
-  const [text, setText] = React.useState("");
-  const [listening, setListening] = React.useState(false);
-  const [interim, setInterim] = React.useState("");
-  const [errorText, setErrorText] = React.useState("");
-  const [steps, setSteps] = React.useState(0);
-  const [tokens, setTokens] = React.useState({ tin: 0, tout: 0 });
-  const [pending, setPending] = React.useState<PendingConfirm | null>(null);
-  const stopRef = React.useRef<(() => void) | null>(null);
-  const translatedError = useErrorText(errorText);
-
-  // ── open/close morph (Studio dock motion, top-anchored) ────────────────────
+/**
+ * One chip↔box dock morph (Studio's BottomDock pattern, top-anchored): the
+ * chip element sits at the top-centre of the stage and the box grows
+ * downward out of it. `u` (0 = chip, 1 = box) drives everything; closing is
+ * opening reversed, and a move interrupted half-way simply turns around.
+ */
+function useDockMorph(cfg: {
+  stageRef: React.RefObject<HTMLDivElement | null>;
+  chipRef: React.RefObject<HTMLDivElement | null>;
+  boxRef: React.RefObject<HTMLDivElement | null>;
+  contentRef: React.RefObject<HTMLDivElement | null>;
+  surfaceRef?: React.RefObject<HTMLDivElement | null>;
+  boxRadius: number;
+  boxWidth: number;
+}) {
   const reduce = useReducedMotion();
-  const [uiOpen, setUiOpen] = React.useState(standalone);
-  const [phase, setPhase] = React.useState<Phase>(standalone ? "open" : "closed");
-  const [focusTick, setFocusTick] = React.useState(0);
-  const stageRef = React.useRef<HTMLDivElement>(null);
-  const boxRef = React.useRef<HTMLDivElement>(null);
-  const contentRef = React.useRef<HTMLDivElement>(null);
-  const surfaceRef = React.useRef<HTMLDivElement>(null);
-  const chipStageRef = React.useRef<HTMLDivElement>(null);
-  const chipBtnRef = React.useRef<HTMLButtonElement>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const prevPhase = React.useRef<Phase>(phase);
+  const [open, setOpenState] = React.useState(false);
+  const [phase, setPhase] = React.useState<Phase>("closed");
   const phaseRef = React.useRef<Phase>(phase);
   phaseRef.current = phase;
   const geo = React.useRef<DockGeo>({
@@ -185,82 +126,81 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
     chipRadius: 14,
     boxW: 0,
     boxH: 0,
-    boxRadius: BOX_RADIUS,
+    boxRadius: cfg.boxRadius,
   });
 
-  const u = useMotionValue(standalone ? 1 : 0);
+  const u = useMotionValue(0);
   const chipOpacity = useTransform(u, (v) => chipLayer(v).opacity);
-  const chipFilter = useTransform(u, (v) => blur(chipLayer(v).blur));
+  const chipFilter = useTransform(u, (v) => blurPx(chipLayer(v).blur));
   const chipScale = useTransform(u, (v) => chipLayer(v).scale);
   const bloom = useTransform(u, bloomLayer);
 
-  // The shape is written straight to the elements every frame (size, position,
-  // per-corner radii, content placement): routing it through React props would
-  // leave it a frame behind. Settled, the inline styles are removed again and
-  // plain CSS lays the bar out (it grows when the say/error line appears).
-  const paint = React.useCallback((v: number) => {
-    const el = boxRef.current;
-    const content = contentRef.current;
-    if (!el || !content || phaseRef.current === "open") return;
-    const g = geo.current;
-    const f = dockFrame(v, g);
-    const s = el.style;
-    s.width = `${f.width.toFixed(2)}px`;
-    s.height = `${f.height.toFixed(2)}px`;
-    s.left = `${Math.max(0, (g.boxW - f.width) / 2).toFixed(2)}px`;
-    s.top = `${Math.max(0, g.boxH - f.bottom - f.height).toFixed(2)}px`;
-    s.borderRadius = f.radius.map((r) => `${r.toFixed(2)}px`).join(" ");
-    content.style.width = `${g.boxW.toFixed(2)}px`;
-    content.style.top = `${((f.height - g.boxH) / 2).toFixed(2)}px`;
-    content.style.transform = `translateX(-50%) scale(${f.contentScale.toFixed(4)})`;
-    content.style.opacity = f.contentOpacity.toFixed(3);
-    content.style.filter = blur(f.contentBlur);
-    if (surfaceRef.current) surfaceRef.current.style.opacity = f.fill.toFixed(3);
-  }, []);
+  const { stageRef, chipRef, boxRef, contentRef, surfaceRef, boxWidth, boxRadius } = cfg;
+
+  // Written straight to the elements every frame (size, position, per-corner
+  // radii, content placement) — React props would lag a frame behind.
+  const paint = React.useCallback(
+    (v: number) => {
+      const el = boxRef.current;
+      const content = contentRef.current;
+      if (!el || !content || phaseRef.current === "open") return;
+      const g = geo.current;
+      const f = dockFrame(v, g);
+      const s = el.style;
+      s.width = `${f.width.toFixed(2)}px`;
+      s.height = `${f.height.toFixed(2)}px`;
+      s.left = `${Math.max(0, (g.boxW - f.width) / 2).toFixed(2)}px`;
+      s.top = `${Math.max(0, g.boxH - f.bottom - f.height).toFixed(2)}px`;
+      s.borderRadius = f.radius.map((r) => `${r.toFixed(2)}px`).join(" ");
+      content.style.width = `${g.boxW.toFixed(2)}px`;
+      content.style.top = `${((f.height - g.boxH) / 2).toFixed(2)}px`;
+      content.style.transform = `translateX(-50%) scale(${f.contentScale.toFixed(4)})`;
+      content.style.opacity = f.contentOpacity.toFixed(3);
+      content.style.filter = blurPx(f.contentBlur);
+      const surface = surfaceRef?.current;
+      if (surface) surface.style.opacity = f.fill.toFixed(3);
+    },
+    [boxRef, contentRef, surfaceRef],
+  );
   useMotionValueEvent(u, "change", paint);
 
-  /** Reads the chip and the bar. Called while the bar is laid out at its final
-   * size (the chip is in the closed layout; the content is measured at the
-   * width it will have when open). */
   const measure = React.useCallback(() => {
     const stage = stageRef.current;
     const content = contentRef.current;
-    const chip = chipStageRef.current;
+    const chip = chipRef.current;
     if (!stage || !content || !chip) return;
-    const width = stage.clientWidth;
+    const width = Math.min(boxWidth, stage.clientWidth);
     content.style.width = `${width}px`;
     const chipH = chip.offsetHeight;
+    const boxH = content.offsetHeight;
     geo.current = {
       chipW: chip.offsetWidth,
       chipH,
-      // The chip sits at the TOP of the stage, so — measured from the stage's
-      // bottom edge (which is the bar's bottom edge when open) — it is
-      // boxH − chipH up. dockFrame then grows the shape downward out of it.
-      chipBottom: Math.max(0, content.offsetHeight - chipH),
+      // The chip sits at the TOP of the stage; measured from the stage's
+      // bottom edge (the box's bottom edge when open) it is boxH − chipH up.
+      // dockFrame then grows the shape downward out of it.
+      chipBottom: Math.max(0, boxH - chipH),
       chipRadius: Math.max(1, chipH / 2),
       boxW: width,
-      boxH: content.offsetHeight,
-      boxRadius: BOX_RADIUS,
+      boxH,
+      boxRadius,
     };
-  }, []);
+  }, [stageRef, contentRef, chipRef, boxWidth, boxRadius]);
 
-  // Track the room the bar lives in (a resize mid-move just re-aims the shape).
   React.useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      geo.current = { ...geo.current, boxW: el.clientWidth };
+      geo.current = { ...geo.current, boxW: Math.min(boxWidth, el.clientWidth) };
       paint(u.get());
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [paint, u]);
+  }, [stageRef, boxWidth, paint, u]);
 
-  // uiOpen is the single source of truth; the phase follows it (and keeps the
-  // bar mounted while it closes).
   React.useLayoutEffect(() => {
     setPhase((cur) =>
-      uiOpen
+      open
         ? cur === "open" || cur === "opening"
           ? cur
           : "opening"
@@ -268,12 +208,8 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
           ? cur
           : "closing",
     );
-  }, [uiOpen]);
+  }, [open]);
 
-  // A move: read the geometry (only when starting from an end — a half-way turn
-  // keeps the shape it has), then play `u` towards the target. Opening and
-  // closing differ only in direction (and a little in speed) — the Studio
-  // dock's rule, so closing really is opening reversed.
   React.useLayoutEffect(() => {
     if (phase !== "opening" && phase !== "closing") return;
     const from = u.get();
@@ -301,61 +237,189 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
       cancelled = true;
       controls.stop();
     };
-  }, [phase, u, reduce, measure, paint]);
+  }, [phase, u, reduce, measure, paint, stageRef]);
 
-  const mounted = phase !== "closed";
-  const settled = phase === "open";
-
-  // Settled open: plain CSS lays the bar out again (a layout effect, so there
-  // is no frame in between), and the bar gets its jelly stretch (the credits
-  // pill's material behaviour) for as long as it is at rest.
+  // Settled open: plain CSS lays the box out again (it may grow, e.g. the
+  // say line appearing) — a layout effect, so there is no frame in between.
   React.useLayoutEffect(() => {
     if (phase !== "open") return;
     boxRef.current?.removeAttribute("style");
     contentRef.current?.removeAttribute("style");
-    surfaceRef.current?.style.removeProperty("opacity");
+    surfaceRef?.current?.style.removeProperty("opacity");
     stageRef.current?.style.removeProperty("height");
-  }, [phase]);
+  }, [phase, boxRef, contentRef, surfaceRef, stageRef]);
 
-  React.useEffect(() => {
-    if (phase !== "open") return;
-    const el = boxRef.current;
-    if (!el) return;
-    return attachJellyStretch(el, el, { ignoreInteractiveChildren: true });
-  }, [phase]);
+  React.useLayoutEffect(() => {
+    if (phase !== "closed") return;
+    stageRef.current?.style.removeProperty("height");
+  }, [phase, stageRef]);
 
-  // The closed chip carries the same jelly stretch as the credits pill.
+  const openMorph = React.useCallback(() => setOpenState(true), []);
+  const closeMorph = React.useCallback(() => setOpenState(false), []);
+
+  return {
+    phase,
+    mounted: phase !== "closed",
+    settled: phase === "open",
+    open: openMorph,
+    close: closeMorph,
+    chipOpacity,
+    chipFilter,
+    chipScale,
+    bloom,
+  };
+}
+
+function defaultAuthFor(format: ApiFormat): Provider["auth"] {
+  if (format === "anthropic") return { header: "x-api-key", prefix: "" };
+  if (format === "gemini") return { header: "x-goog-api-key", prefix: "" };
+  return { header: "Authorization", prefix: "Bearer " };
+}
+
+function providerNameFromUrl(url: string): string {
+  try {
+    const host = new URL(url).hostname.replace(/^api\./, "");
+    const label = host.split(".")[0] ?? host;
+    return label ? label[0]!.toUpperCase() + label.slice(1) : "SkyHarnex provider";
+  } catch {
+    return "SkyHarnex provider";
+  }
+}
+
+interface QuickModel {
+  id: string;
+  displayName: string;
+  tier: Tier;
+  contextWindow?: number;
+  capabilities: Capability[];
+  pricing?: { prompt: number; completion: number };
+}
+
+const GLASS_PROPS = {
+  refraction: 22,
+  bezel: 12,
+  blur: 2,
+  saturation: 1.4,
+  brightness: 1.05,
+  dispersion: 0,
+  fallbackBlur: 10,
+  mode: "auto",
+  interactive: false,
+  motion: "full",
+  fluid: false,
+} as const;
+
+export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
+  const t = useT();
+  const settings = useSkyStore((s) => s.settings);
+  const status = useSkyStore((s) => s.status);
+  const lastSay = useSkyStore((s) => s.lastSay);
+  const agent = useSkyStore((s) => s.agent);
+  const setStatus = useSkyStore((s) => s.setStatus);
+  const setSay = useSkyStore((s) => s.setSay);
+  const loadSky = useSkyStore((s) => s.load);
+  const skyUpdate = useSkyStore((s) => s.update);
+  const providers = useProvidersStore((s) => s.providers);
+  const getKey = useProvidersStore((s) => s.getKey);
+  const createProvider = useProvidersStore((s) => s.createProvider);
+  const updateProvider = useProvidersStore((s) => s.updateProvider);
+  const addModels = useProvidersStore((s) => s.addModels);
+  const proxyUrl = useSettingsStore((s) => s.settings.proxyUrl);
+
+  const [listening, setListening] = React.useState(false);
+  const [interim, setInterim] = React.useState("");
+  const [errorText, setErrorText] = React.useState("");
+  const [steps, setSteps] = React.useState(0);
+  const [pending, setPending] = React.useState<PendingConfirm | null>(null);
+  const stopRef = React.useRef<(() => void) | null>(null);
+  const translatedError = useErrorText(errorText);
+
+  // ── morphs: logo→bar and bar→panel ─────────────────────────────────────────
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const logoMeasureRef = React.useRef<HTMLDivElement>(null);
+  const logoBtnRef = React.useRef<HTMLButtonElement>(null);
+  const barBoxRef = React.useRef<HTMLDivElement>(null);
+  const barContentRef = React.useRef<HTMLDivElement>(null);
+  const barSurfaceRef = React.useRef<HTMLDivElement>(null);
+  const panelBoxRef = React.useRef<HTMLDivElement>(null);
+  const panelContentRef = React.useRef<HTMLDivElement>(null);
+  const panelSurfaceRef = React.useRef<HTMLDivElement>(null);
+  const dotsBtnRef = React.useRef<HTMLButtonElement>(null);
+  const keyInputRef = React.useRef<HTMLInputElement>(null);
+
+  const barMorph = useDockMorph({
+    stageRef,
+    chipRef: logoMeasureRef,
+    boxRef: barBoxRef,
+    contentRef: barContentRef,
+    surfaceRef: barSurfaceRef,
+    boxRadius: BOX_RADIUS,
+    boxWidth: BAR_WIDTH,
+  });
+  const panelMorph = useDockMorph({
+    stageRef,
+    chipRef: barBoxRef,
+    boxRef: panelBoxRef,
+    contentRef: panelContentRef,
+    surfaceRef: panelSurfaceRef,
+    boxRadius: BOX_RADIUS,
+    boxWidth: PANEL_WIDTH,
+  });
+  const barPhaseRef = React.useRef(barMorph.phase);
+  barPhaseRef.current = barMorph.phase;
+  const panelPhaseRef = React.useRef(panelMorph.phase);
+  panelPhaseRef.current = panelMorph.phase;
+
+  const reduce = useReducedMotion();
+
+  // Jelly stretch (the credits pill's material behaviour): on the logo chip,
+  // on the bar at rest, and on the panel at rest.
   React.useEffect(() => {
-    const el = chipStageRef.current;
+    const el = logoMeasureRef.current;
     if (!el) return;
     return attachJellyStretch(el, el, {});
   }, []);
-
-  // Focus the task field when the user opens the bar from the chip.
   React.useEffect(() => {
-    if (phase === "open" && focusTick > 0) inputRef.current?.focus({ preventScroll: true });
-  }, [phase, focusTick]);
-
-  // Once the chip is back, hand focus to it so keyboard users keep their place.
+    if (!barMorph.settled || panelMorph.mounted) return;
+    const el = barBoxRef.current;
+    if (!el) return;
+    return attachJellyStretch(el, el, { ignoreInteractiveChildren: true });
+  }, [barMorph.settled, panelMorph.mounted]);
   React.useEffect(() => {
-    if (prevPhase.current === "closing" && phase === "closed") {
-      chipBtnRef.current?.focus({ preventScroll: true });
-    }
-    prevPhase.current = phase;
-  }, [phase]);
+    if (!panelMorph.settled) return;
+    const el = panelBoxRef.current;
+    if (!el) return;
+    return attachJellyStretch(el, el, { ignoreInteractiveChildren: true });
+  }, [panelMorph.settled]);
 
-  // In the in-app preview the bar mounts closed and blooms open on its own.
+  // Desktop overlay window tracks the settled state (chip / bar / panel).
+  React.useEffect(() => {
+    void skyDesktop()?.setOverlaySize?.(panelMorph.mounted ? "panel" : barMorph.mounted ? "bar" : "chip");
+  }, [panelMorph.mounted, barMorph.mounted]);
+
+  // In the in-app preview the logo blooms into the bar once on mount.
   React.useEffect(() => {
     if (standalone) return;
-    const id = window.setTimeout(() => setUiOpen(true), 350);
+    const id = window.setTimeout(() => barMorph.open(), 900);
     return () => window.clearTimeout(id);
-  }, [standalone]);
+  }, [standalone, barMorph.open]);
 
-  const openBar = React.useCallback(() => {
-    setUiOpen(true);
-    setFocusTick((n) => n + 1);
-  }, []);
-  const closeBar = React.useCallback(() => setUiOpen(false), []);
+  // Focus hand-offs, Studio-dock style.
+  const prevBarPhase = React.useRef(barMorph.phase);
+  React.useEffect(() => {
+    if (prevBarPhase.current === "closing" && barMorph.phase === "closed") {
+      logoBtnRef.current?.focus({ preventScroll: true });
+    }
+    prevBarPhase.current = barMorph.phase;
+  }, [barMorph.phase]);
+  const prevPanelPhase = React.useRef(panelMorph.phase);
+  React.useEffect(() => {
+    if (panelMorph.phase === "open") keyInputRef.current?.focus({ preventScroll: true });
+    if (prevPanelPhase.current === "closing" && panelMorph.phase === "closed") {
+      dotsBtnRef.current?.focus({ preventScroll: true });
+    }
+    prevPanelPhase.current = panelMorph.phase;
+  }, [panelMorph.phase]);
 
   // LiquidGlass appearance follows the app theme (the html `dark` class).
   const [appearance, setAppearance] = React.useState<"dark" | "light">(() =>
@@ -370,32 +434,34 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
     return () => mo.disconnect();
   }, []);
 
-  // ── voice level → the water strips ─────────────────────────────────────────
-  const bubbleRefs = React.useRef<Array<HTMLSpanElement | null>>([]);
-  const setBubble0 = React.useCallback((el: HTMLSpanElement | null) => {
-    bubbleRefs.current[0] = el;
-  }, []);
-  const setBubble1 = React.useCallback((el: HTMLSpanElement | null) => {
-    bubbleRefs.current[1] = el;
-  }, []);
+  const waveColors =
+    appearance === "dark"
+      ? ({
+          a: [1.0, 0.52, 0.08] as [number, number, number],
+          b: [0.58, 0.35, 1.0] as [number, number, number],
+          c: [1.0, 1.0, 1.0] as [number, number, number],
+        })
+      : ({
+          a: [0.92, 0.42, 0.05] as [number, number, number],
+          b: [0.48, 0.25, 0.95] as [number, number, number],
+          c: [0.16, 0.14, 0.26] as [number, number, number],
+        });
 
-  // While the mic is live, the water level follows the real microphone
-  // (AnalyserNode RMS). If no mic stream is available (preview sandbox,
-  // denied permission) a smooth simulated level keeps the meter alive so the
-  // surface can still be reviewed — it never pretends to transcribe.
+  // ── voice level → the Siri wave ────────────────────────────────────────────
+  const levelRef = React.useRef(0.06);
+
+  // While the mic is live, the level follows the real microphone (AnalyserNode
+  // RMS); silence decays to a calm idle line. If no mic stream is available
+  // (preview sandbox, denied permission) a smooth simulated level keeps the
+  // wave alive for review — it never pretends to transcribe.
   React.useEffect(() => {
     let raf = 0;
     let cancelled = false;
-    let level = 0.07;
+    let level = 0.06;
     let stream: MediaStream | null = null;
     let ctx: AudioContext | null = null;
     let analyser: AnalyserNode | null = null;
     const samples = new Uint8Array(512);
-
-    const apply = (v: number) => {
-      const pct = Math.max(4, Math.min(100, v * 100)).toFixed(1);
-      for (const b of bubbleRefs.current) if (b) b.style.width = `${pct}%`;
-    };
 
     const tick = () => {
       if (cancelled) return;
@@ -406,7 +472,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
           analyser.getByteTimeDomainData(samples);
           let sum = 0;
           for (let i = 0; i < samples.length; i++) {
-            const d = (samples[i] - 128) / 128;
+            const d = (samples[i]! - 128) / 128;
             sum += d * d;
           }
           target = Math.min(1, Math.sqrt(sum / samples.length) * 3.4 + 0.05);
@@ -416,10 +482,9 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
         }
         level += (Math.max(0.05, target) - level) * 0.3;
       } else {
-        // At rest the water idles near the bottom, breathing gently.
-        level += (0.07 + 0.015 * Math.sin(now * 1.4) - level) * 0.08;
+        level += (0.06 + 0.015 * Math.sin(now * 1.4) - level) * 0.08;
       }
-      apply(level);
+      levelRef.current = level;
       raf = requestAnimationFrame(tick);
     };
 
@@ -432,7 +497,9 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
             return;
           }
           stream = s;
-          const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          const AC =
+            window.AudioContext ??
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (!AC) return;
           ctx = new AC();
           analyser = ctx.createAnalyser();
@@ -440,7 +507,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
           ctx.createMediaStreamSource(s).connect(analyser);
         })
         .catch(() => {
-          analyser = null; // simulated fallback drives the meter
+          analyser = null; // simulated fallback drives the wave
         });
     }
 
@@ -458,38 +525,6 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
     void loadSky();
   }, [loadSky]);
 
-  // Global Esc kill switch (in-window) + native helper subscription. Stopping
-  // also closes the bar back into its chip.
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && agent?.onEscape()) {
-        setStatus("stopped");
-        setUiOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    const unsubscribe = skyDesktop()?.onKillSwitch(() => {
-      agent?.stop("Esc pressed twice (system)");
-      setStatus("stopped");
-      setUiOpen(false);
-    });
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      unsubscribe?.();
-    };
-  }, [agent, setStatus]);
-
-  const modelLabel = React.useMemo(() => {
-    const m = models.find((x) => x.providerId === settings.providerId && x.modelId === settings.modelId);
-    if (m) return m.displayName || m.modelId;
-    const vision = models.find((x) => x.enabled && x.capabilities.includes("vision"));
-    if (vision) {
-      const p = providers.find((x) => x.id === vision.providerId);
-      return `${p?.name ?? ""} · ${vision.displayName || vision.modelId}`;
-    }
-    return settings.modelId || "—";
-  }, [models, providers, settings.providerId, settings.modelId]);
-
   const stopAll = React.useCallback(() => {
     agent?.stop("stopped by user");
     stopRef.current?.();
@@ -499,15 +534,14 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
     pending?.resolve(false);
     setPending(null);
     // Stop closes the bar — the reverse of the Studio dock's opening.
-    setUiOpen(false);
-  }, [agent, pending, setStatus]);
+    barMorph.close();
+  }, [agent, pending, setStatus, barMorph.close]);
 
   const runTask = React.useCallback(
     async (instruction: string) => {
       if (!agent || !instruction.trim()) return;
       setErrorText("");
       setSteps(0);
-      setTokens({ tin: 0, tout: 0 });
       setSay("");
       const s = useSkyStore.getState().settings;
       const result = await agent.run({
@@ -530,17 +564,16 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
             }),
         },
       });
-      setTokens({ tin: result.tokensIn, tout: result.tokensOut });
       if (result.error) {
         setErrorText(result.error);
       } else {
-        // Task done: bloom back into the chip (errors stay open to be read).
+        // Task done: bloom back into the logo (errors stay open to be read).
         window.setTimeout(() => {
-          if (useSkyStore.getState().status === "done") setUiOpen(false);
+          if (useSkyStore.getState().status === "done") barMorph.close();
         }, 1500);
       }
     },
-    [agent, getKey, proxyUrl, setSay, setStatus],
+    [agent, getKey, proxyUrl, setSay, setStatus, barMorph.close],
   );
 
   const toggleMic = React.useCallback(() => {
@@ -561,7 +594,6 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
     }
     const { session, done } = startWebStt(s, (txt) => {
       setInterim(txt);
-      setText(txt);
     });
     stopRef.current = session.stop;
     setListening(true);
@@ -580,195 +612,503 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
       });
   }, [listening, runTask, setSay, setStatus, status, t]);
 
-  const statusLabel =
-    status === "listening"
-      ? t("sky.listening")
-      : status === "thinking"
-        ? t("sky.thinking")
-        : status === "acting"
-          ? t("sky.acting")
-          : status === "confirming"
-            ? t("sky.confirming")
-            : status === "paused"
-              ? t("sky.paused")
-              : status === "stopped"
-                ? t("sky.stopped")
-                : status === "done"
-                  ? t("sky.done")
-                  : status === "error"
-                    ? t("sky.error")
-                    : t("sky.idle");
+  const busyAgent = status === "thinking" || status === "acting" || status === "confirming";
 
-  const busy = status === "thinking" || status === "acting" || status === "confirming" || status === "listening";
+  // The one button on the left: record → press again stops, submits and
+  // closes; while the agent works it becomes Stop (and closes).
+  const micOrStop = React.useCallback(() => {
+    if (listening) {
+      toggleMic();
+      barMorph.close();
+      return;
+    }
+    if (busyAgent) {
+      stopAll();
+      return;
+    }
+    toggleMic();
+  }, [listening, toggleMic, busyAgent, stopAll, barMorph.close]);
 
-  const openSettings = React.useCallback(() => {
-    setView("chat");
-    setSettingsOpen(true);
-  }, [setSettingsOpen, setView]);
+  // Esc priority: panel → bar → agent kill-switch semantics preserved.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (panelPhaseRef.current === "open" || panelPhaseRef.current === "opening") {
+        panelMorph.close();
+        return;
+      }
+      if (agent?.onEscape()) {
+        setStatus("stopped");
+        barMorph.close();
+        return;
+      }
+      if (barPhaseRef.current === "open") barMorph.close();
+    };
+    window.addEventListener("keydown", onKey);
+    const unsubscribe = skyDesktop()?.onKillSwitch(() => {
+      agent?.stop("Esc pressed twice (system)");
+      setStatus("stopped");
+      panelMorph.close();
+      barMorph.close();
+    });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      unsubscribe?.();
+    };
+  }, [agent, setStatus, barMorph.close, panelMorph.close]);
 
-  const glassProps = {
-    refraction: 22,
-    bezel: 12,
-    blur: 2,
-    saturation: 1.4,
-    brightness: 1.05,
-    dispersion: 0,
-    fallbackBlur: 10,
-    mode: "auto",
-    interactive: false,
-    motion: "full",
-    fluid: false,
-  } as const;
+  // ── quick settings panel (⋯) ───────────────────────────────────────────────
+  const [pBase, setPBase] = React.useState("");
+  const [pKey, setPKey] = React.useState("");
+  const [pTesting, setPTesting] = React.useState(false);
+  const [pSaving, setPSaving] = React.useState(false);
+  const [pError, setPError] = React.useState("");
+  const [pModels, setPModels] = React.useState<QuickModel[]>([]);
+  const [pSelected, setPSelected] = React.useState("");
+  const [pDetected, setPDetected] = React.useState<{ format: ApiFormat; baseUrl: string } | null>(null);
+  const pKeyUsedRef = React.useRef("");
+
+  const freeModels = pModels.filter((m) => m.tier === "free");
+  const visibleModels = freeModels.length > 0 ? freeModels : pModels;
+
+  // Prefill the Base URL from the provider SkyHarnex currently uses.
+  React.useEffect(() => {
+    if (panelMorph.phase !== "opening") return;
+    const pid = useSkyStore.getState().settings.providerId;
+    const current = useProvidersStore.getState().providers.find((p) => p.id === pid);
+    if (current) setPBase((prev) => prev || current.baseUrl);
+  }, [panelMorph.phase]);
+
+  const findExistingProvider = React.useCallback(
+    (url: string) => {
+      const norm = url.trim().replace(/\/+$/, "");
+      return providers.find((p) => p.baseUrl.replace(/\/+$/, "") === norm);
+    },
+    [providers],
+  );
+
+  const invalidateTest = React.useCallback(() => {
+    setPModels([]);
+    setPSelected("");
+    setPDetected(null);
+    setPError("");
+  }, []);
+
+  const testQuick = React.useCallback(async () => {
+    const base = pBase.trim();
+    if (!base || pTesting) return;
+    setPTesting(true);
+    setPError("");
+    setPModels([]);
+    setPSelected("");
+    setPDetected(null);
+    try {
+      // Resolve the key: typed value first, else the stored key of the
+      // provider already saved for this Base URL (never shown in the field).
+      let key = sanitizeApiKey(pKey);
+      if (!key) {
+        const existing = findExistingProvider(base);
+        if (existing) key = sanitizeApiKey((await getKey(existing.id)) ?? "");
+      }
+      pKeyUsedRef.current = key;
+
+      const detected = await detectFormat({
+        baseUrl: base,
+        apiKey: key,
+        extraHeaders: {},
+        proxyUrl: proxyUrl || undefined,
+        useProxy: false,
+      });
+      if (!detected.format) throw new Error(detected.error ?? "No compatible models endpoint answered.");
+      const format = detected.format;
+      const normalizedUrl = normalizeBaseUrl(detected.baseUrl || base, format).baseUrl || base;
+      setPDetected({ format, baseUrl: normalizedUrl });
+
+      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(base);
+      const openRouter = isOpenRouterHost(normalizedUrl);
+
+      let rawList: Awaited<ReturnType<typeof listModels>>;
+      try {
+        const tempProvider: Provider = {
+          id: "sky-quick-temp",
+          name: providerNameFromUrl(normalizedUrl),
+          baseUrl: normalizedUrl,
+          apiFormat: format,
+          auth: defaultAuthFor(format),
+          extraHeaders: {},
+          timeoutMs: 45000,
+          useProxy: isServerOnlyCorsHost(normalizedUrl),
+          enabled: true,
+          favorite: false,
+          order: 0,
+          paths: {},
+          hasKey: !!key,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        rawList = await listModels(tempProvider, key, proxyUrl || undefined);
+      } catch {
+        // Fall back to whatever the format probe already enumerated.
+        rawList = (detected.models ?? []).map((id) => ({ id }));
+      }
+      if (rawList.length === 0) throw new Error("No models returned by this endpoint.");
+
+      // Same free/paid classification the Providers wizard uses.
+      const mapped: QuickModel[] = rawList.map((model) => {
+        const meta = suggestedMeta(model.id, { baseUrl: normalizedUrl });
+        const explicitFreeTag =
+          /(?::free|\/free|-free)$/i.test(model.id) || model.id.toLowerCase().includes(":free");
+        const tier: Tier = isLocal
+          ? "free"
+          : openRouter
+            ? explicitFreeTag
+              ? "free"
+              : "paid"
+            : resolveTier({
+                modelId: model.id,
+                pricing: model.pricing ?? meta.pricing,
+                provider: { baseUrl: normalizedUrl },
+              });
+        return {
+          id: model.id,
+          displayName: model.name || prettyModelName(model.id),
+          tier,
+          contextWindow: model.contextWindow ?? meta.contextWindow,
+          capabilities: meta.capabilities,
+          pricing: model.pricing,
+        };
+      });
+      setPModels(mapped);
+      const firstFree = mapped.find((m) => m.tier === "free");
+      setPSelected(firstFree?.id ?? mapped[0]!.id);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPError(`${t("providers.testFail")} — ${msg}`);
+    } finally {
+      setPTesting(false);
+    }
+  }, [pBase, pKey, pTesting, proxyUrl, findExistingProvider, getKey, t]);
+
+  const applyQuick = React.useCallback(async () => {
+    const model = pModels.find((m) => m.id === pSelected);
+    if (!model || !pDetected || pSaving) return;
+    setPSaving(true);
+    setPError("");
+    try {
+      const { format, baseUrl } = pDetected;
+      const key = pKeyUsedRef.current;
+      const payload: ProviderDraft = {
+        name: providerNameFromUrl(baseUrl),
+        baseUrl,
+        apiFormat: format,
+        auth: defaultAuthFor(format),
+        extraHeaders: {},
+        timeoutMs: 45000,
+        useProxy: isServerOnlyCorsHost(baseUrl),
+        paths: {},
+        enabled: true,
+      };
+      const existing = findExistingProvider(baseUrl);
+      let providerId = existing?.id;
+      if (existing) {
+        await updateProvider(existing.id, payload, key || undefined);
+      } else {
+        const created = await createProvider(payload, key || undefined);
+        providerId = created.id;
+      }
+      await addModels(providerId!, [
+        {
+          modelId: model.id,
+          displayName: model.displayName,
+          contextWindow: model.contextWindow,
+          capabilities: model.capabilities,
+          tier: model.tier,
+          pricing: model.pricing,
+        },
+      ]);
+      await skyUpdate({ providerId: providerId!, modelId: model.id });
+      setSay(t("settings.saved"));
+      panelMorph.close();
+    } catch (err) {
+      setPError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPSaving(false);
+    }
+  }, [pModels, pSelected, pDetected, pSaving, findExistingProvider, updateProvider, createProvider, addModels, skyUpdate, setSay, t, panelMorph.close]);
+
+  const closeEverything = React.useCallback(() => {
+    panelMorph.close();
+    window.setTimeout(() => barMorph.close(), 520);
+  }, [panelMorph.close, barMorph.close]);
+
+  const sayLine = translatedError || (listening && interim ? interim : "") || lastSay;
+
+  const micLabel = listening ? t("sky.micStop") : busyAgent ? t("sky.stop") : t("sky.micStart");
 
   return (
     <>
       <div className="sky-root" data-sky-overlay role="toolbar" aria-label={t("sky.title")}>
-        <div ref={stageRef} className="sky-stage" data-mounted={mounted || undefined}>
-          {/* brand-coloured bloom that swells at mid-flight (Studio dock) */}
-          <motion.div aria-hidden="true" className="sky-bloom" style={{ opacity: bloom }} />
+        <div
+          ref={stageRef}
+          className="sky-stage"
+          data-bar-mounted={barMorph.mounted || undefined}
+          data-panel-mounted={panelMorph.mounted || undefined}
+        >
+          <motion.div aria-hidden="true" className="sky-bloom" style={{ opacity: barMorph.bloom }} />
+          <motion.div aria-hidden="true" className="sky-bloom" style={{ opacity: panelMorph.bloom }} />
 
-          {/* the chip: the credits pill — LiquidGlass + jelly + green water.
-              Clicking it blooms the bar out of it, Studio-dock style. */}
+          {/* closed state: the 3D OpenHarnex logo (sign-in screen) + jelly */}
           <motion.div
-            className="sky-chip-layer"
+            className="sky-logo-layer"
             data-sky-chip-layer=""
             style={{
-              opacity: chipOpacity,
-              filter: chipFilter,
-              scale: chipScale,
-              visibility: settled ? "hidden" : "visible",
-              pointerEvents: phase === "closed" ? "auto" : "none",
+              opacity: barMorph.chipOpacity,
+              filter: barMorph.chipFilter,
+              scale: barMorph.chipScale,
+              visibility: barMorph.settled ? "hidden" : "visible",
+              pointerEvents: barMorph.phase === "closed" ? "auto" : "none",
             }}
           >
-            <div ref={chipStageRef} className="sky-chip-stage" data-sky-chip-stage="">
-              <LiquidGlass
-                className="pointer-events-none absolute inset-0 z-0"
-                style={{ borderRadius: 9999 }}
-                aria-hidden="true"
-                material="clear"
-                appearance={appearance}
-                {...glassProps}
-              />
+            <div ref={logoMeasureRef} className="sky-logo-wrap">
               <button
-                ref={chipBtnRef}
+                ref={logoBtnRef}
                 type="button"
-                className="sky-chip"
-                onClick={openBar}
-                aria-expanded={uiOpen}
+                className="sky-logo-btn"
+                onClick={barMorph.open}
+                aria-expanded={barMorph.mounted}
                 aria-label={t("sky.title")}
                 title={t("sky.title")}
               >
-                <span className="sky-bar-dot" data-status={status} aria-hidden="true" />
-                <VoiceTrack className="sky-track-mini" active={phase === "closed" || phase === "closing"} registerRef={setBubble0} />
-                <Mic size={13} aria-hidden="true" />
+                <SoftBoundary fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
+                  <React.Suspense fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
+                    <LazyLogo3D
+                      paused={barMorph.phase !== "closed"}
+                      autoRotate={!reduce}
+                      autoRotateSpeed={7}
+                      glowIntensity={0.85}
+                      frostiness={0.245}
+                      thickness={1.28}
+                      enableZoom={false}
+                    />
+                  </React.Suspense>
+                </SoftBoundary>
+                {status !== "idle" ? <span className="sky-logo-dot" data-status={status} aria-hidden="true" /> : null}
               </button>
             </div>
           </motion.div>
 
-          {mounted ? (
+          {barMorph.mounted ? (
+            <motion.div
+              className="sky-bar-layer"
+              style={{
+                opacity: panelMorph.chipOpacity,
+                filter: panelMorph.chipFilter,
+                scale: panelMorph.chipScale,
+                visibility: panelMorph.settled ? "hidden" : "visible",
+                pointerEvents: panelMorph.mounted ? "none" : "auto",
+              }}
+            >
+              <div ref={barBoxRef} className="sky-box" data-mode={barMorph.settled ? "rest" : "morph"} data-sky-bar="">
+                <div className="sky-clip">
+                  <div ref={barSurfaceRef} className="sky-surface" aria-hidden="true">
+                    <LiquidGlass
+                      className="pointer-events-none absolute inset-0"
+                      style={{ borderRadius: BOX_RADIUS }}
+                      material="regular"
+                      appearance={appearance}
+                      {...GLASS_PROPS}
+                    />
+                  </div>
+                  <div ref={barContentRef} className="sky-content">
+                    <div className="sky-boxrow">
+                      <GlassButton
+                        variant="icon"
+                        size="md"
+                        active={listening}
+                        onClick={micOrStop}
+                        aria-label={micLabel}
+                        title={micLabel}
+                      >
+                        {listening ? <MicOff size={16} /> : busyAgent ? <Square size={14} /> : <Mic size={16} />}
+                      </GlassButton>
+                      <span className="sky-divider" aria-hidden="true" />
+                      <span className="sky-wave-wrap">
+                        <SiriWave
+                          levelRef={levelRef}
+                          active={!panelMorph.mounted}
+                          colorA={waveColors.a}
+                          colorB={waveColors.b}
+                          colorC={waveColors.c}
+                        />
+                      </span>
+                      <span className="sky-divider" aria-hidden="true" />
+                      <button
+                        ref={dotsBtnRef}
+                        type="button"
+                        className="sky-dots-btn"
+                        onClick={panelMorph.open}
+                        aria-label={t("sky.quick.open")}
+                        title={t("sky.quick.open")}
+                      >
+                        <MoreHorizontal size={18} />
+                      </button>
+                    </div>
+                    {sayLine ? (
+                      <div className="sky-say" role={translatedError ? "alert" : undefined} title={sayLine}>
+                        {sayLine}
+                        {steps > 0 && lastSay ? ` · ${t("sky.steps", { n: steps })}` : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          ) : null}
+
+          {panelMorph.mounted ? (
             <div
-              ref={boxRef}
-              className="sky-box"
+              ref={panelBoxRef}
+              className="sky-box sky-panel-box"
+              data-mode={panelMorph.settled ? "rest" : "morph"}
               role="region"
-              aria-label={t("sky.title")}
-              data-sky-bar=""
-              data-mode={settled ? "rest" : "morph"}
+              aria-label={t("sky.quick.open")}
             >
               <div className="sky-clip">
-                <div ref={surfaceRef} className="sky-surface" aria-hidden="true">
+                <div ref={panelSurfaceRef} className="sky-surface" aria-hidden="true">
                   <LiquidGlass
                     className="pointer-events-none absolute inset-0"
                     style={{ borderRadius: BOX_RADIUS }}
                     material="regular"
                     appearance={appearance}
-                    {...glassProps}
+                    {...GLASS_PROPS}
                   />
                 </div>
-                <div ref={contentRef} className="sky-content">
-                  <div className="sky-boxrow">
-                    <span className="sky-bar-dot" data-status={status} aria-hidden="true" />
-                    <div className="sky-boxtitle">
-                      <span className="sky-bar-name">{t("sky.title")}</span>
-                      <span
-                        className="sky-bar-status"
-                        title={`${statusDetail || lastSay} — ${modelLabel} · ${t("sky.tokens", { in: tokens.tin, out: tokens.tout })}`}
-                      >
-                        {statusLabel}
-                        {steps > 0 ? ` · ${t("sky.steps", { n: steps })}` : ""}
-                      </span>
+                <div
+                  ref={panelContentRef}
+                  className="sky-content sky-panel-content"
+                  onKeyDownCapture={(e) => {
+                    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                      e.stopPropagation();
+                      panelMorph.close();
+                    }
+                  }}
+                >
+                  <div className="sky-panel-head">
+                    <div>
+                      <div className="sky-panel-title">{t("sky.title")}</div>
+                      <div className="sky-panel-sub">{t("sky.quick.title")}</div>
                     </div>
-                    <VoiceTrack className="sky-track-box" active={phase === "open" || phase === "opening"} registerRef={setBubble1} />
-                    <input
-                      ref={inputRef}
-                      className="sky-bar-input"
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          void runTask(text);
-                        }
-                      }}
-                      placeholder={interim || t("sky.typeTask")}
-                      aria-label={t("sky.typeTask")}
-                    />
-                    {/* the chat composer's orange glass mic button: mute/unmute */}
-                    <GlassButton
-                      variant="icon"
-                      size="md"
-                      active={listening}
-                      onClick={toggleMic}
-                      aria-label={listening ? t("sky.micStop") : t("sky.micStart")}
-                      title={listening ? t("sky.micStop") : t("sky.micStart")}
-                    >
-                      {listening ? <MicOff size={16} /> : <Mic size={16} />}
-                    </GlassButton>
-                    <GlassButton
-                      variant="icon"
-                      size="md"
-                      onClick={() => void runTask(text)}
-                      disabled={!text.trim() || busy}
-                      aria-label={t("sky.send")}
-                      title={t("sky.send")}
-                    >
-                      <Send size={15} />
-                    </GlassButton>
-                    <GlassButton
-                      variant="icon"
-                      size="md"
-                      tone="danger"
-                      onClick={stopAll}
-                      aria-label={t("sky.stop")}
-                      title={`${t("sky.stop")} (Esc ×2)`}
-                    >
-                      <OctagonX size={16} />
-                    </GlassButton>
-                    {!standalone ? (
-                      <button
-                        type="button"
-                        className="sky-ghost-btn"
-                        onClick={openSettings}
-                        aria-label={t("sky.openSettings")}
-                        title={t("sky.openSettings")}
-                      >
-                        <Settings2 size={14} />
-                      </button>
-                    ) : null}
                     <button
                       type="button"
                       className="sky-ghost-btn"
-                      onClick={closeBar}
+                      onClick={panelMorph.close}
                       aria-label={t("common.close")}
                       title={t("common.close")}
                     >
                       <X size={14} />
                     </button>
                   </div>
-                  {lastSay || translatedError ? (
-                    <div className="sky-say" role={translatedError ? "alert" : undefined} title={translatedError || lastSay}>
-                      {translatedError || lastSay}
+
+                  <div className="sky-field">
+                    <Label htmlFor="sky-quick-base" className="text-[12px]">
+                      {t("providers.baseUrl")}
+                    </Label>
+                    <Input
+                      id="sky-quick-base"
+                      dir="ltr"
+                      value={pBase}
+                      onChange={(e) => {
+                        setPBase(e.target.value);
+                        if (pModels.length) invalidateTest();
+                      }}
+                      placeholder="https://api.example.com/v1"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="text-left"
+                    />
+                  </div>
+
+                  <div className="sky-field">
+                    <Label htmlFor="sky-quick-key" className="text-[12px]">
+                      {t("providers.apiKey")}
+                    </Label>
+                    <Input
+                      ref={keyInputRef}
+                      id="sky-quick-key"
+                      dir="ltr"
+                      type="password"
+                      value={pKey}
+                      onChange={(e) => {
+                        setPKey(e.target.value);
+                        if (pModels.length) invalidateTest();
+                      }}
+                      placeholder="sk-…"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="text-left"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <GlassButton
+                      variant="pill"
+                      size="md"
+                      onClick={() => void testQuick()}
+                      disabled={pTesting || !pBase.trim()}
+                    >
+                      {pTesting ? t("common.testing") : t("common.test")}
+                    </GlassButton>
+                    {pModels.length > 0 ? (
+                      <span className="sky-panel-note">
+                        {freeModels.length > 0
+                          ? `${t("sky.quick.freeModels")} · ${freeModels.length}`
+                          : t("sky.quick.noFree")}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {visibleModels.length > 0 ? (
+                    <div className="sky-panel-list" role="radiogroup" aria-label={t("sky.quick.freeModels")}>
+                      {visibleModels.map((m) => (
+                        <label
+                          key={m.id}
+                          className="sky-panel-model"
+                          data-selected={pSelected === m.id || undefined}
+                        >
+                          <input
+                            type="radio"
+                            name="sky-quick-model"
+                            checked={pSelected === m.id}
+                            onChange={() => setPSelected(m.id)}
+                          />
+                          <span className="sky-panel-model-name">{m.displayName}</span>
+                          <span className="sky-panel-model-id" dir="ltr">
+                            {m.id}
+                          </span>
+                        </label>
+                      ))}
                     </div>
                   ) : null}
+
+                  {pError ? (
+                    <p className="sky-panel-error" role="alert">
+                      {pError}
+                    </p>
+                  ) : null}
+
+                  <div className="sky-panel-foot">
+                    <button type="button" className="sky-link-btn" onClick={closeEverything}>
+                      {t("sky.quick.closeBar")}
+                    </button>
+                    <GlassButton
+                      variant="pill"
+                      size="md"
+                      onClick={() => void applyQuick()}
+                      disabled={!pSelected || pSaving}
+                    >
+                      {t("sky.quick.apply")}
+                    </GlassButton>
+                  </div>
                 </div>
               </div>
             </div>

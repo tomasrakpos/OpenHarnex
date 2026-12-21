@@ -18,6 +18,12 @@ export interface SkyDesktopBridge {
   pingHelper(): Promise<{ ok: boolean; version?: string; detail?: string }>;
   /** Show/hide the floating overlay window (no focus steal). */
   setOverlayVisible(visible: boolean): Promise<void>;
+  /**
+   * Resize the overlay window for its current state (logo chip / slim bar /
+   * quick-settings panel), keeping it top-center. Optional for safety: the
+   * renderer proceeds without it when absent.
+   */
+  setOverlaySize?(size: "chip" | "bar" | "panel"): Promise<void>;
   /** Subscribe to the global Esc×2 kill switch fired by the native helper. */
   onKillSwitch(cb: () => void): () => void;
   /**
@@ -48,6 +54,7 @@ function createPreviewBridge(): SkyDesktopBridge {
     setOverlayVisible: async (visible) => {
       window.dispatchEvent(new CustomEvent(PREVIEW_OVERLAY_EVENT, { detail: visible }));
     },
+    setOverlaySize: async () => undefined,
     onKillSwitch: () => () => undefined,
     openOAuth: async () => undefined,
     onOAuthCallback: () => () => undefined,

@@ -96,9 +96,8 @@
 .sky-audit-result { color: var(--muted-foreground); }
 
 /* ---------------- Floating overlay bar ---------------- */
-/* Top-center fixed stage. The closed chip is the credits pill material
-   (LiquidGlass + jelly stretch — see CreditJellyGauge); the open bar is the
-   same glass morphed with Harnex Studio's dock motion (dockMotion). */
+/* Top-center fixed stage with three morphing states (logo / slim bar /
+   quick-settings panel) driven by Harnex Studio's dock motion. */
 
 .sky-root {
   position: fixed;
@@ -113,7 +112,7 @@
 
 .sky-stage {
   position: relative;
-  width: min(680px, 100%);
+  width: min(560px, 100%);
   pointer-events: none;
 }
 
@@ -125,95 +124,82 @@
   background: radial-gradient(50% 60% at 50% 30%, color-mix(in oklab, var(--primary) 26%, transparent), transparent 70%);
 }
 
-.sky-chip-layer {
+/* Closed state: the 3D OpenHarnex logo (same Logo3D as the sign-in screen). */
+.sky-logo-layer {
   position: relative;
   z-index: 3;
   display: flex;
   justify-content: center;
   pointer-events: auto;
 }
-.sky-stage[data-mounted="true"] .sky-chip-layer {
+.sky-stage[data-bar-mounted="true"] .sky-logo-layer {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+}
+.sky-logo-wrap {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  pointer-events: auto;
+}
+.sky-logo-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sky-logo-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.sky-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.sky-logo-dot {
+  position: absolute;
+  inset-inline-end: 1px;
+  bottom: 1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid color-mix(in oklab, var(--surface-1) 85%, transparent);
+  background: var(--faint, #9ca3af);
+  pointer-events: none;
+}
+.sky-logo-dot[data-status="listening"] { background: #22c55e; animation: sky-pulse 1.2s ease-in-out infinite; }
+.sky-logo-dot[data-status="thinking"] { background: #f59e0b; animation: sky-pulse 1s ease-in-out infinite; }
+.sky-logo-dot[data-status="acting"] { background: var(--primary, #8b5cf6); }
+.sky-logo-dot[data-status="confirming"] { background: #ef4444; animation: sky-pulse .7s ease-in-out infinite; }
+.sky-logo-dot[data-status="error"],
+.sky-logo-dot[data-status="stopped"] { background: #ef4444; }
+
+@keyframes sky-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+/* Open bar: mic | divider | wave | divider | ⋯ (photo layout, glass style). */
+.sky-bar-layer {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+}
+.sky-stage[data-panel-mounted="true"] .sky-bar-layer {
   position: absolute;
   inset-inline: 0;
   top: 0;
 }
 
-/* Credits-pill clone (mirror of .cj-pill-stage / .cj-pill). */
-.sky-chip-stage {
-  position: relative;
-  display: inline-flex;
-  border-radius: 9999px;
-  pointer-events: auto;
-}
-.sky-chip {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 27px;
-  padding: 2.5px 10px 2.5px 8px;
-  border: 0;
-  border-radius: 9999px;
-  background: transparent;
-  color: var(--foreground);
-  cursor: pointer;
-  user-select: none;
-  touch-action: none;
-  -webkit-tap-highlight-color: transparent;
-}
-.sky-chip:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-/* Green water voice meter (mirror of .cj-track / .cj-bubble). */
-.sky-track {
-  position: relative;
-  overflow: hidden;
-  border-radius: 999px;
-  isolation: isolate;
-  flex: none;
-  background: color-mix(in oklab, var(--foreground) 9%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in oklab, black 18%, transparent);
-}
-.sky-track-mini {
-  width: 142px;
-  height: 15px;
-}
-@media (min-width: 640px) {
-  .sky-track-mini {
-    width: 164px;
-  }
-}
-.sky-track-box {
-  flex: 0 1 150px;
-  min-width: 84px;
-  height: 18px;
-}
-.sky-bubble {
-  position: absolute;
-  top: 1px;
-  bottom: 1px;
-  left: 1px;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  transform-origin: left center;
-}
-.sky-bubble-gloss {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(125% 155% at 28% 0%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 56%);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.85),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.36);
-}
-
-/* The open bar. At rest it sits in flow; while morphing it is absolutely
-   positioned and sized per-frame by the dock motion (inline styles). */
 .sky-box {
   pointer-events: auto;
   border-radius: 26px;
@@ -243,7 +229,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   color: var(--foreground);
   font-size: 12.5px;
   will-change: transform, opacity;
@@ -255,25 +241,43 @@
 .sky-boxrow {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  min-height: 40px;
 }
-.sky-boxtitle {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+.sky-divider {
+  width: 1px;
+  height: 22px;
   flex: none;
-  line-height: 1.2;
-  min-width: 0;
+  background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
-.sky-bar-name {
+.sky-wave-wrap {
+  flex: 1;
+  min-width: 120px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+}
+.sky-dots-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  transition: background .15s;
+}
+.sky-dots-btn:hover { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.sky-dots-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sky-say {
   font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-}
-.sky-bar-status {
-  font-size: 10px;
   color: var(--muted-foreground);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sky-ghost-btn {
@@ -294,6 +298,106 @@
   color: var(--foreground);
 }
 
+/* Quick-settings panel (the ⋯ menu) — same glass, morphs from the bar. */
+.sky-panel-box {
+  width: min(440px, 100%);
+  margin-inline: auto;
+  z-index: 4;
+}
+.sky-panel-content {
+  gap: 12px;
+  padding: 14px 16px;
+}
+.sky-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sky-panel-title {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.sky-panel-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  line-height: 1.3;
+}
+.sky-panel-note {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.sky-panel-list {
+  display: grid;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-inline-end: 2px;
+}
+.sky-panel-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+  cursor: pointer;
+}
+.sky-panel-model[data-selected="true"] {
+  border-color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+.sky-panel-model input[type="radio"] {
+  flex: none;
+  accent-color: var(--primary);
+}
+.sky-panel-model-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sky-panel-model-id {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 46%;
+}
+.sky-panel-error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #ef4444;
+}
+.sky-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.sky-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  border-radius: 8px;
+}
+.sky-link-btn:hover { color: var(--foreground); }
+
 .sky-bar-btn {
   display: grid;
   place-items: center;
@@ -312,41 +416,6 @@
 .sky-bar-btn[data-active="true"] { background: var(--primary); color: var(--primary-foreground, #fff); border-color: var(--primary); }
 .sky-bar-btn[data-danger="true"] { color: #ef4444; }
 .sky-bar-btn:disabled { opacity: .45; cursor: default; }
-
-.sky-bar-input {
-  flex: 1;
-  min-width: 90px;
-  height: 32px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: color-mix(in oklab, var(--foreground) 4%, transparent);
-  color: var(--foreground);
-  padding: 0 14px;
-  font-size: 12.5px;
-  outline: none;
-}
-
-.sky-bar-input:focus { border-color: var(--primary); }
-
-.sky-bar-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--faint, #9ca3af);
-}
-
-.sky-bar-dot[data-status="listening"] { background: #22c55e; animation: sky-pulse 1.2s ease-in-out infinite; }
-.sky-bar-dot[data-status="thinking"] { background: #f59e0b; animation: sky-pulse 1s ease-in-out infinite; }
-.sky-bar-dot[data-status="acting"] { background: var(--primary, #8b5cf6); }
-.sky-bar-dot[data-status="confirming"] { background: #ef4444; animation: sky-pulse .7s ease-in-out infinite; }
-.sky-bar-dot[data-status="error"],
-.sky-bar-dot[data-status="stopped"] { background: #ef4444; }
-
-@keyframes sky-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .35; }
-}
 
 .sky-confirm-backdrop {
   position: fixed;
@@ -367,13 +436,4 @@
   display: grid;
   gap: 12px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
-}
-
-.sky-say {
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

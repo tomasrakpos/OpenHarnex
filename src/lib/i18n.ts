@@ -12,6 +12,12 @@ const en: Dict = {
 
   /* SkyHarnex (computer-use agent) — additive keys, desktop only. */
   "sky.title": "SkyHarnex",
+  "sky.quick.title": "Quick setup",
+  "sky.quick.open": "SkyHarnex settings",
+  "sky.quick.freeModels": "Free models",
+  "sky.quick.noFree": "No free models detected — showing all models",
+  "sky.quick.apply": "Apply",
+  "sky.quick.closeBar": "Close SkyHarnex",
   "sky.tagline": "Computer-use agent: sees the screen, hears you, acts on Windows with your own models.",
   "sky.desktopOnly": "SkyHarnex is available in the OpenHarnex desktop app only.",
   "sky.enable": "Enable SkyHarnex",
@@ -835,6 +841,12 @@ const fa: Dict = {
 
   /* SkyHarnex (ایجنت کنترل کامپیوتر) — کلیدهای افزودنی، فقط دسکتاپ. */
   "sky.title": "SkyHarnex",
+  "sky.quick.title": "تنظیم سریع",
+  "sky.quick.open": "تنظیمات اسکای هارنکس",
+  "sky.quick.freeModels": "مدل‌های رایگان",
+  "sky.quick.noFree": "مدل رایگانی پیدا نشد — همه مدل‌ها نمایش داده می‌شوند",
+  "sky.quick.apply": "اعمال",
+  "sky.quick.closeBar": "بستن اسکای هارنکس",
   "sky.tagline": "ایجنت کنترل کامپیوتر: صفحه را می‌بیند، صدای شما را می‌شنود و روی ویندوز با مدل‌های خودتان کار انجام می‌دهد.",
   "sky.desktopOnly": "SkyHarnex فقط در نسخهٔ دسکتاپ OpenHarnex در دسترس است.",
   "sky.enable": "فعال‌سازی SkyHarnex",

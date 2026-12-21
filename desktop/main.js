@@ -138,8 +138,10 @@ function createOverlayWindow() {
   if (overlayWindow) return overlayWindow;
   overlayWindow = new BrowserWindow(
     windowOptions({
-      width: 920,
-      height: 76,
+      // Starts at the closed-logo size; the renderer resizes it per state
+      // (chip / bar / panel) via sky:set-overlay-size.
+      width: 240,
+      height: 120,
       frame: false,
       transparent: true,
       resizable: false,
@@ -179,6 +181,29 @@ function setOverlayVisible(visible) {
     win.hide();
   }
   return visible;
+}
+
+/** Overlay window sizes per state (logo chip / slim bar / quick-settings
+ * panel). The window hugs its content so the transparent frame never blocks
+ * more of the desktop than the visible UI. */
+const OVERLAY_SIZES = {
+  chip: { width: 240, height: 120 },
+  bar: { width: 640, height: 96 },
+  panel: { width: 560, height: 540 },
+};
+
+function setOverlaySize(size) {
+  const win = overlayWindow;
+  if (!win || win.isDestroyed()) return;
+  const dims = OVERLAY_SIZES[size] || OVERLAY_SIZES.chip;
+  const bounds = win.getBounds();
+  const workArea = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y }).workArea;
+  let x = bounds.x;
+  if (workArea) {
+    x = Math.round(workArea.x + (workArea.width - dims.width) / 2);
+    x = Math.max(workArea.x, Math.min(x, workArea.x + Math.max(0, workArea.width - dims.width)));
+  }
+  win.setBounds({ x, y: bounds.y, width: dims.width, height: dims.height });
 }
 
 function createTray() {

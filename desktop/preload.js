@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("skyDesktop", {
   execute: (action) => ipcRenderer.invoke("sky:execute", action),
   pingHelper: () => ipcRenderer.invoke("sky:ping-helper"),
   setOverlayVisible: (visible) => ipcRenderer.invoke("sky:set-overlay-visible", Boolean(visible)),
+  setOverlaySize: (size) => ipcRenderer.invoke("sky:set-overlay-size", size),
   onKillSwitch: (cb) => {
     killListeners.add(cb);
     return () => killListeners.delete(cb);
