@@ -958,6 +958,15 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                       >
                         <MoreHorizontal size={18} />
                       </button>
+                      <button
+                        type="button"
+                        className="sky-dots-btn"
+                        onClick={barMorph.close}
+                        aria-label={t("common.close")}
+                        title={t("common.close")}
+                      >
+                        <X size={16} />
+                      </button>
                     </div>
                     {sayLine ? (
                       <div className="sky-say" role={translatedError ? "alert" : undefined} title={sayLine}>
