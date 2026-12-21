@@ -187,9 +187,9 @@ function setOverlayVisible(visible) {
  * panel). The window hugs its content so the transparent frame never blocks
  * more of the desktop than the visible UI. */
 const OVERLAY_SIZES = {
-  chip: { width: 240, height: 120 },
-  bar: { width: 640, height: 96 },
-  panel: { width: 560, height: 540 },
+  chip: { width: 200, height: 100 },
+  bar: { width: 440, height: 84 },
+  panel: { width: 460, height: 560 },
 };
 
 function setOverlaySize(size) {

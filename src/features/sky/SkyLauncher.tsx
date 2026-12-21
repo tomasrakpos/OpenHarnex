@@ -1,49 +1,28 @@
-// In-app entry point for SkyHarnex. Renders nothing on the web (the
-// desktop bridge is absent there) and nothing while disabled, so the
-// existing OpenHarnex UI is byte-for-byte unchanged for web users.
-// In preview builds (VITE_SKY_PREVIEW=1) the mock bridge toggles the
-// overlay inline so the UI can be reviewed in a browser.
+// In-app entry point for SkyHarnex. There is deliberately NO floating
+// button: the only entry point is the rotating 3D OpenHarnex logo itself
+// (top-center), which blooms into the SkyHarnex bar when clicked.
+//
+// - Preview builds (VITE_SKY_PREVIEW=1, browser review): the overlay —
+//   logo chip first — renders inline so the UI can be reviewed.
+// - Real desktop: the logo lives in the frameless overlay window (shown
+//   via the tray shortcut or the Settings enable toggle); the main window
+//   renders nothing, so the existing OpenHarnex UI is unchanged.
+// - Web (no bridge): nothing renders.
 import * as React from "react";
-import { ScanEye } from "lucide-react";
-import { useT } from "@/lib/i18n";
-import { SKY_PREVIEW_OVERLAY_EVENT, isSkyDesktop, skyDesktop } from "./desktopBridge";
+import { isSkyDesktop, isSkyPreview } from "./desktopBridge";
 import { useSkyStore } from "./store";
 import { SkyOverlay } from "./SkyOverlay";
 import "./sky.css";
 
 export function SkyLauncher() {
-  const t = useT();
-  const enabled = useSkyStore((s) => s.settings.enabled);
   const load = useSkyStore((s) => s.load);
-  const [previewOverlay, setPreviewOverlay] = React.useState(false);
 
   React.useEffect(() => {
     if (isSkyDesktop()) void load();
   }, [load]);
 
-  React.useEffect(() => {
-    const onPreview = (event: Event) => {
-      setPreviewOverlay(Boolean((event as CustomEvent).detail));
-    };
-    window.addEventListener(SKY_PREVIEW_OVERLAY_EVENT, onPreview);
-    return () => window.removeEventListener(SKY_PREVIEW_OVERLAY_EVENT, onPreview);
-  }, []);
-
-  if (!isSkyDesktop() || !enabled) return null;
-  return (
-    <>
-      <button
-        type="button"
-        className="sky-bar-btn"
-        style={{ position: "fixed", insetInlineEnd: 16, bottom: 16, zIndex: 40, boxShadow: "0 10px 30px rgba(0,0,0,.35)" }}
-        onClick={() => void skyDesktop()?.setOverlayVisible(true)}
-        aria-label={t("sky.title")}
-        title={t("sky.title")}
-      >
-        <ScanEye size={17} />
-      </button>
-      {/* The overlay positions itself (fixed, top-center) — see SkyOverlay. */}
-      {previewOverlay ? <SkyOverlay standalone={false} /> : null}
-    </>
-  );
+  // Preview is a review build: always show the logo chip (the enable flag
+  // defaults off and has no toggle in this surface).
+  if (isSkyPreview()) return <SkyOverlay standalone={false} />;
+  return null;
 }

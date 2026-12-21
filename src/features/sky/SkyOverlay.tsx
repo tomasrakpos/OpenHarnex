@@ -96,8 +96,12 @@ type Phase = "closed" | "opening" | "open" | "closing";
 const INSTANT = { duration: 0 } as const;
 const blurPx = (px: number) => (px < 0.05 ? "none" : `blur(${px.toFixed(2)}px)`);
 const BOX_RADIUS = 26;
-const BAR_WIDTH = 560;
-const PANEL_WIDTH = 440;
+/** Slim bar, only a little larger than the credits pill/menu. */
+const BAR_WIDTH = 360;
+const PANEL_WIDTH = 400;
+
+/** DockGeo plus the stage width used to centre the shape while morphing. */
+type SkyGeo = DockGeo & { stageW: number };
 
 /**
  * One chip↔box dock morph (Studio's BottomDock pattern, top-anchored): the
@@ -295,9 +299,11 @@ interface QuickModel {
   pricing?: { prompt: number; completion: number };
 }
 
+// Exactly the chat composer's liquid-glass material (PromptComposer stage:
+// clear material, refraction 32, bezel 32) — same as the credits menu.
 const GLASS_PROPS = {
-  refraction: 22,
-  bezel: 12,
+  refraction: 32,
+  bezel: 32,
   blur: 2,
   saturation: 1.4,
   brightness: 1.05,
@@ -908,7 +914,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 pointerEvents: panelMorph.mounted ? "none" : "auto",
               }}
             >
-              <div ref={barBoxRef} className="sky-box" data-mode={barMorph.settled ? "rest" : "morph"} data-sky-bar="">
+              <div ref={barBoxRef} className="sky-box sky-bar-box" data-mode={barMorph.settled ? "rest" : "morph"} data-sky-bar="">
                 <div className="sky-clip">
                   <div ref={barSurfaceRef} className="sky-surface" aria-hidden="true">
                     <LiquidGlass

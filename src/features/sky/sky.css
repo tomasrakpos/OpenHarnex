@@ -112,7 +112,7 @@
 
 .sky-stage {
   position: relative;
-  width: min(560px, 100%);
+  width: min(400px, 100%);
   pointer-events: none;
 }
 
@@ -139,8 +139,8 @@
 }
 .sky-logo-wrap {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 56px;
+  height: 56px;
   pointer-events: auto;
 }
 .sky-logo-btn {
@@ -229,7 +229,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 6px 10px;
   color: var(--foreground);
   font-size: 12.5px;
   will-change: transform, opacity;
@@ -241,19 +241,19 @@
 .sky-boxrow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
+  gap: 8px;
+  min-height: 36px;
 }
 .sky-divider {
   width: 1px;
-  height: 22px;
+  height: 18px;
   flex: none;
   background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 .sky-wave-wrap {
   flex: 1;
-  min-width: 120px;
-  height: 26px;
+  min-width: 90px;
+  height: 22px;
   display: flex;
   align-items: center;
 }
@@ -299,8 +299,12 @@
 }
 
 /* Quick-settings panel (the ⋯ menu) — same glass, morphs from the bar. */
+.sky-bar-box {
+  width: min(360px, 100%);
+  margin-inline: auto;
+}
 .sky-panel-box {
-  width: min(440px, 100%);
+  width: min(400px, 100%);
   margin-inline: auto;
   z-index: 4;
 }
