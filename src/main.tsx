@@ -18,7 +18,7 @@ if (!container) throw new Error("Root container is missing");
  */
 const isAdminRoute = /^\/admin(\/|$)/.test(window.location.pathname);
 
-/** SkyHarness overlay window (Electron): a standalone floating bar, not the chat shell. */
+/** SkyHarnex overlay window (Electron): a standalone floating bar, not the chat shell. */
 const isSkyOverlayRoute = window.location.hash === "#sky-overlay";
 
 async function render(): Promise<void> {

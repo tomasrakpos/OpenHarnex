@@ -1,4 +1,4 @@
-# SkyHarness security model
+# SkyHarnex security model
 
 ## Principles
 
@@ -59,6 +59,15 @@ preload exposes only the `skyDesktop` bridge; navigation locked to the
 `app://` protocol; external URLs go to the OS browser; single-instance;
 MCP binds `127.0.0.1` only with a ≥32-char bearer token and is off by
 default. No auto-update in v1.
+
+Desktop Google sign-in runs in a dedicated child window (no preload,
+sandboxed). Supabase is asked for `redirectTo: openharnex://auth/callback`
+with `skipBrowserRedirect`, so the main window never navigates away; the
+callback URL is forwarded once to the renderer, which completes the PKCE
+exchange with the existing vault-backed session handling. Main never
+stores tokens. The Supabase dashboard must list
+`openharnex://auth/callback` under Authentication → URL Configuration →
+Redirect URLs (one-time, owner-side step).
 
 ## Signing — honest status
 

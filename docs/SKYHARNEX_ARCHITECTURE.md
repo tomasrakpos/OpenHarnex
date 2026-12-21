@@ -1,4 +1,4 @@
-# SkyHarness architecture
+# SkyHarnex architecture
 
 ```
 ┌──────────────────────── Electron main (desktop/main.js) ────────────────────────┐
@@ -81,5 +81,5 @@ documented deviation, see MAPPING.
 
 Electron + electron-builder NSIS (per-user, Start Menu/Desktop shortcuts,
 uninstaller, Add/Remove entry) and portable. Branding is centralized in
-`src/features/sky/brand.ts` (`SkyHarness-Setup-<version>.exe` stems).
+`src/features/sky/brand.ts` (`SkyHarnex-Setup-<version>.exe` stems).
 No auto-update in v1.

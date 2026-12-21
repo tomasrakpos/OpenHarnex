@@ -1,4 +1,4 @@
-// SkyHarness speech-to-text — independent from OpenHarnex's chat voice
+// SkyHarnex speech-to-text — independent from OpenHarnex's chat voice
 // input (which is untouched). Three backends:
 // - "web":   Web Speech API (Chromium in Electron supports it where a
 //            speech service is reachable; fails with a clear message).

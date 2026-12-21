@@ -1,4 +1,4 @@
-// SkyHarness unit tests: action schema, safety gate, kill switch,
+// SkyHarnex unit tests: action schema, safety gate, kill switch,
 // change gate, model resolution, and the guide-mode agent loop with a
 // mocked provider + fake desktop bridge. No real keys, no network.
 import { beforeEach, describe, expect, it, vi } from "vitest";

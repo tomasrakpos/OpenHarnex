@@ -1,4 +1,4 @@
-// SkyHarness shared types + validated action schema.
+// SkyHarnex shared types + validated action schema.
 // Only schema-validated actions ever execute; free text from the model is
 // never run. Coordinates are normalized 0..1000 (resolution independent).
 import { z } from "zod";

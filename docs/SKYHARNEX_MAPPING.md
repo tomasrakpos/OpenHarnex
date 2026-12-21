@@ -1,12 +1,12 @@
-# SkyHarness mapping — what was learned from Freefall, and what differs
+# SkyHarnex mapping — what was learned from Freefall, and what differs
 
 Reference: [Freefall](https://github.com/walidboulanouar/freefall) (MIT,
 Python brain + Rust clients). Concepts and engineering decisions were
 studied and re-implemented in this codebase's own architecture; no
 Freefall source code is copied. The phase-0 study notes live in
-`docs/SKYHARNESS_ARCHITECTURE_MAPPING.md`.
+`docs/SKYHARNEX_ARCHITECTURE_MAPPING.md`.
 
-| Freefall concept | SkyHarness implementation |
+| Freefall concept | SkyHarnex implementation |
 | --- | --- |
 | Planner loop (stream lines → safety → executor) | Renderer agent loop (`agent.ts`): observe → one schema-validated JSON action → gate → act. JSON instead of a line grammar because OpenHarnex providers return text reliably parseable to JSON, and validation is stronger. |
 | Safety gate tiers (deny → confirm → decider risk → risky-name floor → fast path) | Same ordering in `safety.ts`, plus Windows-specific rules (destructive key combos, newline-typing, blocked apps). English/Farsi (+ ~10 languages) risky-word lists conceptually follow Freefall's multilingual approach, rewritten here. |
@@ -35,5 +35,5 @@ Freefall source code is copied. The phase-0 study notes live in
 6. **No auto-update** — deliberate attack-surface reduction for v1.
 
 Attribution: Freefall is MIT-licensed (Copyright the Freefall authors).
-SkyHarness re-implements the concepts above in original TypeScript/C#
+SkyHarnex re-implements the concepts above in original TypeScript/C#
 code; any future direct code reuse must carry the MIT notice.

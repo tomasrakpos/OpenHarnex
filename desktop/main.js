@@ -1,7 +1,7 @@
 // OpenHarnex desktop shell (Electron).
 // Loads the existing Vite build (`dist/`) unchanged over a secure
 // `app://` protocol. No UI is forked or rewritten; the same React app runs
-// in a sandboxed, context-isolated window. SkyHarness adds only:
+// in a sandboxed, context-isolated window. SkyHarnex adds only:
 // - this main process, the preload bridge, the floating overlay window,
 // - the native helper client (C#), the optional loopback MCP server.
 // No auto-update in v1 (attack surface kept minimal, deliberate).
@@ -109,6 +109,12 @@ function createMainWindow() {
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("app://")) return { action: "deny" };
+    // OAuth popups (Supabase authorize / Google accounts) belong in the
+    // dedicated auth window so the redirect callback can come back here.
+    if (isOAuthUrl(url)) {
+      openOAuthWindow(url);
+      return { action: "deny" };
+    }
     void shell.openExternal(url).catch(() => undefined);
     return { action: "deny" };
   });
@@ -145,7 +151,7 @@ function createOverlayWindow() {
       // it to type. It becomes focusable only through that click.
       focusable: true,
       show: false,
-      title: "SkyHarness",
+      title: "SkyHarnex",
     }),
   );
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
@@ -187,7 +193,7 @@ function createTray() {
       },
     },
     {
-      label: "Toggle SkyHarness bar",
+      label: "Toggle SkyHarnex bar",
       click: () => {
         const win = createOverlayWindow();
         if (win.isVisible()) win.hide();
@@ -202,7 +208,7 @@ function createTray() {
       },
     },
   ]);
-  tray.setToolTip("OpenHarnex · SkyHarness");
+  tray.setToolTip("OpenHarnex · SkyHarnex");
   tray.setContextMenu(menu);
   tray.on("click", () => {
     if (mainWindow?.isVisible()) mainWindow.hide();
@@ -247,6 +253,78 @@ function registerIpc() {
     }
   });
   ipcMain.handle("sky:set-overlay-visible", (_event, visible) => setOverlayVisible(Boolean(visible)));
+  ipcMain.handle("sky:open-oauth", (_event, url) => {
+    if (typeof url === "string" && /^https?:\/\//.test(url)) openOAuthWindow(url);
+  });
+}
+
+/**
+ * Desktop OAuth (Google via Supabase). The renderer calls
+ * signInWithOAuth({ redirectTo: "openharnex://auth/callback",
+ * skipBrowserRedirect: true }) and opens the returned URL here, in a
+ * child window sharing the default session. When Google/Supabase redirect
+ * back to our callback URL we forward the full URL to the renderer (which
+ * exchanges the PKCE code / sets the session) and close the auth window.
+ * Main never parses or stores tokens beyond forwarding the callback URL
+ * once to the app's own window.
+ */
+let authWindow = null;
+
+const OAUTH_CALLBACK_PREFIXES = ["openharnex://", "app://app/auth/callback"];
+
+function isOAuthUrl(url) {
+  return (
+    typeof url === "string" &&
+    (url.includes("/auth/v1/authorize") || url.includes("accounts.google.com"))
+  );
+}
+
+function handleAuthNavigation(win, targetUrl) {
+  if (!targetUrl) return false;
+  if (!OAUTH_CALLBACK_PREFIXES.some((p) => targetUrl.startsWith(p))) return false;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("sky:oauth-callback", targetUrl);
+  }
+  try {
+    win.close();
+  } catch {
+    /* already closing */
+  }
+  return true;
+}
+
+function openOAuthWindow(url) {
+  if (authWindow && !authWindow.isDestroyed()) {
+    authWindow.focus();
+    return;
+  }
+  authWindow = new BrowserWindow({
+    width: 540,
+    height: 660,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    title: "Sign in — OpenHarnex",
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  const win = authWindow;
+  win.webContents.on("will-navigate", (event, targetUrl) => {
+    if (handleAuthNavigation(win, targetUrl)) event.preventDefault();
+  });
+  win.webContents.on("will-redirect", (event, targetUrl) => {
+    if (handleAuthNavigation(win, targetUrl)) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (targetUrl && /^https?:\/\//.test(targetUrl)) void win.loadURL(targetUrl);
+    return { action: "deny" };
+  });
+  win.on("closed", () => {
+    if (authWindow === win) authWindow = null;
+  });
+  void win.loadURL(url);
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -291,6 +369,11 @@ if (!gotLock) {
     quitting = true;
     try {
       mcpServer?.close();
+    } catch {
+      /* noop */
+    }
+    try {
+      if (authWindow && !authWindow.isDestroyed()) authWindow.close();
     } catch {
       /* noop */
     }

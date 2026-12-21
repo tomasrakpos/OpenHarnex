@@ -1,4 +1,4 @@
-// SkyHarness native-helper client.
+// SkyHarnex native-helper client.
 // Spawns SkyHelper.exe (C#) and speaks newline-delimited JSON on
 // stdin/stdout. Requests are correlated by id; unsolicited lines
 // ({event:"killSwitch"}) are routed to onEvent subscribers.

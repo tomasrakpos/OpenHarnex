@@ -411,7 +411,7 @@ export function SettingsDialog() {
                 {isSkyDesktop() ? (
                   <TabsTrigger value="sky" className="flex-1 sm:flex-none">
                     <ScanEye />
-                    <span>SkyHarness</span>
+                    <span>SkyHarnex</span>
                   </TabsTrigger>
                 ) : null}
               </TabsList>

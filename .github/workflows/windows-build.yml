@@ -1,8 +1,8 @@
-name: Windows desktop build (SkyHarness)
+name: Windows desktop build (SkyHarnex)
 
 # Builds the OpenHarnex web app, the C# SkyHelper, and the Electron NSIS +
 # portable installers on a real Windows runner. Runs on pushes to the
-# SkyHarness branch and on version tags (tags also publish a Release).
+# SkyHarnex branch and on version tags (tags also publish a Release).
 on:
   push:
     branches: [arena/25b7c361-openharnex, main]
@@ -36,14 +36,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Unit tests (SkyHarness, gating)
-        run: npx vitest run tests/skyHarness.test.ts tests/i18nKeysExist.test.ts
+      - name: Unit tests (SkyHarnex, gating)
+        run: npx vitest run tests/skyHarnex.test.ts tests/i18nKeysExist.test.ts
 
       # Full suite is authoritative on Linux (`npm run verify`); a few
       # pre-existing tests are Windows-runner sensitive (CRLF/float/CSS
       # text assertions in migration0016, dynamicBilling, aiLook) and fail
       # only on windows-latest. Non-blocking here so installer artifacts
-      # are still produced; tracked in docs/SKYHARNESS_TESTING.md.
+      # are still produced; tracked in docs/SKYHARNEX_TESTING.md.
       - name: Unit tests (full suite, non-blocking on Windows)
         continue-on-error: true
         run: npm test
@@ -91,7 +91,7 @@ jobs:
         env:
           # Optional commercial signing: set these repo secrets to sign the
           # shipped executables. Without them the installers are unsigned
-          # (SmartScreen will warn) — see docs/SKYHARNESS_SECURITY.md.
+          # (SmartScreen will warn) — see docs/SKYHARNEX_SECURITY.md.
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
 
@@ -114,7 +114,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SkyHarness-Windows-${{ github.run_number }}-${{ github.sha }}
+          name: SkyHarnex-Windows-${{ github.run_number }}-${{ github.sha }}
           path: |
             desktop/release/*.exe
             desktop/release/SHA256SUMS.txt

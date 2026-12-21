@@ -1,4 +1,4 @@
-# SkyHarness testing — actual results
+# SkyHarnex testing — actual results
 
 Environment: Linux sandbox, Node v22.22.3, npm 10.9.8. Windows/Electron/
 helper binaries are built on GitHub `windows-latest` (no Windows here),
@@ -17,7 +17,7 @@ so E2E-on-Windows items are listed as CI/manual steps, not faked.
 (`npm run verify` = the four above in sequence; each was run individually
 to green. SQL tests need PostgreSQL and were not run.)
 
-## New SkyHarness unit tests — `tests/skyHarness.test.ts` (19 tests, ✅)
+## New SkyHarnex unit tests — `tests/skyHarnex.test.ts` (19 tests, ✅)
 
 - Action schema: valid JSON extraction from prose; out-of-range coords,
   unknown kinds, empty type text rejected; clipboard contents not leaked
@@ -39,8 +39,8 @@ to green. SQL tests need PostgreSQL and were not run.)
 
 - `node --check` on `main.js`/`preload.js`/`helperClient.js`/`mcpServer.js`: ✅
 - `desktop/package.json` JSON + electron-builder config reviewed; NSIS
-  artifact name pinned to `SkyHarness-Setup-<version>.exe`, portable to
-  `SkyHarness-Portable-<version>.exe`, per-user NSIS.
+  artifact name pinned to `SkyHarnex-Setup-<version>.exe`, portable to
+  `SkyHarnex-Portable-<version>.exe`, per-user NSIS.
 - Electron binary download is blocked in this sandbox (TLS to the
   release host), so the installer build itself is exercised by CI on
   `windows-latest`. The C# helper likewise compiles in CI
@@ -49,11 +49,11 @@ to green. SQL tests need PostgreSQL and were not run.)
 ## Windows CI note (first run, run 50822366010)
 
 The first `windows-latest` run failed at the full unit-test step with
-four *pre-existing, platform-sensitive* test failures (none in SkyHarness
+four *pre-existing, platform-sensitive* test failures (none in SkyHarnex
 files; all green on Linux): `aiLook.test.ts` (CSS text assertion),
 `dynamicBilling.test.ts` (float closeness), `migration0016.test.ts`
 (migration text), plus one statement-count assertion. The workflow now
-gates hard on `tests/skyHarness.test.ts` + `tests/i18nKeysExist.test.ts`
+gates hard on `tests/skyHarnex.test.ts` + `tests/i18nKeysExist.test.ts`
 and runs the full suite non-blocking on Windows so installers are still
 produced; the Linux `npm run verify` remains the authoritative full gate.
 
@@ -61,8 +61,8 @@ produced; the Linux `npm run verify` remains the authoritative full gate.
 
 Final verified run: **50825904858 — success** (after fixing the UIA
 compile reference, four C# errors, the smoke-test script, and the
-artifact name). Artifact `SkyHarness-Windows-6-<sha>` (278 MB) contains
-`SkyHarness-Setup-1.0.0.exe`, `SkyHarness-Portable-1.0.0.exe` and
+artifact name). Artifact `SkyHarnex-Windows-6-<sha>` (278 MB) contains
+`SkyHarnex-Setup-1.0.0.exe`, `SkyHarnex-Portable-1.0.0.exe` and
 `SHA256SUMS.txt`, downloadable from the run's Artifacts section for 30 days.
 
 On push/tag: Node 22 → `npm ci` → typecheck → unit tests → web build →
@@ -75,7 +75,7 @@ test script (see SECURITY doc).
 
 1. Install NSIS build (per-user, no admin); confirm Start Menu/Desktop
    shortcuts and Add/Remove entry; launch → pixel-identical OpenHarnex UI.
-2. Settings → SkyHarness visible; enable → floating bar appears, does not
+2. Settings → SkyHarnex visible; enable → floating bar appears, does not
    steal focus, absent from a screenshot taken by another tool.
 3. Guide mode: "Open Notepad and type hello" → bar shows the plan, no
    window actually opens/types; steps recorded as `would`.

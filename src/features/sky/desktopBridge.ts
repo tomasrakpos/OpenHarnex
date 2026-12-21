@@ -1,6 +1,11 @@
 // Typed bridge to the Electron preload (`window.skyDesktop`).
-// On the web there is no bridge: SkyHarness stays hidden/disabled and the
+// On the web there is no bridge: SkyHarnex stays hidden/disabled and the
 // agent refuses to run instead of pretending to control the screen.
+//
+// Preview builds (`VITE_SKY_PREVIEW=1`, dev/preview only) substitute a
+// mock bridge so the SkyHarnex UI can be reviewed in a plain browser.
+// The mock never controls anything: captures return null, execution is a
+// no-op, and the overlay is rendered inline by SkyLauncher.
 import type { SkyAction, SkyFrame, SkyWindowInfo } from "./types";
 
 export interface SkyDesktopBridge {
@@ -15,6 +20,14 @@ export interface SkyDesktopBridge {
   setOverlayVisible(visible: boolean): Promise<void>;
   /** Subscribe to the global Esc×2 kill switch fired by the native helper. */
   onKillSwitch(cb: () => void): () => void;
+  /**
+   * Open an OAuth authorization URL in a dedicated child window (desktop
+   * Google sign-in). The result URL (`openharnex://auth/callback?…`) is
+   * delivered to onOAuthCallback subscribers; no token is handled by Main.
+   */
+  openOAuth(url: string): Promise<void>;
+  /** Subscribe to OAuth callback URLs from the desktop auth window. */
+  onOAuthCallback(cb: (url: string) => void): () => void;
 }
 
 declare global {
@@ -23,9 +36,41 @@ declare global {
   }
 }
 
+const PREVIEW_OVERLAY_EVENT = "sky:preview-overlay";
+
+function createPreviewBridge(): SkyDesktopBridge {
+  return {
+    isDesktop: true,
+    capture: async () => null,
+    listWindows: async () => [],
+    execute: async () => ({ ok: true }),
+    pingHelper: async () => ({ ok: true, version: "preview" }),
+    setOverlayVisible: async (visible) => {
+      window.dispatchEvent(new CustomEvent(PREVIEW_OVERLAY_EVENT, { detail: visible }));
+    },
+    onKillSwitch: () => () => undefined,
+    openOAuth: async () => undefined,
+    onOAuthCallback: () => () => undefined,
+  };
+}
+
+/** True in preview builds that substitute the mock bridge (web review). */
+export function isSkyPreview(): boolean {
+  return (
+    typeof import.meta !== "undefined" &&
+    import.meta.env?.VITE_SKY_PREVIEW === "1" &&
+    typeof window !== "undefined" &&
+    !window.skyDesktop
+  );
+}
+
+export const SKY_PREVIEW_OVERLAY_EVENT = PREVIEW_OVERLAY_EVENT;
+
 export function skyDesktop(): SkyDesktopBridge | null {
   if (typeof window === "undefined") return null;
-  return window.skyDesktop ?? null;
+  if (window.skyDesktop) return window.skyDesktop;
+  if (isSkyPreview()) return createPreviewBridge();
+  return null;
 }
 
 export function isSkyDesktop(): boolean {

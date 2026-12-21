@@ -1,4 +1,4 @@
-// SkyHarness preload: a minimal, typed bridge. No raw Node, no fs, no
+// SkyHarnex preload: a minimal, typed bridge. No raw Node, no fs, no
 // ipcRenderer exposure — only the exact calls the renderer agent needs.
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -7,6 +7,17 @@ ipcRenderer.on("sky:kill-switch", () => {
   for (const cb of killListeners) {
     try {
       cb();
+    } catch {
+      /* listener errors must not break the bridge */
+    }
+  }
+});
+
+const oauthListeners = new Set();
+ipcRenderer.on("sky:oauth-callback", (_event, url) => {
+  for (const cb of oauthListeners) {
+    try {
+      cb(url);
     } catch {
       /* listener errors must not break the bridge */
     }
@@ -23,5 +34,10 @@ contextBridge.exposeInMainWorld("skyDesktop", {
   onKillSwitch: (cb) => {
     killListeners.add(cb);
     return () => killListeners.delete(cb);
+  },
+  openOAuth: (url) => ipcRenderer.invoke("sky:open-oauth", url),
+  onOAuthCallback: (cb) => {
+    oauthListeners.add(cb);
+    return () => oauthListeners.delete(cb);
   },
 });

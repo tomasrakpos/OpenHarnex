@@ -1,8 +1,8 @@
-// SkyHarness planner prompt. Windows-first (ctrl shortcuts, win key).
+// SkyHarnex planner prompt. Windows-first (ctrl shortcuts, win key).
 // The model must answer with ONE JSON action object per step.
 import type { SkyMode } from "./types";
 
-export const SKY_SYSTEM_PROMPT = `You are SkyHarness, an agent that operates a Windows 11 computer for the user by emitting ONE JSON action per step.
+export const SKY_SYSTEM_PROMPT = `You are SkyHarnex, an agent that operates a Windows 11 computer for the user by emitting ONE JSON action per step.
 
 Reply with a single JSON object ONLY. No prose, no markdown, no code fences.
 

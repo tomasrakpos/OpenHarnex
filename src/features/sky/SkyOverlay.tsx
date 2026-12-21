@@ -1,4 +1,4 @@
-// SkyHarness floating overlay bar. Rendered in its own frameless,
+// SkyHarnex floating overlay bar. Rendered in its own frameless,
 // always-on-top Electron window (hash route `#sky-overlay`) so it never
 // steals focus from the target app and can be excluded from captures.
 // The same component also powers the in-app launcher when needed.

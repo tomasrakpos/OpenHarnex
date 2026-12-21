@@ -1,4 +1,4 @@
-// SkyHarness settings panel — additive tab inside the existing Settings
+// SkyHarnex settings panel — additive tab inside the existing Settings
 // dialog. Uses the existing base components/classes; new styles live in
 // sky.css with the `sky-` prefix only.
 import * as React from "react";
