@@ -94,27 +94,29 @@ private. Deliverables are workflow artifacts only.
 | 51058456694 | 4e4691f | ✅ success — v1.0.0-sky.4, first SkyHarnex-named build | `SkyHarnex-Windows-15-4e4691fa…` (278,118,170 B) |
 | 51066245425 | 6c3698d | ✅ success — v1.0.0-sky.5, sky UI fixes | `SkyHarnex-Windows-16-6c3698de…` (278,118,465 B) |
 | 51071950279 | bb3ad2d | ✅ success — v1.0.0-sky.6, site glass material + compact box | `SkyHarnex-Windows-17-bb3ad2df…` (278,118,045 B) |
-| 51160640935 | 47abc93 | ✅ success — **v1.0.0-sky.7, current build (soft glow feather, click-through, no close-flash)** | `SkyHarnex-Windows-18-47abc939…` (278,119,984 B) |
+| 51160640935 | 47abc93 | ✅ success — v1.0.0-sky.7 (soft glow feather, click-through, no close-flash) | `SkyHarnex-Windows-18-47abc939…` (278,119,984 B) |
+| 51169110381 | c3f92e3 | ✅ success — **v1.0.0-sky.8, current build (built-in whisper voice typing, resilient streaming agent, size-jump fix)** | `SkyHarnex-Windows-19-c3f92e3d…` (285,450,952 B) |
 
 Artifact names of the pre-rename rounds used the product's temporary
 name of that time; run pages remain the source of truth for those.
 
-**SHA-256 of the delivered installers** (current round v1.0.0-sky.7,
+**SHA-256 of the delivered installers** (current round v1.0.0-sky.8,
 recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-923167d3140773b23251e9d6bf1c671ee7432c09e3b1ff3cf65abe0dc4a55313  SkyHarnex-Setup-1.0.0-sky.7.exe
-3d1077555b74c232c1a5eeae484d1ae4b0729215b6a6ebc22e7b550b26d24d50  SkyHarnex-Portable-1.0.0-sky.7.exe
+24f23466696c595fb2cb64bc1fd38be508d70ee0772aa340607af5adc153df89  SkyHarnex-Setup-1.0.0-sky.8.exe
+695dddf5e89006a726623a94625639938a15caea5cca3a9233a4dc2339f3d09b  SkyHarnex-Portable-1.0.0-sky.8.exe
 ```
 
-**Restore point (owner request):** the sky.6 deliverable is preserved at
-commit `679a8a1` on this branch — history is never rewritten, so returning
-to it is a plain `git revert`/checkout of that commit whenever wanted.
+**Restore point (owner request):** the sky.7 deliverable is preserved at
+commit `294c731` on this branch (code `47abc93` + its docs commit) —
+history is never rewritten, so returning to it is a plain
+`git revert`/checkout of that commit whenever wanted.
 
-Previous rounds (hashes recovered the same way): run 51071950279
-(sky.6) — Setup `093d4ea4b8b4bf2b591bbd7474077e0b1e5f88b7218f7ac7b97f4dea0fdfde76`,
-Portable `4c2887a99ac19519ae56f4fa50774c8c101da948c2c75a3e7b7d2e281877e656`;
+Previous rounds (hashes recovered the same way): run 51160640935
+(sky.7) — Setup `923167d3140773b23251e9d6bf1c671ee7432c09e3b1ff3cf65abe0dc4a55313`,
+Portable `3d1077555b74c232c1a5eeae484d1ae4b0729215b6a6ebc22e7b550b26d24d50`;
 run 51066245425
 (sky.5) — Setup `2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200`,
 Portable `ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5`;
