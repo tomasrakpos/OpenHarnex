@@ -52,6 +52,13 @@ jobs:
 
       - name: Build web app (dist/)
         run: npm run build
+        env:
+          # Public client configuration (safe in the bundle by design — the
+          # anon/publishable key ships in every web client; RLS protects data).
+          # NEVER put a service_role / secret key here. If you prefer GitHub
+          # secrets, swap these for ${{ secrets.VITE_SUPABASE_* }} values.
+          VITE_SUPABASE_URL: https://ilejvqhezejsdftplpxr.supabase.co
+          VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlsZWp2cWhlemVqc2RmdHBscHhyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNzA0NDgsImV4cCI6MjExMDY0NjQ0OH0.37InzkZc8-ir-FoClBYBO7_Hx-CTmzGS9PsgKElbgiM
 
       - name: Build native helper (SkyHelper.exe)
         shell: pwsh
