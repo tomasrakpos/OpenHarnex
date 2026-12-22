@@ -3,9 +3,10 @@ name: Windows desktop build (SkyHarnex)
 # Builds the OpenHarnex web app, the C# SkyHelper, and the Electron NSIS +
 # portable installers on a real Windows runner. Runs on pushes to the
 # SkyHarnex branch (and main) and on manual dispatch. Deliberately NO tag
-# trigger and NO Release publishing: the repository is public and this
-# project stays private — installers are delivered as workflow artifacts
-# only (see docs/SKYHARNEX_TESTING.md).
+# trigger. As of sky.8 (owner decision) the installers are ALSO published
+# as a GitHub Release so one click downloads the .exe directly (no zip) —
+# the repository is public, so that release is public too, like v1.0.0/
+# v1.0.1 before it. Workflow artifacts remain as the build record.
 on:
   push:
     branches: [arena/d1ea3966-openharnex, main]
@@ -138,3 +139,51 @@ jobs:
             desktop/release/*.exe
             desktop/release/SHA256SUMS.txt
           retention-days: 30
+
+  # Owner decision (sky.8): publish the installers as a GitHub Release so a
+  # single click downloads the .exe directly instead of an artifact zip.
+  # Re-runs of the same version clobber the assets instead of failing.
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: SkyHarnex-Windows-${{ github.run_number }}-${{ github.sha }}
+          path: dist-release
+
+      - name: Publish GitHub Release (direct .exe download)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          setup=$(ls dist-release/SkyHarnex-Setup-*.exe | head -1)
+          version=$(basename "$setup" | sed -E 's/SkyHarnex-Setup-(.*)\.exe/\1/')
+          tag="v$version"
+          echo "version=$version tag=$tag"
+          ls -la dist-release
+          notes="SkyHarnex $version — direct downloads (also inside the workflow artifact).
+
+          | File | SHA-256 |
+          | --- | --- |
+          $(awk '{printf "| %s | %s |\n", $2, $1}' dist-release/SHA256SUMS.txt)
+
+          - Unzip is not needed: click a file above to download the .exe directly.
+          - The installers are code-signed with an internal test certificate (no commercial cert yet), so Windows SmartScreen may warn — choose **More info → Run anyway**.
+          - Verify downloads with \`SHA256SUMS.txt\` (same content as the run annotations)."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist-release/* --clobber
+            gh release edit "$tag" --title "SkyHarnex $version" --notes "$notes" --latest
+          else
+            gh release create "$tag" dist-release/* \
+              --target "$GITHUB_SHA" \
+              --title "SkyHarnex $version" \
+              --notes "$notes" \
+              --latest
+          fi
+          gh release view "$tag" --json url,assets --jq '{url, assets: [.assets[].name]}'
