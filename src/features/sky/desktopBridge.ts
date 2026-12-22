@@ -30,6 +30,12 @@ export interface SkyDesktopBridge {
    * renderer proceeds without it when absent.
    */
   setOverlaySize?(size: "chip" | "bar" | "panel"): Promise<void>;
+  /**
+   * Let mouse clicks pass THROUGH the overlay window to the app beneath
+   * (navbar, credits menu) while still forwarding hover so the renderer can
+   * re-enable capture over the icon/box. Optional; no-op when absent.
+   */
+  setOverlayClickThrough?(enabled: boolean): Promise<void>;
   /** Subscribe to the global Esc×2 kill switch fired by the native helper. */
   onKillSwitch(cb: () => void): () => void;
   /**
@@ -62,6 +68,7 @@ function createPreviewBridge(): SkyDesktopBridge {
       window.dispatchEvent(new CustomEvent(PREVIEW_OVERLAY_EVENT, { detail: visible }));
     },
     setOverlaySize: async () => undefined,
+    setOverlayClickThrough: async () => undefined,
     onKillSwitch: () => () => undefined,
     openOAuth: async () => undefined,
     onOAuthCallback: () => () => undefined,

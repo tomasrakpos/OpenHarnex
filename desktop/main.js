@@ -140,8 +140,8 @@ function createOverlayWindow() {
     windowOptions({
       // Starts at the closed-logo size; the renderer resizes it per state
       // (chip / bar / panel) via sky:set-overlay-size.
-      width: 104,
-      height: 92,
+      width: 96,
+      height: 86,
       frame: false,
       transparent: true,
       resizable: false,
@@ -187,9 +187,9 @@ function setOverlayVisible(visible) {
  * panel). The window hugs its content so the transparent frame never blocks
  * more of the desktop than the visible UI. */
 const OVERLAY_SIZES = {
-  chip: { width: 104, height: 92 },
-  bar: { width: 320, height: 76 },
-  panel: { width: 356, height: 520 },
+  chip: { width: 96, height: 86 },
+  bar: { width: 300, height: 72 },
+  panel: { width: 338, height: 500 },
 };
 
 function setOverlaySize(size) {
@@ -288,6 +288,16 @@ function registerIpc() {
     }
   });
   ipcMain.handle("sky:set-overlay-visible", (_event, visible) => setOverlayVisible(Boolean(visible)));
+  // Click-through: transparent areas of the overlay window pass clicks to
+  // the app beneath (navbar / credits menu); hover is forwarded so the
+  // renderer can re-enable capture over the icon and the boxes.
+  ipcMain.handle("sky:set-overlay-clickthrough", (_event, enabled) => {
+    const win = overlayWindow;
+    if (!win || win.isDestroyed()) return false;
+    if (enabled) win.setIgnoreMouseEvents(true, { forward: true });
+    else win.setIgnoreMouseEvents(false);
+    return true;
+  });
   ipcMain.handle("sky:open-oauth", (_event, url) => {
     if (typeof url === "string" && /^https?:\/\//.test(url)) openOAuthWindow(url);
   });

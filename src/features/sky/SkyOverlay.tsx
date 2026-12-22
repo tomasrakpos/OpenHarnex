@@ -61,7 +61,7 @@ import { resolveTier, suggestedMeta } from "@/lib/registry";
 import { describeAction, type SkyAction } from "./types";
 import { useSkyStore } from "./store";
 import { SttError, startBlobStt, startWebStt, sttDestination, type SttSession } from "./stt";
-import { isSkyDesktop, skyDesktop } from "./desktopBridge";
+import { isSkyPreview, skyDesktop } from "./desktopBridge";
 import { prettyModelName, useProvidersStore, type ProviderDraft } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -97,11 +97,11 @@ const INSTANT = { duration: 0 } as const;
 const blurPx = (px: number) => (px < 0.05 ? "none" : `blur(${px.toFixed(2)}px)`);
 const BOX_RADIUS = 22;
 /** Slim bar, only a little larger than the credits pill/menu. */
-const BAR_WIDTH = 270;
-const PANEL_WIDTH = 300;
+const BAR_WIDTH = 250;
+const PANEL_WIDTH = 282;
 /** The icon's glow field: the 3D canvas renders this big so the bloom can
  *  spread past the 56px icon (see `.sky-logo-glow`). */
-const GLOW_FIELD = 180;
+const GLOW_FIELD = 200;
 const ICON_SIZE = 56;
 
 /** DockGeo plus the stage width used to centre the shape while morphing. */
@@ -171,7 +171,14 @@ function useDockMorph(cfg: {
       content.style.opacity = f.contentOpacity.toFixed(3);
       content.style.filter = blurPx(f.contentBlur);
       const surface = surfaceRef?.current;
-      if (surface) surface.style.opacity = f.fill.toFixed(3);
+      if (surface) {
+        // While CLOSING, keep the glass fully present until the shape has
+        // nearly collapsed — the raw `fill` curve drops it ~35ms before the
+        // end, which flashes as a glass-less box.
+        const fill =
+          phaseRef.current === "closing" ? Math.max(f.fill, Math.min(1, v / 0.06)) : f.fill;
+        surface.style.opacity = fill.toFixed(3);
+      }
     },
     [boxRef, contentRef, surfaceRef],
   );
@@ -419,6 +426,23 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
   React.useEffect(() => {
     void skyDesktop()?.setOverlaySize?.(panelMorph.mounted ? "panel" : barMorph.mounted ? "bar" : "chip");
   }, [panelMorph.mounted, barMorph.mounted]);
+
+  // Desktop overlay window: transparent areas pass clicks to the app beneath
+  // (navbar / credits menu). Hovering the icon or a box re-enables capture,
+  // so only what is actually visible ever intercepts the mouse.
+  const hoverRef = React.useRef(false);
+  const setHover = React.useCallback((hovering: boolean) => {
+    if (hoverRef.current === hovering) return;
+    hoverRef.current = hovering;
+    void skyDesktop()?.setOverlayClickThrough?.(!hovering);
+  }, []);
+  React.useEffect(() => {
+    void skyDesktop()?.setOverlayClickThrough?.(true);
+    return () => {
+      hoverRef.current = false;
+      void skyDesktop()?.setOverlayClickThrough?.(false);
+    };
+  }, []);
 
   // In the in-app preview the logo blooms into the bar once on mount.
   React.useEffect(() => {
@@ -900,7 +924,13 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
 
   return (
     <>
-      <div className="sky-root" data-sky-overlay role="toolbar" aria-label={t("sky.title")}>
+      <div
+        className="sky-root"
+        data-sky-overlay
+        data-surface={isSkyPreview() ? "web" : "desktop"}
+        role="toolbar"
+        aria-label={t("sky.title")}
+      >
         <div
           ref={stageRef}
           className="sky-stage"
@@ -935,6 +965,8 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 type="button"
                 className="sky-logo-btn"
                 onClick={barMorph.open}
+                onPointerEnter={() => setHover(true)}
+                onPointerLeave={() => setHover(false)}
                 aria-expanded={barMorph.mounted}
                 aria-label={t("sky.title")}
                 title={t("sky.title")}
@@ -944,11 +976,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                     radial mask removes any visible frame edge (wide on the
                     web; on desktop it hugs the icon so the glow dies before
                     the overlay window edge). */}
-                <span
-                  className="sky-logo-glow"
-                  data-surface={isSkyDesktop() ? "desktop" : "web"}
-                  aria-hidden="true"
-                >
+                <span className="sky-logo-glow" aria-hidden="true">
                   <SoftBoundary fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
                     <React.Suspense fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
                       <LazyLogo3D
@@ -988,6 +1016,8 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 data-mode={barMorph.settled ? "rest" : "morph"}
                 data-sky-bar=""
                 style={{ pointerEvents: panelMorph.mounted ? "none" : "auto" }}
+                onPointerEnter={() => setHover(true)}
+                onPointerLeave={() => setHover(false)}
               >
                 <div className="sky-clip">
                   <div ref={barSurfaceRef} className="sky-surface" aria-hidden="true">
@@ -1064,6 +1094,8 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
               data-mode={panelMorph.settled ? "rest" : "morph"}
               role="region"
               aria-label={t("sky.quick.open")}
+              onPointerEnter={() => setHover(true)}
+              onPointerLeave={() => setHover(false)}
             >
               <div className="sky-clip">
                 <div ref={panelSurfaceRef} className="sky-surface" aria-hidden="true">
