@@ -90,9 +90,9 @@ here, along with four P1 correctness gaps and the P2 UI regressions.
 | `npm run build` (web `dist/`) | Linux sandbox | ✅ ~19 s |
 | `node --check` desktop JS | Linux sandbox | ✅ 4 files |
 | Regression tests (kill-switch, change gate, STT, PKCE) | Linux sandbox | ✅ 26 tests |
-| `dotnet publish` SkyHelper.exe | CI `windows-latest` | see run in `SKYHARNESS_TESTING.md` |
-| Helper ping smoke test over JSON lines | CI `windows-latest` | see run in `SKYHARNESS_TESTING.md` |
-| electron-builder NSIS + portable + SHA256SUMS | CI `windows-latest` | see run in `SKYHARNESS_TESTING.md` |
+| `dotnet publish` SkyHelper.exe | CI `windows-latest`, run 51047870678 | ✅ success |
+| Helper ping smoke test over JSON lines | CI `windows-latest`, run 51047870678 | ✅ success (real Windows E2E of the stdio protocol) |
+| electron-builder NSIS + portable + SHA256SUMS | CI `windows-latest`, run 51047870678 | ✅ success — `SkyHarness-Setup/Portable-1.0.0-sky.2.exe` (hashes in `SKYHARNESS_ARTIFACT_INVENTORY.md` §2) |
 | On-Windows runtime (Notepad drive, Esc×2, masking, uninstall) | **not executed here** (no Windows in sandbox) | manual checklist in `SKYHARNESS_TESTING.md` |
 | EXE static analysis (ClamAV/7z/osslsigncode/binwalk) | **not executable here** (tooling + artifact download blocked) | see `SKYHARNESS_ARTIFACT_INVENTORY.md` for the honest status and how to verify |
 

@@ -59,17 +59,23 @@ Notes:
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
 from branch `arena/d1ea3966-openharnex` (remediated tree).
 
-Expected artifact set (workflow artifact `SkyHarness-Windows-<run>-<sha>`,
-30-day retention, downloadable from the Actions run page):
+**Definitive run 51047870678 (commit 59c7596) — success.** Workflow
+artifact `SkyHarness-Windows-13-59c75968cdd35f47c83f1ec2bde40da5d44a2f5e`
+(id 17542671601, 278,117,838 B, 30-day retention, downloadable from the
+Actions run page) contains:
 
-| File | Notes |
+| File | SHA-256 |
 | --- | --- |
-| `SkyHarness-Setup-1.0.0-sky.2.exe` | NSIS per-user installer (Start Menu/Desktop shortcuts, uninstaller, Add/Remove entry), x64 |
-| `SkyHarness-Portable-1.0.0-sky.2.exe` | portable build, x64 |
-| `SHA256SUMS.txt` | sha256 of the two EXEs; also emitted as run annotations |
+| `SkyHarness-Setup-1.0.0-sky.2.exe` | `a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e` |
+| `SkyHarness-Portable-1.0.0-sky.2.exe` | `fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea` |
+| `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
-Run identity, artifact sizes and SHA-256 lines: see the "CI runs" section
-of `SKYHARNESS_TESTING.md` (kept in sync with the actual run).
+Hashes recovered from the run's annotations via the Checks API (blob
+downloads are impossible from the audit sandbox — see Evidence limits);
+cross-check them against `SHA256SUMS.txt` after you download. An earlier
+run (51045960618, commit 288740c) produced
+`SkyHarness-Windows-12-288740c…` (278,117,874 B) from the same source
+before the checksum-annotation step existed.
 
 **No GitHub Release and no tag is created for this build** — the
 repository is public and this project stays private; the workflow has no

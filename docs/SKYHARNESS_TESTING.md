@@ -71,9 +71,10 @@ re-check (checklist item #9).
 Pipeline on push to `arena/d1ea3966-openharnex` (or manual dispatch):
 Node 22 → `npm ci` → typecheck → gate tests
 (`tests/skyHarness.test.ts` + `tests/i18nKeysExist.test.ts`) → full unit
-suite (non-blocking on Windows: a few pre-existing tests are
-Windows-runner sensitive — CRLF/float/CSS text assertions in
-migration0016, dynamicBilling, aiLook — all green on Linux) → web build
+suite (non-blocking on Windows: four pre-existing tests are
+Windows-runner sensitive — CRLF/float/CSS-text/statement-count
+assertions in migration0016, dynamicBilling, aiLook, tokenCredits — all
+green on Linux) → web build
 → `dotnet publish` SkyHelper → helper ping smoke test → electron-builder
 NSIS + portable → SHA256SUMS (written to the log, the run annotations,
 and `SHA256SUMS.txt` in the artifact) → artifact upload
@@ -87,8 +88,24 @@ private. Deliverables are workflow artifacts only.
 
 | Run | Commit | Result | Artifact |
 | --- | --- | --- | --- |
-| (first push) 51045960618 | 288740c | see run page | `SkyHarness-Windows-…` |
-| (final) — filled after the annotated-checksum run | | | `SkyHarness-Setup-1.0.0-sky.2.exe`, `SkyHarness-Portable-1.0.0-sky.2.exe`, `SHA256SUMS.txt` |
+| 51045960618 | 288740c | ✅ success (all steps, incl. helper ping smoke) | `SkyHarness-Windows-12-288740c…` (278,117,874 B) |
+| 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | `SkyHarness-Windows-13-59c7596…` (278,117,838 B) |
+
+**SHA-256 of the delivered installers** (run 51047870678, recovered from
+the run annotations; also inside the artifact's `SHA256SUMS.txt`):
+
+```
+a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e  SkyHarness-Setup-1.0.0-sky.2.exe
+fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea  SkyHarness-Portable-1.0.0-sky.2.exe
+```
+
+In the non-blocking full-suite step of both runs, exactly four
+**pre-existing, Windows-runner-sensitive** tests fail (they pass on
+Linux and are unrelated to SkyHarness): `migration0016` (CRLF vs LF
+migration-text assertions), `dynamicBilling` (float closeness),
+`aiLook` (CSS text assertion), `tokenCredits` (statement count). The
+hard-gated step (`tests/skyHarness.test.ts` + `tests/i18nKeysExist.test.ts`)
+passes in both runs.
 
 Historical (previous branch, defects listed in `SKYHARNESS_AUDIT_REPORT.md`):
 run 50825904858 succeeded and produced
@@ -96,18 +113,19 @@ run 50825904858 succeeded and produced
 `SkyHarness-Setup-1.0.0.exe` + `SkyHarness-Portable-1.0.0.exe`; the
 v1.0.1 release was built the same way under the drifted `SkyHarnex-*`
 names. The first CI attempt (run 50822366010) failed on the full
-Windows unit-test step with the four platform-sensitive tests noted
-above — non-blocking gating was introduced then and kept.
+Windows unit-test step with the four tests noted above — non-blocking
+gating was introduced then and kept.
 
-### Evidence limitation (why no hashes are pasted here)
+### Evidence limitation (how hashes are recovered here)
 
 This sandbox cannot reach GitHub's blob storage
 (`*.blob.core.windows.net`, `release-assets.githubusercontent.com`,
 job-log endpoints), so the EXE bytes and `SHA256SUMS.txt` cannot be
-downloaded into the audit environment. The hashes therefore live in (a)
-the run annotations (readable via the Checks API and visible on the run
-page) and (b) the `SHA256SUMS.txt` artifact the reviewer downloads with
-the installer. Verify on your machine — commands in
+downloaded into the audit environment. The workflow therefore emits each
+checksum line as a **run annotation** (readable via the Checks API and
+visible on the run page) in addition to writing `SHA256SUMS.txt` into
+the artifact — the values above were recovered exactly that way. Verify
+the files you download against them on your machine — commands in
 `SKYHARNESS_ARTIFACT_INVENTORY.md` §5.
 
 ## Manual Windows acceptance checklist (not executed in this audit!)
