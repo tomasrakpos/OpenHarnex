@@ -11,6 +11,7 @@ import type {
   Provider,
   Settings,
 } from "@/lib/types";
+import type { SkyAuditEntry, SkyStep, SkyTask } from "@/features/sky/types";
 
 export interface SecretRow {
   providerId: string;
@@ -35,6 +36,10 @@ export class ApiSetDB extends Dexie {
   versions!: Table<ProjectVersion, string>;
   folders!: Table<Folder, string>;
   meta!: Table<MetaRow, string>;
+  // SkyHarness tables (declared in version 2 below)
+  skyTasks!: Table<SkyTask, string>;
+  skySteps!: Table<SkyStep, string>;
+  skyAudit!: Table<SkyAuditEntry, string>;
 
   constructor() {
     // The database id is intentionally kept from before the OpenHarnex rename so
@@ -51,6 +56,13 @@ export class ApiSetDB extends Dexie {
       versions: "id, chatId, createdAt",
       folders: "id, order",
       meta: "k",
+    });
+    // SkyHarness (additive): tasks/steps/audit live apart from chats so the
+    // computer-use history never mixes with OpenHarnex conversations.
+    this.version(2).stores({
+      skyTasks: "id, createdAt, status",
+      skySteps: "id, taskId, index",
+      skyAudit: "id, taskId, at",
     });
   }
 }
