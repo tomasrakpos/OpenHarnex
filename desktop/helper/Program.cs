@@ -1,4 +1,4 @@
-// SkyHelper — native Windows helper for SkyHarness.
+// SkyHelper — native Windows helper for SkyHarnex.
 // Protocol: newline-delimited JSON on stdin/stdout.
 //   request:  {"id":1,"cmd":"capture","title":"...","privateApp":"..."}
 //   response: {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}

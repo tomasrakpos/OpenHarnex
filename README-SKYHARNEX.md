@@ -1,14 +1,14 @@
-# OpenHarnex Desktop + SkyHarness
+# OpenHarnex Desktop + SkyHarnex
 
 OpenHarnex (unchanged web UI/engine) packaged as a Windows desktop app,
-with **SkyHarness** — a computer-use agent that sees your screen, hears
+with **SkyHarnex** — a computer-use agent that sees your screen, hears
 your voice, and acts on Windows using the *same* API keys and models you
 already added in OpenHarnex. Private project; not for public release.
 
 ## Install
 
-1. Download `SkyHarness-Setup-<version>.exe` (per-user install, no admin)
-   or `SkyHarness-Portable-<version>.exe` (no install), plus
+1. Download `SkyHarnex-Setup-<version>.exe` (per-user install, no admin)
+   or `SkyHarnex-Portable-<version>.exe` (no install), plus
    `SHA256SUMS.txt`, and verify the hash.
 2. SmartScreen may warn because v1 installers are signed only with a
    self-signed *test* certificate (or unsigned if built without one).
@@ -18,8 +18,8 @@ already added in OpenHarnex. Private project; not for public release.
 
 ## Use
 
-- Open **Settings → SkyHarness** (desktop only; the tab is hidden on web).
-- **Enable SkyHarness**, pick a planner model (your own providers), mode:
+- Open **Settings → SkyHarnex** (desktop only; the tab is hidden on web).
+- **Enable SkyHarnex**, pick a planner model (your own providers), mode:
   - **Guide** *(default)* — only shows what it would do. Nothing is clicked.
   - **Dry-run** — plans every step, injects nothing.
   - **Background** — tries UI Automation without moving your mouse;
@@ -37,7 +37,7 @@ already added in OpenHarnex. Private project; not for public release.
   blocked by default; allowlist them in settings only if you mean it.
 - **Private mode:** set a window-title fragment; only that window is
   captured, everything else is black and never sent.
-- **Audit log:** Settings → SkyHarness shows every action (time, tool,
+- **Audit log:** Settings → SkyHarnex shows every action (time, tool,
   target, result) and can be cleared. It never contains keys or content.
 - **Voice:** Browser speech recognition (audio goes to your browser
   vendor's speech service), a local Whisper server on your machine
@@ -79,7 +79,7 @@ Requires Node 22 and .NET 8 SDK.
 npm ci
 npm run build
 dotnet publish desktop/helper/SkyHelper.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o desktop/helper-publish
-cd desktop; npm install; npm run dist   # -> desktop/release/SkyHarness-Setup-<ver>.exe + Portable
+cd desktop; npm install; npm run dist   # -> desktop/release/SkyHarnex-Setup-<ver>.exe + Portable
 ```
 
 Or push this branch / run the workflow from the Actions tab:
@@ -91,13 +91,13 @@ installers come down as a workflow artifact with `SHA256SUMS.txt`
 
 - UAC/elevated windows cannot be controlled from a non-elevated helper.
 - Some Chromium/Electron surfaces refuse Background (UIA-only) control
-  and report `needs-focus`; SkyHarness then asks before using Drive.
+  and report `needs-focus`; SkyHarnex then asks before using Drive.
 - Browser voice recognition needs a reachable speech service; otherwise
   use the local Whisper server or type.
-- A vision-capable model (yours) is required; without one SkyHarness
+- A vision-capable model (yours) is required; without one SkyHarnex
   refuses to run instead of acting blind.
 
-See `docs/SKYHARNESS_ARCHITECTURE.md`, `docs/SKYHARNESS_SECURITY.md`,
-`docs/SKYHARNESS_TESTING.md`, `docs/SKYHARNESS_MAPPING.md`, and the
-takeover audit: `docs/SKYHARNESS_AUDIT_PLAN.md`,
-`docs/SKYHARNESS_AUDIT_REPORT.md`, `docs/SKYHARNESS_ARTIFACT_INVENTORY.md`.
+See `docs/SKYHARNEX_ARCHITECTURE.md`, `docs/SKYHARNEX_SECURITY.md`,
+`docs/SKYHARNEX_TESTING.md`, `docs/SKYHARNEX_MAPPING.md`, and the
+takeover audit: `docs/SKYHARNEX_AUDIT_PLAN.md`,
+`docs/SKYHARNEX_AUDIT_REPORT.md`, `docs/SKYHARNEX_ARTIFACT_INVENTORY.md`.

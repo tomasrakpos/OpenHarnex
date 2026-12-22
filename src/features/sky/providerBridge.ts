@@ -1,4 +1,4 @@
-// Provider bridge: SkyHarness never stores or forwards API keys.
+// Provider bridge: SkyHarnex never stores or forwards API keys.
 // The planner loop stays in the renderer and reuses OpenHarnex's existing
 // `streamChat()` (format detection, vault keys, proxy fallback, retries).
 // Keys are decrypted by the existing vault code in memory and handed

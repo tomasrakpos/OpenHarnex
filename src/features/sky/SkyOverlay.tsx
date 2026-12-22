@@ -1,4 +1,4 @@
-// SkyHarness floating bar — top-center of the desktop, out of the way.
+// SkyHarnex floating bar — top-center of the desktop, out of the way.
 //
 // Three settled states, all morphed with Harnex Studio's dock motion
 // (features/studio/shell/dockMotion — the motion behind the AI chip at the
@@ -13,10 +13,10 @@
 //      recording (or Stop while the agent works) closes the bar back into
 //      the logo with the same animation.
 //   3. QUICK SETTINGS — the ⋯ button morphs the bar into a larger glass
-//      panel with just what SkyHarness needs: API key + Base URL, a real
+//      panel with just what SkyHarnex needs: API key + Base URL, a real
 //      Test (auto-detects the format, lists the provider's models with the
 //      app's own free/paid classification, shows the free ones), pick one
-//      and Apply. ✕ morphs straight back to the bar. (The full SkyHarness
+//      and Apply. ✕ morphs straight back to the bar. (The full SkyHarnex
 //      tab still lives in OpenHarnex Settings; ⋯ never opens that page.)
 //
 // The morph shape is a window with `overflow: hidden` clipping content laid
@@ -284,9 +284,9 @@ function providerNameFromUrl(url: string): string {
   try {
     const host = new URL(url).hostname.replace(/^api\./, "");
     const label = host.split(".")[0] ?? host;
-    return label ? label[0]!.toUpperCase() + label.slice(1) : "SkyHarness provider";
+    return label ? label[0]!.toUpperCase() + label.slice(1) : "SkyHarnex provider";
   } catch {
-    return "SkyHarness provider";
+    return "SkyHarnex provider";
   }
 }
 
@@ -707,7 +707,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
   const freeModels = pModels.filter((m) => m.tier === "free");
   const visibleModels = freeModels.length > 0 ? freeModels : pModels;
 
-  // Prefill the Base URL from the provider SkyHarness currently uses.
+  // Prefill the Base URL from the provider SkyHarnex currently uses.
   React.useEffect(() => {
     if (panelMorph.phase !== "opening") return;
     const pid = useSkyStore.getState().settings.providerId;

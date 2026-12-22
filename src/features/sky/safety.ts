@@ -1,4 +1,4 @@
-// SkyHarness safety gate, kill switch and change gate.
+// SkyHarnex safety gate, kill switch and change gate.
 // Concepts adopted from Freefall (MIT): deny → confirm → risk score →
 // risky-name floor; Esc×2 kill switch; thumbnail-diff change gating.
 // Reimplemented here in TypeScript; no Freefall source is copied.

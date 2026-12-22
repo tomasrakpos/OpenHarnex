@@ -1,4 +1,4 @@
-# SkyHarness architecture
+# SkyHarnex architecture
 
 ```
 ┌──────────────────────── Electron main (desktop/main.js) ────────────────────────┐
@@ -99,7 +99,7 @@ documented deviation, see MAPPING.
 Electron + electron-builder NSIS (per-user, Start Menu/Desktop shortcuts,
 uninstaller, Add/Remove entry) and portable. Branding is centralized in
 `src/features/sky/brand.ts`; artifacts are
-`SkyHarness-Setup-<version>.exe` / `SkyHarness-Portable-<version>.exe`
+`SkyHarnex-Setup-<version>.exe` / `SkyHarnex-Portable-<version>.exe`
 with `<version>` = `1.0.0-sky.2`, plus `SHA256SUMS.txt` generated in CI.
 No auto-update in v1. Clicks/scroll/drags map normalized frame
 coordinates onto the last capture rect (window or screen) so input lands

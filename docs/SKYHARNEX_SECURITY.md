@@ -1,4 +1,4 @@
-# SkyHarness security model
+# SkyHarnex security model
 
 ## Principles
 

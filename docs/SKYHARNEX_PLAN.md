@@ -1,11 +1,11 @@
-# SkyHarness — Plan
+# SkyHarnex — Plan
 
-> OpenHarnex (web app) → Windows desktop app (Electron) + **SkyHarness**
+> OpenHarnex (web app) → Windows desktop app (Electron) + **SkyHarnex**
 > computer-use agent (see, hear, act on the Windows desktop using the
 > provider/model the user already added in OpenHarnex).
 >
 > Hard rule: **the existing OpenHarnex UI and engine are not changed.**
-> Every SkyHarness change is additive (`sky-` prefixed CSS, new files,
+> Every SkyHarnex change is additive (`sky-` prefixed CSS, new files,
 > new Settings tab, additive Dexie tables, additive i18n keys).
 
 ## 0. Reconnaissance (done)
@@ -26,7 +26,7 @@
   capture, safety gate (deny → confirm → decider score → name floor),
   Esc×2 kill switch, single-acting lock, pluggable STT, MCP server,
   private mode, dry-run/guide/background/drive modes. See
-  `SKYHARNESS_ARCHITECTURE_MAPPING.md` for the full mapping and the
+  `SKYHARNEX_ARCHITECTURE_MAPPING.md` for the full mapping and the
   deliberate deviations (JSON schema actions instead of line grammar,
   renderer-side agent loop instead of Python brain, C# helper instead of
   Rust client).
@@ -47,7 +47,7 @@
 ┌──────────────▼───────────────┐   ┌───────────▼────────────────┐
 │ Main-window renderer         │   │ SkyHelper.exe (C#/.NET 8)  │
 │ (unchanged OpenHarnex UI +   │   │ • per-monitor screenshot   │
-│  SkyHarness agent loop)      │   │ • UI Automation tree       │
+│  SkyHarnex agent loop)      │   │ • UI Automation tree       │
 │ • vault keys stay in memory  │   │ • SendInput click/type/key │
 │ • streamChat() reuse         │   │ • window list/focus/open   │
 │ • safety gate, audit log     │   │ • clipboard                │
@@ -65,7 +65,7 @@ IPC carries only screenshots, validated actions and status.
 
 | # | Scope | Status |
 |---|-------|--------|
-| 0 | Recon + `SKYHARNESS_PLAN.md` + `SKYHARNESS_ARCHITECTURE_MAPPING.md` | ✅ |
+| 0 | Recon + `SKYHARNEX_PLAN.md` + `SKYHARNEX_ARCHITECTURE_MAPPING.md` | ✅ |
 | 1 | Electron shell: loopback server, main window, preload, tray, single-instance; NSIS + portable packaging; CI workflow | ✅ |
 | 2 | Windows helper (C#): screenshot, UIA, SendInput, windows, clipboard; JSON-lines protocol; mocked in tests | ✅ |
 | 3 | Agent runtime: JSON action schema, safety gate, provider bridge (single + two-role), Guide/Dry-run | ✅ |
@@ -87,17 +87,17 @@ IPC carries only screenshots, validated actions and status.
 ## 4. Acceptance criteria
 
 - [ ] `npm run verify` green (typecheck + unit + DOM + build).
-- [ ] New SkyHarness unit tests green (schema, safety, masking, kill
+- [ ] New SkyHarnex unit tests green (schema, safety, masking, kill
       switch, change gate, limits, provider bridge with mocks).
 - [ ] `npm run dist:win` (or the CI workflow) produces
-      `SkyHarness-Setup-<version>.exe` + `SkyHarness-Portable-<version>.exe`.
-- [ ] CI `windows-build.yml` builds `SkyHarness-Setup-<version>.exe`,
-      `SkyHarness-Portable-<version>.exe`, `SHA256SUMS.txt` as artifacts.
-- [ ] Web build unchanged: SkyHarness UI hidden in browsers
+      `SkyHarnex-Setup-<version>.exe` + `SkyHarnex-Portable-<version>.exe`.
+- [ ] CI `windows-build.yml` builds `SkyHarnex-Setup-<version>.exe`,
+      `SkyHarnex-Portable-<version>.exe`, `SHA256SUMS.txt` as artifacts.
+- [ ] Web build unchanged: SkyHarnex UI hidden in browsers
       (`window.skyDesktop` absent), no behavior change.
-- [ ] Docs: `README-SKYHARNESS.md`, `SKYHARNESS_ARCHITECTURE.md`,
-      `SKYHARNESS_SECURITY.md`, `SKYHARNESS_TESTING.md`,
-      `SKYHARNESS_MAPPING.md`.
+- [ ] Docs: `README-SKYHARNEX.md`, `SKYHARNEX_ARCHITECTURE.md`,
+      `SKYHARNEX_SECURITY.md`, `SKYHARNEX_TESTING.md`,
+      `SKYHARNEX_MAPPING.md`.
 
 ## 5. Execution status
 
@@ -105,8 +105,8 @@ IPC carries only screenshots, validated actions and status.
   additive; after the audit's P2 reverts, pre-existing UI/engine files
   match `main` except reviewed additive touch-points).
 - Remediation branch (`arena/d1ea3966-openharnex`): audit fixes applied
-  (see `SKYHARNESS_AUDIT_REPORT.md`); `npm run verify` green
-  (typecheck, 1609 unit incl. 26 SkyHarness/auth regression tests,
+  (see `SKYHARNEX_AUDIT_REPORT.md`); `npm run verify` green
+  (typecheck, 1609 unit incl. 26 SkyHarnex/auth regression tests,
   83 DOM, build).
 - Phase 6: installer/helper binaries are produced by
   `.github/workflows/windows-build.yml` on `windows-latest` (the audit
@@ -114,4 +114,4 @@ IPC carries only screenshots, validated actions and status.
   `dotnet`); artifacts + `SHA256SUMS.txt`, self-signed test signing
   fallback wired; no tag/Release publishing (private project). CI run
   evidence and the manual acceptance checklist live in
-  `SKYHARNESS_TESTING.md`.
+  `SKYHARNEX_TESTING.md`.

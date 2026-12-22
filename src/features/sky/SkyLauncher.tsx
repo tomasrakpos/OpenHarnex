@@ -1,6 +1,6 @@
-// In-app entry point for SkyHarness. There is deliberately NO floating
+// In-app entry point for SkyHarnex. There is deliberately NO floating
 // button: the only entry point is the rotating 3D OpenHarnex logo itself
-// (top-center), which blooms into the SkyHarness bar when clicked.
+// (top-center), which blooms into the SkyHarnex bar when clicked.
 //
 // - Preview builds (VITE_SKY_PREVIEW=1, browser review): the overlay —
 //   logo chip first — renders inline so the UI can be reviewed.

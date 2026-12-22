@@ -1,7 +1,7 @@
 // OpenHarnex desktop shell (Electron).
 // Loads the existing Vite build (`dist/`) unchanged over a secure
 // `app://` protocol. No UI is forked or rewritten; the same React app runs
-// in a sandboxed, context-isolated window. SkyHarness adds only:
+// in a sandboxed, context-isolated window. SkyHarnex adds only:
 // - this main process, the preload bridge, the floating overlay window,
 // - the native helper client (C#), the optional loopback MCP server.
 // No auto-update in v1 (attack surface kept minimal, deliberate).
@@ -153,7 +153,7 @@ function createOverlayWindow() {
       // it to type. It becomes focusable only through that click.
       focusable: true,
       show: false,
-      title: "SkyHarness",
+      title: "SkyHarnex",
     }),
   );
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
@@ -218,7 +218,7 @@ function createTray() {
       },
     },
     {
-      label: "Toggle SkyHarness bar",
+      label: "Toggle SkyHarnex bar",
       click: () => {
         const win = createOverlayWindow();
         if (win.isVisible()) win.hide();
@@ -233,7 +233,7 @@ function createTray() {
       },
     },
   ]);
-  tray.setToolTip("OpenHarnex · SkyHarness");
+  tray.setToolTip("OpenHarnex · SkyHarnex");
   tray.setContextMenu(menu);
   tray.on("click", () => {
     if (mainWindow?.isVisible()) mainWindow.hide();

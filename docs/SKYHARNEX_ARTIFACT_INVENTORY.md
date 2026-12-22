@@ -1,4 +1,4 @@
-# SkyHarness — artifact inventory
+# SkyHarnex — artifact inventory
 
 Date: 2026-12-22 · Collected from the GitHub API (metadata) and CI run
 output. **Read the evidence limits first** — they constrain what this
@@ -32,8 +32,8 @@ Source: `GET /repos/tomasrakpos/OpenHarnex/releases` (2026-12-22).
 
 | Asset | Size (bytes) | SHA-256 |
 | --- | --- | --- |
-| `SkyHarness-Setup-1.0.0.exe` | 139,157,896 | in `SHA256SUMS.txt` (191 B) — verify locally |
-| `SkyHarness-Portable-1.0.0.exe` | 138,912,696 | in `SHA256SUMS.txt` — verify locally |
+| `SkyHarnex-Setup-1.0.0.exe` | 139,157,896 | in `SHA256SUMS.txt` (191 B) — verify locally |
+| `SkyHarnex-Portable-1.0.0.exe` | 138,912,696 | in `SHA256SUMS.txt` — verify locally |
 | `SHA256SUMS.txt` | 191 | — |
 
 ### v1.0.1 — 2026-12-21T16:25:53Z (same branch, renamed product)
@@ -46,42 +46,51 @@ Source: `GET /repos/tomasrakpos/OpenHarnex/releases` (2026-12-22).
 
 Notes:
 
-- v1.0.0/v1.0.1 carry the defects listed in `SKYHARNESS_AUDIT_REPORT.md`
+- v1.0.0/v1.0.1 carry the defects listed in `SKYHARNEX_AUDIT_REPORT.md`
   (P0-1 overlay never renders in the packaged app, P0-2 in-app Stop does
   not stop the helper). **Treat them as superseded** by
-  `SkyHarness-Setup-1.0.0-sky.2.exe` (below); they remain online only as
+  `SkyHarnex-Setup-1.0.0-sky.4.exe` (below); they remain online only as
   build history and were not taken down by this audit (owner decision).
-- The v1.0.1 assets use the drifted "SkyHarnex" name; v1.0.0 already used
-  the required `SkyHarness-*` stems.
+- Product name standardized to **SkyHarnex**: the v1.0.0 EXE assets were
+  renamed in place (2026-12-22) to the `SkyHarnex-*` stems. That
+  release's `SHA256SUMS.txt` content still lists the file names as they
+  were at build time (the hash values are unchanged and still verify).
 
-## 2. Current build — `SkyHarness-Setup-1.0.0-sky.3.exe` (+ portable)
+## 2. Current build — `SkyHarnex-Setup-1.0.0-sky.4.exe` (+ portable)
 
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
-from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected
-build). **Definitive run 51055383112 (commit b4636c2) — success.** Workflow
-artifact `SkyHarness-Windows-14-b4636c2e4bda420ec9a737e6eee2620e49074b83`
-(id 17546320673, 278,118,262 B, 30-day retention, downloadable from the
+from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected,
+product name standardized to SkyHarnex). Workflow artifact
+`SkyHarnex-Windows-<run>-<sha>` (30-day retention, downloadable from the
 Actions run page) contains:
 
 | File | SHA-256 |
 | --- | --- |
-| `SkyHarness-Setup-1.0.0-sky.3.exe` | `681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d` |
-| `SkyHarness-Portable-1.0.0-sky.3.exe` | `80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6` |
+| `SkyHarnex-Setup-1.0.0-sky.4.exe` | `<PENDING-SKY4-SETUP>` |
+| `SkyHarnex-Portable-1.0.0-sky.4.exe` | `<PENDING-SKY4-PORTABLE>` |
 | `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
-### Previous round (v1.0.0-sky.2, BYOK-only build)
+### Previous rounds (pre-rename builds — filenames in those zips carry
+### the product's temporary name of that time)
 
-Run 51047870678 (commit 59c7596), artifact
-`SkyHarness-Windows-13-59c75968…` (278,117,838 B):
+Run 51055383112 (commit b4636c2, v1.0.0-sky.3, Supabase-enabled;
+artifact 278,118,262 B):
 
-| File | SHA-256 |
+| Role | SHA-256 |
 | --- | --- |
-| `SkyHarness-Setup-1.0.0-sky.2.exe` | `a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e` |
-| `SkyHarness-Portable-1.0.0-sky.2.exe` | `fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea` |
+| Setup installer | `681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d` |
+| Portable | `80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6` |
 
-An earlier run (51045960618, commit 288740c) produced
-`SkyHarness-Windows-12-288740c…` (278,117,874 B) from the same source
-before the checksum-annotation step existed.
+Run 51047870678 (commit 59c7596, v1.0.0-sky.2, BYOK-only;
+artifact 278,117,838 B):
+
+| Role | SHA-256 |
+| --- | --- |
+| Setup installer | `a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e` |
+| Portable | `fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea` |
+
+An earlier run (51045960618, commit 288740c) produced a 278,117,874 B
+artifact from the same source before the checksum-annotation step existed.
 
 **No GitHub Release and no tag is created for this build** — the
 repository is public and this project stays private; the workflow has no
@@ -92,36 +101,37 @@ artifact (and whatever private channel you copy it to).
 
 - Electron 33 shell (`desktop/main.js` + `preload.js`, contextIsolation
   on, sandbox on) serving the built web app (`dist/`, unchanged
-  OpenHarnex UI + additive SkyHarness overlay code) over `app://`.
+  OpenHarnex UI + additive SkyHarnex overlay code) over `app://`.
 - `SkyHelper.exe` (C# .NET 8, self-contained single-file) as an
   extraResource.
 - No auto-updater, no bundled whisper, no telemetry. The only network
   destinations at runtime are the user's own model providers (+ optional
-  speech services the user selects). See `SKYHARNESS_SECURITY.md`.
+  speech services the user selects). See `SKYHARNEX_SECURITY.md`.
 
 ## 4. Provenance
 
 | Build | Source tree | Produced by |
 | --- | --- | --- |
-| v1.0.0 | `arena/25b7c361-openharnex` @ f065060-era (CI run 50825904858, artifact `SkyHarness-Windows-6-…`, 278,083,489 B) | `windows-build.yml`, self-signed test signature fallback |
+| v1.0.0 | `arena/25b7c361-openharnex` @ f065060-era (CI run 50825904858, artifact 278,083,489 B) | `windows-build.yml`, self-signed test signature fallback |
 | v1.0.1 | same branch, later commit | same |
-| 1.0.0-sky.2 | `arena/d1ea3966-openharnex` @ 288740c+ (this branch) | same workflow, no release step |
+| 1.0.0-sky.2 / sky.3 | `arena/d1ea3966-openharnex` @ 288740c…b4636c2 (pre-rename rounds) | same workflow, no release step |
+| 1.0.0-sky.4 | `arena/d1ea3966-openharnex` (current) | same workflow, no release step |
 
 Signing status (honest): **self-signed test certificate at best**
 ("OpenHarnex Test (NOT FOR DISTRIBUTION)"), SmartScreen will warn unless
 `WIN_CSC_LINK`/`WIN_CSC_KEY_PASSWORD` repo secrets provide a real
-OV/EV certificate. See `SKYHARNESS_SECURITY.md` §Signing.
+OV/EV certificate. See `SKYHARNEX_SECURITY.md` §Signing.
 
 ## 5. Reviewer verification recipe (on your own machine)
 
 ```powershell
 # PowerShell
-Get-FileHash .\SkyHarness-Setup-1.0.0-sky.2.exe -Algorithm SHA256
+Get-FileHash .\SkyHarnex-Setup-1.0.0-sky.4.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt        # compare the two
 # Optional static inspection:
-#   & "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" verify /pa .\SkyHarness-Setup-1.0.0-sky.2.exe
-#   7z l .\SkyHarness-Setup-1.0.0-sky.2.exe          # NSIS listing
-#   clamscan .\SkyHarness-Setup-1.0.0-sky.2.exe      # AV scan
+#   & "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" verify /pa .\SkyHarnex-Setup-1.0.0-sky.4.exe
+#   7z l .\SkyHarnex-Setup-1.0.0-sky.4.exe          # NSIS listing
+#   clamscan .\SkyHarnex-Setup-1.0.0-sky.4.exe      # AV scan
 ```
 
 ```bash

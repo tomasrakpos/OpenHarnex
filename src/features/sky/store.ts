@@ -1,4 +1,4 @@
-// SkyHarness UI store (Zustand). Settings persist in the existing
+// SkyHarnex UI store (Zustand). Settings persist in the existing
 // IndexedDB meta table via ./db.ts — no second storage, no key files.
 import { create } from "zustand";
 import { loadSkySettings, saveSkySettings } from "./db";

@@ -1,4 +1,4 @@
-// SkyHarness persistence: additive tables + settings in the existing
+// SkyHarnex persistence: additive tables + settings in the existing
 // IndexedDB (`apiset-pro`). Nothing here touches chats/providers/secrets.
 import { db } from "@/db";
 import { redactSecrets } from "./safety";
@@ -9,7 +9,7 @@ const SETTINGS_KEY = "skySettings";
 
 /** Rows may be missing on a fresh install or an older database. */
 function table<T>(t: T | undefined): T {
-  if (!t) throw new Error("SkyHarness tables unavailable (database upgrade pending)");
+  if (!t) throw new Error("SkyHarnex tables unavailable (database upgrade pending)");
   return t;
 }
 

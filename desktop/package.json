@@ -1,8 +1,8 @@
 {
   "name": "openharnex-desktop",
   "private": true,
-  "version": "1.0.0-sky.3",
-  "description": "OpenHarnex desktop shell (Electron) with SkyHarness computer-use agent",
+  "version": "1.0.0-sky.4",
+  "description": "OpenHarnex desktop shell (Electron) with SkyHarnex computer-use agent",
   "main": "main.js",
   "author": "OpenHarnex (private)",
   "scripts": {
@@ -67,18 +67,18 @@
       "icon": "icon.png"
     },
     "nsis": {
-      "artifactName": "SkyHarness-Setup-${version}.${ext}",
+      "artifactName": "SkyHarnex-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "OpenHarnex",
-      "uninstallDisplayName": "OpenHarnex (SkyHarness)",
+      "uninstallDisplayName": "OpenHarnex (SkyHarnex)",
       "runAfterFinish": true
     },
     "portable": {
-      "artifactName": "SkyHarness-Portable-${version}.${ext}"
+      "artifactName": "SkyHarnex-Portable-${version}.${ext}"
     },
     "publish": null
   }

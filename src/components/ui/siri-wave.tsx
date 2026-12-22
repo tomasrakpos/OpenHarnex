@@ -1,6 +1,6 @@
 // Siri-style voice waveform — a single fullscreen triangle driving a GLSL
 // fragment shader (no external WebGL library), adapted from the provided
-// `siri-wave` component for the SkyHarness bar:
+// `siri-wave` component for the SkyHarnex bar:
 //
 // - Colour is restricted to THREE colours (orange / violet / white-or-ink,
 //   passed as uniforms) instead of the original rainbow spectrum.

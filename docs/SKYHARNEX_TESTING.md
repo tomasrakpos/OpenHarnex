@@ -1,4 +1,4 @@
-# SkyHarness testing — actual results
+# SkyHarnex testing — actual results
 
 Environment: Linux sandbox, Node 22, npm 10.9.8. Windows/Electron/helper
 binaries are built on GitHub `windows-latest` (no Windows exists in this
@@ -23,7 +23,7 @@ OpenHarnex UI untouched" rule: the P2 reverts restored
 `index.css` / `device.ts` / `performanceTier.ts` / plasma buffer code /
 their tests byte-identical to `main`, and the suite passes unchanged.
 
-## SkyHarness unit tests — `tests/skyHarness.test.ts` (24 tests, ✅)
+## SkyHarnex unit tests — `tests/skyHarnex.test.ts` (24 tests, ✅)
 
 - Action schema: valid JSON extraction from prose; out-of-range coords,
   unknown kinds, empty type text rejected; clipboard contents not leaked
@@ -58,8 +58,8 @@ re-check (checklist item #9).
 
 - `node --check` on `main.js`/`preload.js`/`helperClient.js`/`mcpServer.js`: ✅
 - `desktop/package.json` JSON + electron-builder config reviewed: NSIS
-  artifact `SkyHarness-Setup-${version}.exe`, portable
-  `SkyHarness-Portable-${version}.exe`, version `1.0.0-sky.2`, per-user
+  artifact `SkyHarnex-Setup-${version}.exe`, portable
+  `SkyHarnex-Portable-${version}.exe`, version `1.0.0-sky.2`, per-user
   NSIS, uninstaller + shortcuts.
 - Electron binary download and `dotnet` are unavailable in this sandbox,
   so the installer build itself is exercised by CI on `windows-latest`
@@ -70,7 +70,7 @@ re-check (checklist item #9).
 
 Pipeline on push to `arena/d1ea3966-openharnex` (or manual dispatch):
 Node 22 → `npm ci` → typecheck → gate tests
-(`tests/skyHarness.test.ts` + `tests/i18nKeysExist.test.ts`) → full unit
+(`tests/skyHarnex.test.ts` + `tests/i18nKeysExist.test.ts`) → full unit
 suite (non-blocking on Windows: four pre-existing tests are
 Windows-runner sensitive — CRLF/float/CSS-text/statement-count
 assertions in migration0016, dynamicBilling, aiLook, tokenCredits — all
@@ -78,7 +78,7 @@ green on Linux) → web build
 → `dotnet publish` SkyHelper → helper ping smoke test → electron-builder
 NSIS + portable → SHA256SUMS (written to the log, the run annotations,
 and `SHA256SUMS.txt` in the artifact) → artifact upload
-(`SkyHarness-Windows-<run>-<sha>`, 30-day retention).
+(`SkyHarnex-Windows-<run>-<sha>`, 30-day retention).
 
 **Deliberately no tag trigger and no Release publishing** (permissions
 `contents: read`): the repository is public and this project stays
@@ -88,22 +88,30 @@ private. Deliverables are workflow artifacts only.
 
 | Run | Commit | Result | Artifact |
 | --- | --- | --- | --- |
-| 51045960618 | 288740c | ✅ success (all steps, incl. helper ping smoke) | `SkyHarness-Windows-12-288740c…` (278,117,874 B) |
-| 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | `SkyHarness-Windows-13-59c7596…` (278,117,838 B) |
-| 51055383112 | b4636c2 | ✅ success — **v1.0.0-sky.3, Supabase-enabled build** | `SkyHarness-Windows-14-b4636c2…` (278,118,262 B) |
+| 51045960618 | 288740c | ✅ success (all steps, incl. helper ping smoke) | pre-rename round (278,117,874 B) |
+| 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | pre-rename round (278,117,838 B) |
+| 51055383112 | b4636c2 | ✅ success — v1.0.0-sky.3, Supabase-enabled build | pre-rename round (278,118,262 B) |
+| (v1.0.0-sky.4 — current, see below) | | | `SkyHarnex-Windows-…` |
 
-**SHA-256 of the delivered installers** (run 51055383112, recovered from
-the run annotations; also inside the artifact's `SHA256SUMS.txt`):
+Artifact names of the pre-rename rounds used the product's temporary
+name of that time; run pages remain the source of truth for those.
+
+**SHA-256 of the delivered installers** (current round v1.0.0-sky.4,
+recovered from the run annotations; also inside the artifact's
+`SHA256SUMS.txt`):
 
 ```
-681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d  SkyHarness-Setup-1.0.0-sky.3.exe
-80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6  SkyHarness-Portable-1.0.0-sky.3.exe
+<PENDING-SKY4-SETUP>  SkyHarnex-Setup-1.0.0-sky.4.exe
+<PENDING-SKY4-PORTABLE>  SkyHarnex-Portable-1.0.0-sky.4.exe
 ```
 
-(Hashes of the previous sky.2 round — run 51047870678 — are recorded in
-`SKYHARNESS_ARTIFACT_INVENTORY.md`. sky.3 differs from sky.2 only in
-build configuration: the web bundle now carries the Supabase client
-config so sign-in/account sync work in the desktop app.)
+Previous rounds (pre-rename builds; hashes recovered the same way):
+run 51055383112 (sky.3, Supabase-enabled) — Setup
+`681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d`,
+Portable `80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6`;
+run 51047870678 (sky.2) — Setup
+`a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e`,
+Portable `fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea`.
 
 From v1.0.0-sky.3 on, CI builds ship **Supabase-connected**:
 `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY` (public anon client key
@@ -113,16 +121,16 @@ project. Earlier builds were BYOK-only (no account system).
 
 In the non-blocking full-suite step of both runs, exactly four
 **pre-existing, Windows-runner-sensitive** tests fail (they pass on
-Linux and are unrelated to SkyHarness): `migration0016` (CRLF vs LF
+Linux and are unrelated to SkyHarnex): `migration0016` (CRLF vs LF
 migration-text assertions), `dynamicBilling` (float closeness),
 `aiLook` (CSS text assertion), `tokenCredits` (statement count). The
-hard-gated step (`tests/skyHarness.test.ts` + `tests/i18nKeysExist.test.ts`)
+hard-gated step (`tests/skyHarnex.test.ts` + `tests/i18nKeysExist.test.ts`)
 passes in both runs.
 
-Historical (previous branch, defects listed in `SKYHARNESS_AUDIT_REPORT.md`):
+Historical (previous branch, defects listed in `SKYHARNEX_AUDIT_REPORT.md`):
 run 50825904858 succeeded and produced
-`SkyHarness-Windows-6-f065060b…` (278,083,489 B) →
-`SkyHarness-Setup-1.0.0.exe` + `SkyHarness-Portable-1.0.0.exe`; the
+`SkyHarnex-Windows-6-f065060b…` (278,083,489 B) →
+`SkyHarnex-Setup-1.0.0.exe` + `SkyHarnex-Portable-1.0.0.exe`; the
 v1.0.1 release was built the same way under the drifted `SkyHarnex-*`
 names. The first CI attempt (run 50822366010) failed on the full
 Windows unit-test step with the four tests noted above — non-blocking
@@ -138,7 +146,7 @@ checksum line as a **run annotation** (readable via the Checks API and
 visible on the run page) in addition to writing `SHA256SUMS.txt` into
 the artifact — the values above were recovered exactly that way. Verify
 the files you download against them on your machine — commands in
-`SKYHARNESS_ARTIFACT_INVENTORY.md` §5.
+`SKYHARNEX_ARTIFACT_INVENTORY.md` §5.
 
 ## Manual Windows acceptance checklist (not executed in this audit!)
 
@@ -148,7 +156,7 @@ because the audit fixed them and they need first real-world confirmation.
 
 1. Install the NSIS build (per-user, no admin); confirm Start Menu/Desktop
    shortcuts and the Add/Remove entry; launch → pixel-identical OpenHarnex UI.
-2. Settings → SkyHarness visible; enable → the floating bar appears (P0-1:
+2. Settings → SkyHarnex visible; enable → the floating bar appears (P0-1:
    this never rendered before), does not steal focus, and is absent from a
    screenshot taken by another tool.
 3. Guide mode: "Open Notepad and type hello" → bar shows the plan, no

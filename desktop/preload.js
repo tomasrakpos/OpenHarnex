@@ -1,4 +1,4 @@
-// SkyHarness preload: a minimal, typed bridge. No raw Node, no fs, no
+// SkyHarnex preload: a minimal, typed bridge. No raw Node, no fs, no
 // ipcRenderer exposure — only the exact calls the renderer agent needs.
 const { contextBridge, ipcRenderer } = require("electron");
 

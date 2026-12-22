@@ -1,7 +1,7 @@
-# SkyHarness — audit plan (this takeover)
+# SkyHarnex — audit plan (this takeover)
 
 Date: 2026-12-22 · Branch `arena/d1ea3966-openharnex` (base `main` @ 28689ec)
-Subject: the SkyHarness computer-use agent previously built on branch
+Subject: the SkyHarnex computer-use agent previously built on branch
 `arena/25b7c361-openharnex` (head a729df4, published as releases v1.0.0
 and v1.0.1), taken over for remediation and delivery.
 
@@ -9,10 +9,10 @@ and v1.0.1), taken over for remediation and delivery.
 
 1. Audit the previous agent's implementation against the requirements:
    the Freefall-derived computer-use loop (see
-   `SKYHARNESS_ARCHITECTURE_MAPPING.md`), the OpenHarnex hard rule
+   `SKYHARNEX_ARCHITECTURE_MAPPING.md`), the OpenHarnex hard rule
    (existing UI/engine untouched; everything additive), the security
    model, and the packaging contract
-   (`SkyHarness-Setup-<version>.exe` + portable + `SHA256SUMS.txt`).
+   (`SkyHarnex-Setup-<version>.exe` + portable + `SHA256SUMS.txt`).
 2. Fix everything that blocks correct/safe operation (P0) or ships a
    broken promise (P1), revert unrequested UI changes (P2), correct the
    deliverable names/version.
@@ -23,7 +23,7 @@ and v1.0.1), taken over for remediation and delivery.
 
 | In scope | Out of scope |
 | --- | --- |
-| `src/features/sky/*`, `desktop/*` (Electron + C# helper), `scripts/sky/*`, `tests/skyHarness.test.ts`, `tests/supabaseAuthFlow.test.ts`, `docs/SKYHARNESS_*`, `README-SKYHARNESS.md`, `.github/workflows/windows-build.yml` | OpenHarnex chat/engine internals (only additive touch-points reviewed) |
+| `src/features/sky/*`, `desktop/*` (Electron + C# helper), `scripts/sky/*`, `tests/skyHarnex.test.ts`, `tests/supabaseAuthFlow.test.ts`, `docs/SKYHARNEX_*`, `README-SKYHARNEX.md`, `.github/workflows/windows-build.yml` | OpenHarnex chat/engine internals (only additive touch-points reviewed) |
 | Small edits the previous agent made to existing files (`main.tsx`, `App.tsx`, `SettingsDialog`, `db/index`, `i18n`, `supabase`, `auth`, `siri-wave`) | Web deployment / Supabase dashboard config (owner-side steps, documented) |
 | Reverts of unrequested existing-UI changes (perf tier, plasma caps, low-tier CSS) | Commercial code-signing (no certificate exists here) |
 
@@ -36,7 +36,7 @@ and v1.0.1), taken over for remediation and delivery.
    against the OpenHarnex engine files the code builds on
    (`chatClient.ts`, `db/vault.ts`, `stores/providers.ts`, `lib/types`).
    Trace each user-visible promise in the docs to its implementing code.
-   Record defects with file:line evidence (see `SKYHARNESS_AUDIT_REPORT.md`).
+   Record defects with file:line evidence (see `SKYHARNEX_AUDIT_REPORT.md`).
 3. **Phase 2 — remediation.** Apply P0/P1 fixes, P2 reverts, naming and
    packaging corrections on this branch; add regression tests for every
    fixed defect that has a testable seam.
@@ -48,8 +48,8 @@ and v1.0.1), taken over for remediation and delivery.
    installers, SHA256SUMS, artifact upload. **No public Release/tag is
    created** — the repository is public and this project stays private.
 5. **Phase 4 — evidence & docs.** Record artifact names/sizes/hashes
-   (`SKYHARNESS_ARTIFACT_INVENTORY.md`), what was tested where
-   (`SKYHARNESS_TESTING.md`), and the residual-risk / manual-acceptance
+   (`SKYHARNEX_ARTIFACT_INVENTORY.md`), what was tested where
+   (`SKYHARNEX_TESTING.md`), and the residual-risk / manual-acceptance
    checklist for a real Windows machine.
 
 ## Environment limits (decide evidence policy up front)
@@ -72,16 +72,16 @@ and v1.0.1), taken over for remediation and delivery.
 
 - [x] Every P0 defect fixed; P1 fixed or explicitly documented; P2
       unrequested UI changes reverted (existing OpenHarnex UI untouched).
-- [x] Deliverables named `SkyHarness-Setup-1.0.0-sky.2.exe` /
-      `SkyHarness-Portable-1.0.0-sky.2.exe` + `SHA256SUMS.txt`.
+- [x] Deliverables named `SkyHarnex-Setup-1.0.0-sky.2.exe` /
+      `SkyHarnex-Portable-1.0.0-sky.2.exe` + `SHA256SUMS.txt`.
 - [x] `npm run verify` green on Linux (typecheck, 1609 unit + 83 DOM
       tests, production build).
 - [x] Regression tests added for kill-switch, change gate, STT, PKCE.
 - [x] CI builds the installers on a real Windows runner; artifacts only
       (no tag trigger, no public Release).
-- [x] Docs produced: this plan, `SKYHARNESS_AUDIT_REPORT.md`,
-      `SKYHARNESS_ARTIFACT_INVENTORY.md`, updated `README-SKYHARNESS.md`,
-      `SKYHARNESS_ARCHITECTURE.md`, `SKYHARNESS_SECURITY.md`,
-      `SKYHARNESS_TESTING.md`.
-- [ ] On-Windows manual acceptance (checklist in `SKYHARNESS_TESTING.md`)
+- [x] Docs produced: this plan, `SKYHARNEX_AUDIT_REPORT.md`,
+      `SKYHARNEX_ARTIFACT_INVENTORY.md`, updated `README-SKYHARNEX.md`,
+      `SKYHARNEX_ARCHITECTURE.md`, `SKYHARNEX_SECURITY.md`,
+      `SKYHARNEX_TESTING.md`.
+- [ ] On-Windows manual acceptance (checklist in `SKYHARNEX_TESTING.md`)
       — not executable in this sandbox, explicitly left to the reviewer.

@@ -2,7 +2,7 @@
 // client's auth config. The web Google sign-in must keep working under the
 // same config — PKCE with detectSessionInUrl exchanges the returned ?code=
 // on the way back from Google on BOTH surfaces. If this test breaks, web
-// login needs a deliberate re-check (see docs/SKYHARNESS_TESTING.md).
+// login needs a deliberate re-check (see docs/SKYHARNEX_TESTING.md).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createClient = vi.fn((..._args: unknown[]) => ({ auth: {} }));

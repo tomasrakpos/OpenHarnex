@@ -1,4 +1,4 @@
-// SkyHarness agent loop: observe → plan → safety gate → act → repeat.
+// SkyHarnex agent loop: observe → plan → safety gate → act → repeat.
 // - Only schema-validated JSON actions execute (see types.ts).
 // - Guide/dry-run never inject input; the helper is not even called.
 // - Every step is audited locally (no keys, no screenshot bytes in the log).

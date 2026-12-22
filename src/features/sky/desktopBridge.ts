@@ -1,9 +1,9 @@
 // Typed bridge to the Electron preload (`window.skyDesktop`).
-// On the web there is no bridge: SkyHarness stays hidden/disabled and the
+// On the web there is no bridge: SkyHarnex stays hidden/disabled and the
 // agent refuses to run instead of pretending to control the screen.
 //
 // Preview builds (`VITE_SKY_PREVIEW=1`, dev/preview only) substitute a
-// mock bridge so the SkyHarness UI can be reviewed in a plain browser.
+// mock bridge so the SkyHarnex UI can be reviewed in a plain browser.
 // The mock never controls anything: captures return null, execution is a
 // no-op, and the overlay is rendered inline by SkyLauncher.
 import type { SkyAction, SkyFrame, SkyWindowInfo } from "./types";

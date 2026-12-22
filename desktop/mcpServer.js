@@ -1,9 +1,9 @@
-// Optional local MCP-style server for SkyHarness.
+// Optional local MCP-style server for SkyHarnex.
 // Binds ONLY to 127.0.0.1 and requires a bearer token (SKY_MCP_TOKEN env,
 // 32+ chars). Exposes POST /observe and POST /act so other agents
 // (OpenCode/Claude Code/Codex) can drive the same helper. Disabled by
 // default: no token → no server. This is a small JSON HTTP surface, not a
-// full MCP streamable-HTTP implementation; see docs/SKYHARNESS_ARCHITECTURE.md.
+// full MCP streamable-HTTP implementation; see docs/SKYHARNEX_ARCHITECTURE.md.
 const http = require("node:http");
 
 function startMcpServer(helper, log) {
@@ -53,7 +53,7 @@ function startMcpServer(helper, log) {
           // here instead of reaching the native layer. NOTE: the renderer's
           // full safety gate (confirmations, blocklist, risky-name floor) is
           // NOT applied on this path; the bearer token is an explicit local
-          // trust opt-in (see docs/SKYHARNESS_SECURITY.md).
+          // trust opt-in (see docs/SKYHARNEX_SECURITY.md).
           const ALLOWED = new Set([
             "observe", "wait", "click", "double_click", "right_click", "type",
             "key", "scroll", "drag", "open_app", "focus_window", "launch_url",
@@ -69,7 +69,7 @@ function startMcpServer(helper, log) {
           send(200, {
             tools: [
               { name: "observe", description: "Capture the target window (password-masked)" },
-              { name: "act", description: "Execute one validated SkyHarness action" },
+              { name: "act", description: "Execute one validated SkyHarnex action" },
             ],
           });
         } else {
