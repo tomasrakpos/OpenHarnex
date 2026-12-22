@@ -49,28 +49,36 @@ Notes:
 - v1.0.0/v1.0.1 carry the defects listed in `SKYHARNEX_AUDIT_REPORT.md`
   (P0-1 overlay never renders in the packaged app, P0-2 in-app Stop does
   not stop the helper). **Treat them as superseded** by
-  `SkyHarnex-Setup-1.0.0-sky.5.exe` (below); they remain online only as
+  `SkyHarnex-Setup-1.0.0-sky.6.exe` (below); they remain online only as
   build history and were not taken down by this audit (owner decision).
 - Product name standardized to **SkyHarnex**: the v1.0.0 EXE assets were
   renamed in place (2026-12-22) to the `SkyHarnex-*` stems. That
   release's `SHA256SUMS.txt` content still lists the file names as they
   were at build time (the hash values are unchanged and still verify).
 
-## 2. Current build — `SkyHarnex-Setup-1.0.0-sky.5.exe` (+ portable)
+## 2. Current build — `SkyHarnex-Setup-1.0.0-sky.6.exe` (+ portable)
 
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
 from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected,
 product name standardized to SkyHarnex). Workflow artifact
-`SkyHarnex-Windows-16-6c3698decca2bc6ba51f2808d348fd3f310a75c7` (id 17550781168, 278,118,465 B, run 51066245425, 30-day retention, downloadable from the
+`SkyHarnex-Windows-17-bb3ad2df7ee568e45eec0b5d1cc55e8964769f7d` (id 17552891865, 278,118,045 B, run 51071950279, 30-day retention, downloadable from the
 Actions run page) contains:
 
 | File | SHA-256 |
 | --- | --- |
-| `SkyHarnex-Setup-1.0.0-sky.5.exe` | `2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200` |
-| `SkyHarnex-Portable-1.0.0-sky.5.exe` | `ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5` |
+| `SkyHarnex-Setup-1.0.0-sky.6.exe` | `093d4ea4b8b4bf2b591bbd7474077e0b1e5f88b7218f7ac7b97f4dea0fdfde76` |
+| `SkyHarnex-Portable-1.0.0-sky.6.exe` | `4c2887a99ac19519ae56f4fa50774c8c101da948c2c75a3e7b7d2e281877e656` |
 | `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
 ### Previous rounds (the pre-rename zips carry the temporary name of that era)
+
+Run 51066245425 (commit 6c3698d, v1.0.0-sky.5, sky UI fixes;
+artifact 278,118,465 B):
+
+| Role | SHA-256 |
+| --- | --- |
+| Setup installer | `2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200` |
+| Portable | `ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5` |
 
 Run 51058456694 (commit 4e4691f, v1.0.0-sky.4, first SkyHarnex-named
 build; artifact 278,118,170 B):
@@ -123,7 +131,8 @@ artifact (and whatever private channel you copy it to).
 | v1.0.1 | same branch, later commit | same |
 | 1.0.0-sky.2 / sky.3 | `arena/d1ea3966-openharnex` @ 288740c…b4636c2 (pre-rename rounds) | same workflow, no release step |
 | 1.0.0-sky.4 | `arena/d1ea3966-openharnex` @ 4e4691f | same workflow, no release step |
-| 1.0.0-sky.5 | `arena/d1ea3966-openharnex` @ 6c3698d (current) | same workflow, no release step |
+| 1.0.0-sky.5 | `arena/d1ea3966-openharnex` @ 6c3698d | same workflow, no release step |
+| 1.0.0-sky.6 | `arena/d1ea3966-openharnex` @ bb3ad2d (current) | same workflow, no release step |
 
 Signing status (honest): **self-signed test certificate at best**
 ("OpenHarnex Test (NOT FOR DISTRIBUTION)"), SmartScreen will warn unless
@@ -134,12 +143,12 @@ OV/EV certificate. See `SKYHARNEX_SECURITY.md` §Signing.
 
 ```powershell
 # PowerShell
-Get-FileHash .\SkyHarnex-Setup-1.0.0-sky.5.exe -Algorithm SHA256
+Get-FileHash .\SkyHarnex-Setup-1.0.0-sky.6.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt        # compare the two
 # Optional static inspection:
-#   & "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" verify /pa .\SkyHarnex-Setup-1.0.0-sky.5.exe
-#   7z l .\SkyHarnex-Setup-1.0.0-sky.5.exe          # NSIS listing
-#   clamscan .\SkyHarnex-Setup-1.0.0-sky.5.exe      # AV scan
+#   & "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" verify /pa .\SkyHarnex-Setup-1.0.0-sky.6.exe
+#   7z l .\SkyHarnex-Setup-1.0.0-sky.6.exe          # NSIS listing
+#   clamscan .\SkyHarnex-Setup-1.0.0-sky.6.exe      # AV scan
 ```
 
 ```bash

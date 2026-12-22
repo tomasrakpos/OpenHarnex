@@ -92,21 +92,25 @@ private. Deliverables are workflow artifacts only.
 | 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | pre-rename round (278,117,838 B) |
 | 51055383112 | b4636c2 | ✅ success — v1.0.0-sky.3, Supabase-enabled build | pre-rename round (278,118,262 B) |
 | 51058456694 | 4e4691f | ✅ success — v1.0.0-sky.4, first SkyHarnex-named build | `SkyHarnex-Windows-15-4e4691fa…` (278,118,170 B) |
-| 51066245425 | 6c3698d | ✅ success — **v1.0.0-sky.5, current build (sky UI fixes)** | `SkyHarnex-Windows-16-6c3698de…` (278,118,465 B) |
+| 51066245425 | 6c3698d | ✅ success — v1.0.0-sky.5, sky UI fixes | `SkyHarnex-Windows-16-6c3698de…` (278,118,465 B) |
+| 51071950279 | bb3ad2d | ✅ success — **v1.0.0-sky.6, current build (site glass material + compact box)** | `SkyHarnex-Windows-17-bb3ad2df…` (278,118,045 B) |
 
 Artifact names of the pre-rename rounds used the product's temporary
 name of that time; run pages remain the source of truth for those.
 
-**SHA-256 of the delivered installers** (current round v1.0.0-sky.5,
+**SHA-256 of the delivered installers** (current round v1.0.0-sky.6,
 recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200  SkyHarnex-Setup-1.0.0-sky.5.exe
-ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5  SkyHarnex-Portable-1.0.0-sky.5.exe
+093d4ea4b8b4bf2b591bbd7474077e0b1e5f88b7218f7ac7b97f4dea0fdfde76  SkyHarnex-Setup-1.0.0-sky.6.exe
+4c2887a99ac19519ae56f4fa50774c8c101da948c2c75a3e7b7d2e281877e656  SkyHarnex-Portable-1.0.0-sky.6.exe
 ```
 
-Previous rounds (hashes recovered the same way): run 51058456694
+Previous rounds (hashes recovered the same way): run 51066245425
+(sky.5) — Setup `2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200`,
+Portable `ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5`;
+run 51058456694
 (sky.4) — Setup `62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2`,
 Portable `c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824`;
 run 51055383112 (sky.3, Supabase-enabled) — Setup
