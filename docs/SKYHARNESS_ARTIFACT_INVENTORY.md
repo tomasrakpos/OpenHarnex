@@ -54,26 +54,32 @@ Notes:
 - The v1.0.1 assets use the drifted "SkyHarnex" name; v1.0.0 already used
   the required `SkyHarness-*` stems.
 
-## 2. Current build — `SkyHarness-Setup-1.0.0-sky.2.exe` (+ portable)
+## 2. Current build — `SkyHarness-Setup-1.0.0-sky.3.exe` (+ portable)
 
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
-from branch `arena/d1ea3966-openharnex` (remediated tree).
-
-**Definitive run 51047870678 (commit 59c7596) — success.** Workflow
-artifact `SkyHarness-Windows-13-59c75968cdd35f47c83f1ec2bde40da5d44a2f5e`
-(id 17542671601, 278,117,838 B, 30-day retention, downloadable from the
+from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected
+build). **Definitive run 51055383112 (commit b4636c2) — success.** Workflow
+artifact `SkyHarness-Windows-14-b4636c2e4bda420ec9a737e6eee2620e49074b83`
+(id 17546320673, 278,118,262 B, 30-day retention, downloadable from the
 Actions run page) contains:
+
+| File | SHA-256 |
+| --- | --- |
+| `SkyHarness-Setup-1.0.0-sky.3.exe` | `681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d` |
+| `SkyHarness-Portable-1.0.0-sky.3.exe` | `80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6` |
+| `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
+
+### Previous round (v1.0.0-sky.2, BYOK-only build)
+
+Run 51047870678 (commit 59c7596), artifact
+`SkyHarness-Windows-13-59c75968…` (278,117,838 B):
 
 | File | SHA-256 |
 | --- | --- |
 | `SkyHarness-Setup-1.0.0-sky.2.exe` | `a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e` |
 | `SkyHarness-Portable-1.0.0-sky.2.exe` | `fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea` |
-| `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
-Hashes recovered from the run's annotations via the Checks API (blob
-downloads are impossible from the audit sandbox — see Evidence limits);
-cross-check them against `SHA256SUMS.txt` after you download. An earlier
-run (51045960618, commit 288740c) produced
+An earlier run (51045960618, commit 288740c) produced
 `SkyHarness-Windows-12-288740c…` (278,117,874 B) from the same source
 before the checksum-annotation step existed.
 

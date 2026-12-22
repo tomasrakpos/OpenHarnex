@@ -90,14 +90,26 @@ private. Deliverables are workflow artifacts only.
 | --- | --- | --- | --- |
 | 51045960618 | 288740c | ✅ success (all steps, incl. helper ping smoke) | `SkyHarness-Windows-12-288740c…` (278,117,874 B) |
 | 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | `SkyHarness-Windows-13-59c7596…` (278,117,838 B) |
+| 51055383112 | b4636c2 | ✅ success — **v1.0.0-sky.3, Supabase-enabled build** | `SkyHarness-Windows-14-b4636c2…` (278,118,262 B) |
 
-**SHA-256 of the delivered installers** (run 51047870678, recovered from
+**SHA-256 of the delivered installers** (run 51055383112, recovered from
 the run annotations; also inside the artifact's `SHA256SUMS.txt`):
 
 ```
-a10d2357276abdf541f1e3fdcc4e5fbe51742fa6fdbe38c142c5b5f45cc4879e  SkyHarness-Setup-1.0.0-sky.2.exe
-fc9e34f5aa575c83419a81236641725c952f5f98566b693732f7820bd816a6ea  SkyHarness-Portable-1.0.0-sky.2.exe
+681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d  SkyHarness-Setup-1.0.0-sky.3.exe
+80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6  SkyHarness-Portable-1.0.0-sky.3.exe
 ```
+
+(Hashes of the previous sky.2 round — run 51047870678 — are recorded in
+`SKYHARNESS_ARTIFACT_INVENTORY.md`. sky.3 differs from sky.2 only in
+build configuration: the web bundle now carries the Supabase client
+config so sign-in/account sync work in the desktop app.)
+
+From v1.0.0-sky.3 on, CI builds ship **Supabase-connected**:
+`VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY` (public anon client key
+only) are baked into `dist/` at build time, and the desktop OAuth
+redirect `openharnex://auth/callback` is allow-listed in the Supabase
+project. Earlier builds were BYOK-only (no account system).
 
 In the non-blocking full-suite step of both runs, exactly four
 **pre-existing, Windows-runner-sensitive** tests fail (they pass on

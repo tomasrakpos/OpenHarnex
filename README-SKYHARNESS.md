@@ -48,16 +48,19 @@ already added in OpenHarnex. Private project; not for public release.
 ## Google sign-in (desktop app)
 
 The desktop app opens Google sign-in in its own child window and returns
-here when done — no system-browser round trip. One-time setup in the
+here when done — no system-browser round trip. Required in the
 **Supabase dashboard → Authentication → URL Configuration → Redirect
-URLs**: add
+URLs**:
 
 ```
 openharnex://auth/callback
 ```
 
-Without that entry Supabase will reject the desktop redirect. The web
-(Cloudflare Pages) sign-in flow is unchanged and needs nothing.
+This entry is **already configured** in the project (2026-12-22), and
+CI builds from v1.0.0-sky.3 on bake `VITE_SUPABASE_URL` +
+`VITE_SUPABASE_ANON_KEY` (public anon client key) into the bundle, so
+sign-in works out of the box. The web (Cloudflare Pages) sign-in flow
+is unchanged.
 
 ## Shortcuts
 
