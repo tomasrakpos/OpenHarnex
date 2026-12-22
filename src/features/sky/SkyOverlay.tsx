@@ -60,7 +60,7 @@ import { normalizeBaseUrl } from "@/lib/normalize";
 import { resolveTier, suggestedMeta } from "@/lib/registry";
 import { describeAction, type SkyAction } from "./types";
 import { useSkyStore } from "./store";
-import { SttError, startBlobStt, startWebStt, sttDestination, type SttSession } from "./stt";
+import { SttError, startBlobStt, startBuiltinStt, startWebStt, sttDestination, type SttSession } from "./stt";
 import { isSkyPreview, skyDesktop } from "./desktopBridge";
 import { prettyModelName, useProvidersStore, type ProviderDraft } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
@@ -658,6 +658,16 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
       );
       return;
     }
+    // Built-in whisper (sky.8): mic → PCM16 chunks → the native helper's
+    // whisper runtime. Nothing leaves the machine.
+    if (destination === "device") {
+      begin(
+        startBuiltinStt(s, (txt) => {
+          setInterim(txt);
+        }),
+      );
+      return;
+    }
     // Local Whisper server / cloud transcription: record one clip with
     // MediaRecorder, then transcribe it at the configured destination (the
     // settings panel states where the audio goes before first use).
@@ -913,10 +923,33 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
     }
   }, [pModels, pSelected, pDetected, pSaving, findExistingProvider, updateProvider, createProvider, addModels, skyUpdate, setSay, t, panelMorph.close]);
 
+  // ── sky.8 overlay-size sequencing ─────────────────────────────────
+  // The size-jump bug: the morph measures against the overlay *window*
+  // (stage.clientWidth). If the window is still the old size at measure
+  // time, the box is computed small and only "grows" when the desktop
+  // setBounds lands later. setOverlaySize resolves once the window has
+  // actually been resized, so awaiting it BEFORE opening/closing the
+  // morph gives a clean, correctly-sized animation from frame one.
+  const resizeThen = React.useCallback(
+    (size: "chip" | "bar" | "panel", fn: () => void) => {
+      let pending: unknown;
+      try {
+        pending = skyDesktop()?.setOverlaySize?.(size);
+      } catch {
+        pending = undefined;
+      }
+      void Promise.resolve(pending).then(fn, fn);
+    },
+    [],
+  );
+  const openBar = React.useCallback(() => resizeThen("bar", barMorph.open), [resizeThen, barMorph.open]);
+  const closeBarToChip = React.useCallback(() => resizeThen("chip", barMorph.close), [resizeThen, barMorph.close]);
+  const openPanel = React.useCallback(() => resizeThen("panel", panelMorph.open), [resizeThen, panelMorph.open]);
+  const closePanelToBar = React.useCallback(() => resizeThen("bar", panelMorph.close), [resizeThen, panelMorph.close]);
   const closeEverything = React.useCallback(() => {
-    panelMorph.close();
-    window.setTimeout(() => barMorph.close(), 520);
-  }, [panelMorph.close, barMorph.close]);
+    resizeThen("bar", panelMorph.close);
+    window.setTimeout(() => resizeThen("chip", barMorph.close), 520);
+  }, [resizeThen, panelMorph.close, barMorph.close]);
 
   const sayLine = translatedError || (listening && interim ? interim : "") || lastSay;
 
@@ -964,7 +997,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 ref={logoBtnRef}
                 type="button"
                 className="sky-logo-btn"
-                onClick={barMorph.open}
+                onClick={openBar}
                 onPointerEnter={() => setHover(true)}
                 onPointerLeave={() => setHover(false)}
                 aria-expanded={barMorph.mounted}
@@ -1059,7 +1092,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                         ref={dotsBtnRef}
                         type="button"
                         className="sky-dots-btn"
-                        onClick={panelMorph.open}
+                        onClick={openPanel}
                         aria-label={t("sky.quick.open")}
                         title={t("sky.quick.open")}
                       >
@@ -1068,7 +1101,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                       <button
                         type="button"
                         className="sky-dots-btn"
-                        onClick={barMorph.close}
+                        onClick={closeBarToChip}
                         aria-label={t("common.close")}
                         title={t("common.close")}
                       >
@@ -1114,7 +1147,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                   onKeyDownCapture={(e) => {
                     if (e.key === "Escape" && !e.nativeEvent.isComposing) {
                       e.stopPropagation();
-                      panelMorph.close();
+                      closePanelToBar();
                     }
                   }}
                 >
@@ -1126,7 +1159,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                     <button
                       type="button"
                       className="sky-ghost-btn"
-                      onClick={panelMorph.close}
+                      onClick={closePanelToBar}
                       aria-label={t("common.close")}
                       title={t("common.close")}
                     >

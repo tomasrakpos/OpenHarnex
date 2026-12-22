@@ -144,6 +144,16 @@ class HelperClient {
   execute(action, opts) {
     return this.call("execute", { action, ...(opts || {}) }, 30000);
   }
+
+  // Built-in voice typing (sky.8): whisper inside the helper. Model loads
+  // can take a few seconds on cold start; transcribe is per-chunk.
+  sttLoad(payload) {
+    return this.call("stt.load", payload || {}, 120000);
+  }
+
+  sttTranscribe(payload) {
+    return this.call("stt.transcribe", payload || {}, 120000);
+  }
 }
 
 module.exports = { HelperClient };

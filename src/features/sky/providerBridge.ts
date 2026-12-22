@@ -126,6 +126,12 @@ export interface PlannerStepInput {
   settings: SkySettings;
   proxyUrl?: string;
   signal: AbortSignal;
+  /**
+   * Streaming narration (sky.8, Freefall-style): called with partial model
+   * output as it arrives so the overlay can speak while the planner works
+   * instead of staying silent until the action JSON lands.
+   */
+  onNarrate?: (partialText: string) => void;
 }
 
 export interface PlannerStepOutput {
@@ -138,7 +144,7 @@ export interface PlannerStepOutput {
 
 /** One planner turn: screenshot + history in, one validated JSON action out. */
 export async function plannerStep(input: PlannerStepInput): Promise<PlannerStepOutput> {
-  const { resolved, getKey, instruction, history, frame, settings, proxyUrl, signal } = input;
+  const { resolved, getKey, instruction, history, frame, settings, proxyUrl, signal, onNarrate } = input;
   const apiKey = (await getKey(resolved.provider.id)) ?? "";
   const historyText = history.length
     ? `\n\nPrevious steps:\n${history.slice(-12).map((h, i) => `${i + 1}. ${h}`).join("\n")}`
@@ -156,6 +162,7 @@ export async function plannerStep(input: PlannerStepInput): Promise<PlannerStepO
   ];
 
   let text = "";
+  let narrateLastAt = 0;
   const result = await streamChat({
     provider: resolved.provider,
     apiKey,
@@ -166,6 +173,15 @@ export async function plannerStep(input: PlannerStepInput): Promise<PlannerStepO
     proxyUrl,
     onDelta: (delta) => {
       if (delta.text) text += delta.text;
+      if (onNarrate && delta.text) {
+        // Throttled narration: speak the model's visible thinking at a
+        // human cadence, never more than ~2×/second.
+        const now = Date.now();
+        if (now - narrateLastAt >= 500) {
+          narrateLastAt = now;
+          onNarrate(text);
+        }
+      }
     },
   });
 

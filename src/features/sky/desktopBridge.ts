@@ -22,6 +22,24 @@ export interface SkyDesktopBridge {
    */
   requestKillSwitch?(): Promise<void>;
   pingHelper(): Promise<{ ok: boolean; version?: string; detail?: string }>;
+  /** Load a ggml whisper model into the helper's built-in STT runtime. */
+  sttLoad?(payload: { modelPath?: string; language?: string }): Promise<{ ok: boolean; detail?: string; path?: string }>;
+  /**
+   * Transcribe one PCM16/16 kHz mono clip (base64) with the built-in
+   * whisper runtime — audio never leaves the machine.
+   */
+  sttTranscribe?(payload: {
+    pcm16Base64: string;
+    language?: string;
+  }): Promise<{ ok: boolean; text?: string; detail?: string }>;
+  /**
+   * Download a ggml model into the app data dir (default:
+   * large-v3-turbo-q5_0). Optional; the user may instead point the
+   * settings at their own ggml file.
+   */
+  sttDownloadModel?(payload: { url?: string }): Promise<{ ok: boolean; path?: string; detail?: string }>;
+  /** Live download progress for the model fetch. */
+  onSttDownloadProgress?(cb: (info: { received: number; total: number; done?: boolean }) => void): () => void;
   /** Show/hide the floating overlay window (no focus steal). */
   setOverlayVisible(visible: boolean): Promise<void>;
   /**
@@ -64,6 +82,10 @@ function createPreviewBridge(): SkyDesktopBridge {
     execute: async () => ({ ok: true }),
     requestKillSwitch: async () => undefined,
     pingHelper: async () => ({ ok: true, version: "preview" }),
+    sttLoad: async () => ({ ok: false, detail: "preview" }),
+    sttTranscribe: async () => ({ ok: false, detail: "preview" }),
+    sttDownloadModel: async () => ({ ok: false, detail: "preview" }),
+    onSttDownloadProgress: () => () => undefined,
     setOverlayVisible: async (visible) => {
       window.dispatchEvent(new CustomEvent(PREVIEW_OVERLAY_EVENT, { detail: visible }));
     },

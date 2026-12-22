@@ -90,7 +90,44 @@ export function SkySettingsPanel() {
 
   const dest = sttDestination(settings);
   const noticeKey =
-    dest === "local-server" ? "sky.dataNoticeLocal" : dest === "cloud" ? "sky.dataNoticeCloud" : "sky.dataNoticeWeb";
+    dest === "local-server"
+      ? "sky.dataNoticeLocal"
+      : dest === "cloud"
+        ? "sky.dataNoticeCloud"
+        : dest === "device"
+          ? "sky.dataNoticeDevice"
+          : "sky.dataNoticeWeb";
+  // Built-in whisper model state (sky.8).
+  const [sttModelState, setSttModelState] = React.useState<string>("");
+  const [sttModelDownloading, setSttModelDownloading] = React.useState(false);
+  const [sttModelPct, setSttModelPct] = React.useState(0);
+  const downloadSttModel = React.useCallback(async () => {
+    const bridge = window.skyDesktop;
+    if (!bridge?.sttDownloadModel) {
+      setSttModelState(t("sky.sttModelDesktopOnly"));
+      return;
+    }
+    setSttModelState("");
+    setSttModelDownloading(true);
+    setSttModelPct(0);
+    const off = bridge.onSttDownloadProgress?.((info) => {
+      if (info.total > 0) setSttModelPct(Math.min(100, Math.round((info.received / info.total) * 100)));
+    });
+    try {
+      const res = await bridge.sttDownloadModel({});
+      if (res?.ok && res.path) {
+        setSttModelState(t("sky.sttModelReady"));
+        void update({ sttModelPath: res.path });
+      } else {
+        setSttModelState(res?.detail || t("sky.sttFailed"));
+      }
+    } catch (err) {
+      setSttModelState(err instanceof Error ? err.message : t("sky.sttFailed"));
+    } finally {
+      off?.();
+      setSttModelDownloading(false);
+    }
+  }, [t, update]);
 
   return (
     <div className="space-y-3">
@@ -189,11 +226,38 @@ export function SkySettingsPanel() {
                 aria-label={t("sky.sttBackend")}
               >
                 <option value="web">{t("sky.stt.web")}</option>
+                <option value="builtin">{t("sky.stt.builtin")}</option>
                 <option value="local">{t("sky.stt.local")}</option>
                 <option value="cloud">{t("sky.stt.cloud")}</option>
               </select>
               <p className="sky-hint">{t(noticeKey as never)}</p>
             </div>
+            {settings.sttBackend === "builtin" ? (
+              <div className="sky-field">
+                <Label className="text-[12px]">{t("sky.sttModel")}</Label>
+                <Input
+                  value={settings.sttModelPath}
+                  onChange={(e) => void update({ sttModelPath: e.target.value })}
+                  placeholder="ggml-large-v3-turbo-q5_0.bin"
+                  dir="ltr"
+                />
+                <div className="sky-row" style={{ marginTop: 8 }}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={sttModelDownloading}
+                    onClick={() => void downloadSttModel()}
+                  >
+                    {sttModelDownloading
+                      ? t("sky.sttModelDownloading") + (sttModelPct ? ` ${sttModelPct}%` : "")
+                      : t("sky.sttModelDownload")}
+                  </Button>
+                  {sttModelState ? <p className="sky-hint">{sttModelState}</p> : null}
+                </div>
+                <p className="sky-hint">{t("sky.sttModelHint")}</p>
+              </div>
+            ) : null}
             <div className="sky-grid">
               <div className="sky-field">
                 <Label className="text-[12px]">{t("sky.sttLanguage")}</Label>

@@ -20,6 +20,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Whisper.net;
 
 namespace SkyHelper
 {
@@ -30,6 +31,16 @@ namespace SkyHelper
         private static IntPtr hookId = IntPtr.Zero;
         private static LowLevelKeyboardProc hookProc;
         private static long lastEscTick;
+
+        // Built-in voice typing (sky.8): one whisper.cpp runtime inside the
+        // helper via Whisper.net. The model file (ggml-large-v3-turbo-q5_0 or
+        // any ggml the user already has) is loaded once and reused; audio
+        // arrives as base64 PCM16/16 kHz from the renderer's mic capture.
+        private static WhisperFactory whisperFactory;
+        private static WhisperProcessor whisperProcessor;
+        private static readonly object whisperLock = new object();
+        private static string whisperModelPath = "";
+        private static string whisperLanguage = "";
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -118,6 +129,12 @@ namespace SkyHelper
                             stopped = true;
                             result = Ok();
                             break;
+                        case "stt.load":
+                            result = SttLoad(root);
+                            break;
+                        case "stt.transcribe":
+                            result = SttTranscribe(root);
+                            break;
                         default:
                             throw new InvalidOperationException("unknown cmd: " + cmd);
                     }
@@ -159,6 +176,71 @@ namespace SkyHelper
                 return true;
             }
             return false;
+        }
+
+        /* ---------------- built-in voice typing (whisper) ---------------- */
+
+        private static object SttLoad(JsonElement root)
+        {
+            GetStr(root, "modelPath", out var modelPath);
+            GetStr(root, "language", out var language);
+            if (string.IsNullOrWhiteSpace(language)) language = "auto";
+            if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
+                throw new InvalidOperationException("model-missing: " + (modelPath ?? ""));
+            lock (whisperLock)
+            {
+                if (whisperProcessor != null && whisperModelPath == modelPath && whisperLanguage == language)
+                    return new { path = modelPath, language, cached = true };
+                if (whisperProcessor != null)
+                {
+                    try { whisperProcessor.Dispose(); } catch { /* best effort */ }
+                    whisperProcessor = null;
+                }
+                if (whisperFactory != null && whisperModelPath != modelPath)
+                {
+                    try { whisperFactory.Dispose(); } catch { /* best effort */ }
+                    whisperFactory = null;
+                }
+                if (whisperFactory == null) whisperFactory = WhisperFactory.FromPath(modelPath);
+                // "auto" is special-cased inside whisper.cpp → auto-detect.
+                whisperProcessor = whisperFactory.CreateBuilder()
+                    .WithLanguage(language)
+                    .WithThreads(Math.Max(2, Environment.ProcessorCount / 2))
+                    .Build();
+                whisperModelPath = modelPath;
+                whisperLanguage = language;
+            }
+            return new { path = modelPath, language, cached = false };
+        }
+
+        private static object SttTranscribe(JsonElement root)
+        {
+            GetStr(root, "pcm16Base64", out var b64);
+            if (string.IsNullOrWhiteSpace(b64))
+                throw new InvalidOperationException("missing pcm16Base64");
+            byte[] pcm = Convert.FromBase64String(b64);
+            int sampleCount = pcm.Length / 2;
+            if (sampleCount == 0) return new { text = "", samples = 0 };
+            float[] samples = new float[sampleCount];
+            for (int i = 0; i < sampleCount; i++)
+                samples[i] = (short)(pcm[2 * i] | (pcm[2 * i + 1] << 8)) / 32768f;
+
+            lock (whisperLock)
+            {
+                if (whisperProcessor == null)
+                    throw new InvalidOperationException("not-loaded");
+                var text = new StringBuilder();
+                int segments = 0;
+                Task.Run(async () =>
+                {
+                    await foreach (var seg in whisperProcessor.ProcessAsync(samples))
+                    {
+                        text.Append(seg.Text);
+                        segments++;
+                    }
+                }).GetAwaiter().GetResult();
+                return new { text = text.ToString().Trim(), segments, samples = sampleCount };
+            }
         }
 
         private static object DoCapture(JsonElement root)

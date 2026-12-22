@@ -241,6 +241,84 @@ function createTray() {
   });
 }
 
+// ── Built-in voice typing: on-demand whisper model download (sky.8) ──
+// Downloads a ggml model (default: large-v3-turbo-q5_0, ~547 MB) into the
+// per-user SkyHarnex data dir. The user may instead point the settings at
+// their own ggml file (BYOM) and skip this entirely. Progress is pushed to
+// the renderer so the settings panel can show a live bar.
+const https = require("node:https");
+const DEFAULT_STT_MODEL_URL =
+  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+
+function sttModelDir() {
+  return path.join(app.getPath("userData"), "models");
+}
+
+function downloadSttModel(payload) {
+  const url = typeof payload?.url === "string" && payload.url.startsWith("https://") ? payload.url : DEFAULT_STT_MODEL_URL;
+  const dest = path.join(sttModelDir(), path.basename(new URL(url).pathname) || "ggml-model.bin");
+  fs.mkdirSync(sttModelDir(), { recursive: true });
+  return new Promise((resolve, reject) => {
+    const emit = (info) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send("sky:stt-download-progress", info);
+      }
+    };
+    const fail = (err) => {
+      try {
+        fs.rmSync(dest + ".part", { force: true });
+      } catch {
+        /* nothing to clean */
+      }
+      reject(err);
+    };
+    const get = (follow, hops) => {
+      https
+        .get(follow, (res) => {
+          if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 5) {
+            res.resume();
+            get(res.headers.location, hops + 1);
+            return;
+          }
+          if (res.statusCode !== 200) {
+            res.resume();
+            fail(new Error(`download failed: HTTP ${res.statusCode}`));
+            return;
+          }
+          const total = Number(res.headers["content-length"] || 0);
+          let received = 0;
+          let lastEmit = 0;
+          const out = fs.createWriteStream(dest + ".part");
+          res.on("data", (chunk) => {
+            received += chunk.length;
+            const now = Date.now();
+            if (now - lastEmit > 400) {
+              lastEmit = now;
+              emit({ received, total, dest });
+            }
+          });
+          res.pipe(out);
+          out.on("finish", () => {
+            out.close(() => {
+              try {
+                fs.renameSync(dest + ".part", dest);
+              } catch (err) {
+                fail(err instanceof Error ? err : new Error("rename failed"));
+                return;
+              }
+              emit({ received, total, dest, done: true });
+              resolve({ ok: true, path: dest, bytes: received });
+            });
+          });
+          out.on("error", fail);
+          res.on("error", fail);
+        })
+        .on("error", fail);
+    };
+    get(url, 0);
+  });
+}
+
 function registerIpc() {
   ipcMain.handle("sky:capture", async (_event, opts) => {
     if (!helper?.available) return null;
@@ -285,6 +363,30 @@ function registerIpc() {
       return { ok: true, version: result?.version };
     } catch (err) {
       return { ok: false, detail: err instanceof Error ? err.message : "helper unreachable" };
+    }
+  });
+  // ── Built-in voice typing (sky.8) ─────────────────────────────────
+  ipcMain.handle("sky:stt-load", async (_event, payload) => {
+    if (!helper?.available) return { ok: false, detail: "native helper not found (SkyHelper.exe)" };
+    try {
+      return { ok: true, ...(await helper.sttLoad(payload || {})) };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : "stt load failed" };
+    }
+  });
+  ipcMain.handle("sky:stt-transcribe", async (_event, payload) => {
+    if (!helper?.available) return { ok: false, detail: "native helper not found (SkyHelper.exe)" };
+    try {
+      return { ok: true, ...(await helper.sttTranscribe(payload || {})) };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : "stt transcribe failed" };
+    }
+  });
+  ipcMain.handle("sky:stt-download", async (_event, payload) => {
+    try {
+      return await downloadSttModel(payload || {});
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : "download failed" };
     }
   });
   ipcMain.handle("sky:set-overlay-visible", (_event, visible) => setOverlayVisible(Boolean(visible)));

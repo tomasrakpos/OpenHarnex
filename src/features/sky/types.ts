@@ -19,7 +19,7 @@ export type SkyStatus =
 
 /** STT backends. `web` = Web Speech API, `local` = loopback whisper server,
  *  `cloud` = OpenAI-compatible transcription via the user's provider. */
-export type SttBackend = "web" | "local" | "cloud";
+export type SttBackend = "web" | "local" | "cloud" | "builtin";
 
 export const SKY_ACTION_KINDS = [
   "observe",
@@ -111,6 +111,12 @@ export interface SkySettings {
   /** Cloud STT provider/model (uses the user's own key). */
   sttProviderId: string;
   sttModelId: string;
+  /**
+   * Built-in whisper (sky.8): path to a ggml model file — the user's own
+   * ggml-large-v3-turbo-q5_0.bin or the on-demand download target. Empty =
+   * app-data default (downloaded via the settings panel).
+   */
+  sttModelPath: string;
   maxSteps: number;
   maxTokensBudget: number;
   stepTimeoutMs: number;
@@ -138,6 +144,7 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   sttLocalUrl: "http://127.0.0.1:8178",
   sttProviderId: "",
   sttModelId: "whisper-1",
+  sttModelPath: "",
   maxSteps: 25,
   maxTokensBudget: 50000,
   stepTimeoutMs: 60000,

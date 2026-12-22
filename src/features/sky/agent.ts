@@ -52,6 +52,34 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * Retry wrapper (sky.8, Freefall-style resilience): transient network/helper
+ * failures get 2 retries with abort-aware backoff instead of killing the
+ * task. Aborts always propagate immediately — Stop must stay instant.
+ */
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  signal: AbortSignal,
+  opts: { retries?: number; baseDelayMs?: number; label?: string } = {},
+): Promise<T> {
+  const retries = opts.retries ?? 2;
+  const base = opts.baseDelayMs ?? 900;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (signal.aborted) throw new Error("aborted");
+    try {
+      return await fn();
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.message === "aborted")) throw err;
+      lastErr = err;
+      if (attempt === retries) break;
+      const delay = base * Math.pow(2, attempt) + Math.random() * 250;
+      await sleep(delay, signal).catch(() => undefined);
+    }
+  }
+  throw lastErr;
+}
+
 export class SkyAgent {
   private controller: AbortController | null = null;
   readonly killSwitch = new KillSwitch();
@@ -148,6 +176,10 @@ export class SkyAgent {
     let tokensOut = 0;
     let frame: SkyFrame | null = null;
     let stepIndex = 0;
+    // Resilience (sky.8): a transient planner failure records an error step
+    // and the loop continues; only repeated consecutive failures stop the
+    // task. This is what keeps long runs alive through blips.
+    let consecutiveFailures = 0;
 
     const audit = async (tool: string, target: string, result: string) => {
       await addSkyAudit({ id: uid("skya"), taskId, at: Date.now(), tool, target, result }).catch(() => undefined);
@@ -189,9 +221,14 @@ export class SkyAgent {
         //    and its image tokens entirely.)
         if (desktop) {
           events.onStatus("thinking");
-          const next = await desktop.capture(
-            settings.privateApp ? { title: settings.privateApp, privateApp: settings.privateApp } : undefined,
-          );
+          const next = await withRetry(
+            () =>
+              desktop.capture(
+                settings.privateApp ? { title: settings.privateApp, privateApp: settings.privateApp } : undefined,
+              ),
+            signal,
+            { label: "capture" },
+          ).catch(() => null);
           if (next) {
             const thumb = await frameThumbnail(next);
             if (thumb) {
@@ -207,18 +244,67 @@ export class SkyAgent {
           }
         }
 
-        // 2. Plan one validated action
+        // 2. Plan one validated action. Streaming narration: the model's
+        //    partial output reaches the overlay as it arrives (throttled),
+        //    so the user sees/hears progress while the planner works —
+        //    the stream must not fall silent just because a chunk is late.
         events.onStatus("thinking");
-        const planned = await plannerStep({
-          resolved: planner,
-          getKey,
-          instruction,
-          history,
-          frame,
-          settings,
-          proxyUrl,
+        let narrateTimer: number | null = null;
+        let narratePending = "";
+        let planned: Awaited<ReturnType<typeof plannerStep>>;
+        try {
+          planned = await withRetry(
+          () =>
+            plannerStep({
+              resolved: planner,
+              getKey,
+              instruction,
+              history,
+              frame,
+              settings,
+              proxyUrl,
+              signal,
+              onNarrate: (partial) => {
+                // Environment-safe scheduling: tests run in node (no
+                // `window`), the app in the browser. Narration must never
+                // break planning either way.
+                narratePending = partial;
+                if (narrateTimer === null) {
+                  narrateTimer = setTimeout(() => {
+                    narrateTimer = null;
+                    const visible = narratePending.replace(/\s+/g, " ").trim().slice(-180);
+                    if (visible) events.onSay?.(visible);
+                  }, 600) as unknown as number;
+                }
+              },
+            }),
           signal,
+          { label: "plan" },
+        ).finally(() => {
+          if (narrateTimer !== null) {
+            clearTimeout(narrateTimer);
+            narrateTimer = null;
+          }
         });
+        } catch (err) {
+          if (signal.aborted || (err instanceof Error && err.message === "aborted")) throw err;
+          // Transient planner failure after all retries: record, back off a
+          // beat and keep the task alive — one blip must not end the run.
+          consecutiveFailures += 1;
+          await recordStep({ kind: "observe" }, "error", err instanceof Error ? err.message : "plan failed");
+          if (consecutiveFailures >= 3) {
+            return finish("error", {
+              error: err instanceof Error ? err.message : "plan failed",
+              steps: stepIndex,
+              tokensIn,
+              tokensOut,
+            });
+          }
+          await sleep(1500 * consecutiveFailures, signal).catch(() => undefined);
+          stepIndex += 1;
+          continue;
+        }
+        consecutiveFailures = 0;
         tokensIn += planned.tokensIn;
         tokensOut += planned.tokensOut;
         if (tokensIn + tokensOut > Math.max(1, settings.maxTokensBudget)) {
