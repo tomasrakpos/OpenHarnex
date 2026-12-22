@@ -61,17 +61,16 @@ Notes:
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
 from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected,
 product name standardized to SkyHarnex). Workflow artifact
-`SkyHarnex-Windows-<run>-<sha>` (30-day retention, downloadable from the
+`SkyHarnex-Windows-15-4e4691fa96d736b67f0be4fbaaf411d1e3235a67` (id 17548010316, 278,118,170 B, run 51058456694, 30-day retention, downloadable from the
 Actions run page) contains:
 
 | File | SHA-256 |
 | --- | --- |
-| `SkyHarnex-Setup-1.0.0-sky.4.exe` | `<PENDING-SKY4-SETUP>` |
-| `SkyHarnex-Portable-1.0.0-sky.4.exe` | `<PENDING-SKY4-PORTABLE>` |
+| `SkyHarnex-Setup-1.0.0-sky.4.exe` | `62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2` |
+| `SkyHarnex-Portable-1.0.0-sky.4.exe` | `c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824` |
 | `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
-### Previous rounds (pre-rename builds — filenames in those zips carry
-### the product's temporary name of that time)
+### Previous rounds (pre-rename builds — zip filenames carry the temporary name of that era)
 
 Run 51055383112 (commit b4636c2, v1.0.0-sky.3, Supabase-enabled;
 artifact 278,118,262 B):

@@ -91,7 +91,7 @@ private. Deliverables are workflow artifacts only.
 | 51045960618 | 288740c | ✅ success (all steps, incl. helper ping smoke) | pre-rename round (278,117,874 B) |
 | 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | pre-rename round (278,117,838 B) |
 | 51055383112 | b4636c2 | ✅ success — v1.0.0-sky.3, Supabase-enabled build | pre-rename round (278,118,262 B) |
-| (v1.0.0-sky.4 — current, see below) | | | `SkyHarnex-Windows-…` |
+| 51058456694 | 4e4691f | ✅ success — **v1.0.0-sky.4, current SkyHarnex-named build** | `SkyHarnex-Windows-15-4e4691fa…` (278,118,170 B) |
 
 Artifact names of the pre-rename rounds used the product's temporary
 name of that time; run pages remain the source of truth for those.
@@ -101,8 +101,8 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-<PENDING-SKY4-SETUP>  SkyHarnex-Setup-1.0.0-sky.4.exe
-<PENDING-SKY4-PORTABLE>  SkyHarnex-Portable-1.0.0-sky.4.exe
+62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2  SkyHarnex-Setup-1.0.0-sky.4.exe
+c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824  SkyHarnex-Portable-1.0.0-sky.4.exe
 ```
 
 Previous rounds (pre-rename builds; hashes recovered the same way):
