@@ -1,7 +1,7 @@
 # گزارش ممیزی SkyHarnex — نسخهٔ فارسی
 
 تاریخ: ۲۰۲۶/۱۲/۲۲ · شاخهٔ کاری: `arena/d1ea3966-openharnex` (روی `main` @ 28689ec)
-نسخهٔ تحویلی: **SkyHarnex-Setup-1.0.0-sky.4.exe** (+ نسخهٔ Portable + SHA256SUMS.txt)
+نسخهٔ تحویلی: **SkyHarnex-Setup-1.0.0-sky.5.exe** (+ نسخهٔ Portable + SHA256SUMS.txt)
 — ساختِ متصل به سوپابیس (لاگین گوگل/ایمیل + همگام‌سازی حساب فعال)، نام رسمی محصول: **SkyHarnex**
 (نام پیشین این قابلیت در شاخهٔ قبلی «SkyHarnex» بود؛ نام رسمی تحویلی‌ها SkyHarnex است.)
 

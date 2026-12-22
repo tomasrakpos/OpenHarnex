@@ -49,28 +49,36 @@ Notes:
 - v1.0.0/v1.0.1 carry the defects listed in `SKYHARNEX_AUDIT_REPORT.md`
   (P0-1 overlay never renders in the packaged app, P0-2 in-app Stop does
   not stop the helper). **Treat them as superseded** by
-  `SkyHarnex-Setup-1.0.0-sky.4.exe` (below); they remain online only as
+  `SkyHarnex-Setup-1.0.0-sky.5.exe` (below); they remain online only as
   build history and were not taken down by this audit (owner decision).
 - Product name standardized to **SkyHarnex**: the v1.0.0 EXE assets were
   renamed in place (2026-12-22) to the `SkyHarnex-*` stems. That
   release's `SHA256SUMS.txt` content still lists the file names as they
   were at build time (the hash values are unchanged and still verify).
 
-## 2. Current build — `SkyHarnex-Setup-1.0.0-sky.4.exe` (+ portable)
+## 2. Current build — `SkyHarnex-Setup-1.0.0-sky.5.exe` (+ portable)
 
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
 from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected,
 product name standardized to SkyHarnex). Workflow artifact
-`SkyHarnex-Windows-15-4e4691fa96d736b67f0be4fbaaf411d1e3235a67` (id 17548010316, 278,118,170 B, run 51058456694, 30-day retention, downloadable from the
+`SkyHarnex-Windows-16-6c3698decca2bc6ba51f2808d348fd3f310a75c7` (id 17550781168, 278,118,465 B, run 51066245425, 30-day retention, downloadable from the
 Actions run page) contains:
 
 | File | SHA-256 |
 | --- | --- |
-| `SkyHarnex-Setup-1.0.0-sky.4.exe` | `62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2` |
-| `SkyHarnex-Portable-1.0.0-sky.4.exe` | `c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824` |
+| `SkyHarnex-Setup-1.0.0-sky.5.exe` | `2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200` |
+| `SkyHarnex-Portable-1.0.0-sky.5.exe` | `ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5` |
 | `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
-### Previous rounds (pre-rename builds — zip filenames carry the temporary name of that era)
+### Previous rounds (the pre-rename zips carry the temporary name of that era)
+
+Run 51058456694 (commit 4e4691f, v1.0.0-sky.4, first SkyHarnex-named
+build; artifact 278,118,170 B):
+
+| Role | SHA-256 |
+| --- | --- |
+| Setup installer | `62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2` |
+| Portable | `c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824` |
 
 Run 51055383112 (commit b4636c2, v1.0.0-sky.3, Supabase-enabled;
 artifact 278,118,262 B):
@@ -114,7 +122,8 @@ artifact (and whatever private channel you copy it to).
 | v1.0.0 | `arena/25b7c361-openharnex` @ f065060-era (CI run 50825904858, artifact 278,083,489 B) | `windows-build.yml`, self-signed test signature fallback |
 | v1.0.1 | same branch, later commit | same |
 | 1.0.0-sky.2 / sky.3 | `arena/d1ea3966-openharnex` @ 288740c…b4636c2 (pre-rename rounds) | same workflow, no release step |
-| 1.0.0-sky.4 | `arena/d1ea3966-openharnex` (current) | same workflow, no release step |
+| 1.0.0-sky.4 | `arena/d1ea3966-openharnex` @ 4e4691f | same workflow, no release step |
+| 1.0.0-sky.5 | `arena/d1ea3966-openharnex` @ 6c3698d (current) | same workflow, no release step |
 
 Signing status (honest): **self-signed test certificate at best**
 ("OpenHarnex Test (NOT FOR DISTRIBUTION)"), SmartScreen will warn unless
@@ -125,12 +134,12 @@ OV/EV certificate. See `SKYHARNEX_SECURITY.md` §Signing.
 
 ```powershell
 # PowerShell
-Get-FileHash .\SkyHarnex-Setup-1.0.0-sky.4.exe -Algorithm SHA256
+Get-FileHash .\SkyHarnex-Setup-1.0.0-sky.5.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt        # compare the two
 # Optional static inspection:
-#   & "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" verify /pa .\SkyHarnex-Setup-1.0.0-sky.4.exe
-#   7z l .\SkyHarnex-Setup-1.0.0-sky.4.exe          # NSIS listing
-#   clamscan .\SkyHarnex-Setup-1.0.0-sky.4.exe      # AV scan
+#   & "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" verify /pa .\SkyHarnex-Setup-1.0.0-sky.5.exe
+#   7z l .\SkyHarnex-Setup-1.0.0-sky.5.exe          # NSIS listing
+#   clamscan .\SkyHarnex-Setup-1.0.0-sky.5.exe      # AV scan
 ```
 
 ```bash

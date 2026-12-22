@@ -91,21 +91,24 @@ private. Deliverables are workflow artifacts only.
 | 51045960618 | 288740c | ✅ success (all steps, incl. helper ping smoke) | pre-rename round (278,117,874 B) |
 | 51047870678 | 59c7596 | ✅ success (same steps + checksum annotations) | pre-rename round (278,117,838 B) |
 | 51055383112 | b4636c2 | ✅ success — v1.0.0-sky.3, Supabase-enabled build | pre-rename round (278,118,262 B) |
-| 51058456694 | 4e4691f | ✅ success — **v1.0.0-sky.4, current SkyHarnex-named build** | `SkyHarnex-Windows-15-4e4691fa…` (278,118,170 B) |
+| 51058456694 | 4e4691f | ✅ success — v1.0.0-sky.4, first SkyHarnex-named build | `SkyHarnex-Windows-15-4e4691fa…` (278,118,170 B) |
+| 51066245425 | 6c3698d | ✅ success — **v1.0.0-sky.5, current build (sky UI fixes)** | `SkyHarnex-Windows-16-6c3698de…` (278,118,465 B) |
 
 Artifact names of the pre-rename rounds used the product's temporary
 name of that time; run pages remain the source of truth for those.
 
-**SHA-256 of the delivered installers** (current round v1.0.0-sky.4,
+**SHA-256 of the delivered installers** (current round v1.0.0-sky.5,
 recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2  SkyHarnex-Setup-1.0.0-sky.4.exe
-c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824  SkyHarnex-Portable-1.0.0-sky.4.exe
+2f4b52b7e34ce6dfcf83e2201ba89a20d753b729f2627309fc0a8d6cfb5c4200  SkyHarnex-Setup-1.0.0-sky.5.exe
+ab35e761044e723b16aa1747d40c3a82b28a74342388d140f819a15dce7f89c5  SkyHarnex-Portable-1.0.0-sky.5.exe
 ```
 
-Previous rounds (pre-rename builds; hashes recovered the same way):
+Previous rounds (hashes recovered the same way): run 51058456694
+(sky.4) — Setup `62d1f89cc255ae8a358ca2264189877629bb52c9b7218e3cf5ec993af6a9d9f2`,
+Portable `c08f8c0ce200081e6cc2cd4994cdd7124cf3bcd0aa27d151f4944c74b5aee824`;
 run 51055383112 (sky.3, Supabase-enabled) — Setup
 `681de6458fb3ca137afcf3af200206134434373d4f3fda3b9fddd8572b4b847d`,
 Portable `80dc115cc4ed362b40107fbc43b6cc0bde1adecd7d186c7919f53e68594f3ef6`;
