@@ -140,8 +140,8 @@ function createOverlayWindow() {
     windowOptions({
       // Starts at the closed-logo size; the renderer resizes it per state
       // (chip / bar / panel) via sky:set-overlay-size.
-      width: 240,
-      height: 120,
+      width: 120,
+      height: 100,
       frame: false,
       transparent: true,
       resizable: false,
@@ -187,9 +187,9 @@ function setOverlayVisible(visible) {
  * panel). The window hugs its content so the transparent frame never blocks
  * more of the desktop than the visible UI. */
 const OVERLAY_SIZES = {
-  chip: { width: 200, height: 100 },
-  bar: { width: 440, height: 84 },
-  panel: { width: 460, height: 560 },
+  chip: { width: 120, height: 100 },
+  bar: { width: 356, height: 80 },
+  panel: { width: 400, height: 520 },
 };
 
 function setOverlaySize(size) {

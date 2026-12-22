@@ -95,10 +95,10 @@ type Phase = "closed" | "opening" | "open" | "closing";
 
 const INSTANT = { duration: 0 } as const;
 const blurPx = (px: number) => (px < 0.05 ? "none" : `blur(${px.toFixed(2)}px)`);
-const BOX_RADIUS = 26;
+const BOX_RADIUS = 22;
 /** Slim bar, only a little larger than the credits pill/menu. */
-const BAR_WIDTH = 360;
-const PANEL_WIDTH = 400;
+const BAR_WIDTH = 300;
+const PANEL_WIDTH = 340;
 
 /** DockGeo plus the stage width used to centre the shape while morphing. */
 type SkyGeo = DockGeo & { stageW: number };
@@ -123,7 +123,7 @@ function useDockMorph(cfg: {
   const [phase, setPhase] = React.useState<Phase>("closed");
   const phaseRef = React.useRef<Phase>(phase);
   phaseRef.current = phase;
-  const geo = React.useRef<DockGeo>({
+  const geo = React.useRef<SkyGeo>({
     chipW: 0,
     chipH: 0,
     chipBottom: 0,
@@ -131,6 +131,7 @@ function useDockMorph(cfg: {
     boxW: 0,
     boxH: 0,
     boxRadius: cfg.boxRadius,
+    stageW: 0,
   });
 
   const u = useMotionValue(0);
@@ -153,7 +154,11 @@ function useDockMorph(cfg: {
       const s = el.style;
       s.width = `${f.width.toFixed(2)}px`;
       s.height = `${f.height.toFixed(2)}px`;
-      s.left = `${Math.max(0, (g.boxW - f.width) / 2).toFixed(2)}px`;
+      // Centre within the STAGE (the layer the box is absolutely positioned
+      // in) — the same space `margin-inline: auto` uses once settled. Centring
+      // within `boxW` instead would leave the shape off-centre for the whole
+      // morph and snap sideways the moment the styles are released.
+      s.left = `${Math.max(0, (g.stageW - f.width) / 2).toFixed(2)}px`;
       s.top = `${Math.max(0, g.boxH - f.bottom - f.height).toFixed(2)}px`;
       s.borderRadius = f.radius.map((r) => `${r.toFixed(2)}px`).join(" ");
       content.style.width = `${g.boxW.toFixed(2)}px`;
@@ -188,6 +193,7 @@ function useDockMorph(cfg: {
       boxW: width,
       boxH,
       boxRadius,
+      stageW: stage.clientWidth,
     };
   }, [stageRef, contentRef, chipRef, boxWidth, boxRadius]);
 
@@ -195,7 +201,11 @@ function useDockMorph(cfg: {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      geo.current = { ...geo.current, boxW: Math.min(boxWidth, el.clientWidth) };
+      geo.current = {
+        ...geo.current,
+        boxW: Math.min(boxWidth, el.clientWidth),
+        stageW: el.clientWidth,
+      };
       paint(u.get());
     });
     ro.observe(el);
@@ -902,10 +912,17 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
               filter: barMorph.chipFilter,
               scale: barMorph.chipScale,
               visibility: barMorph.settled ? "hidden" : "visible",
-              pointerEvents: barMorph.phase === "closed" ? "auto" : "none",
+              // The layer spans the whole stage — it must never eat clicks
+              // meant for the app's navbar underneath; only the icon itself
+              // (the wrap below) is interactive.
+              pointerEvents: "none",
             }}
           >
-            <div ref={logoMeasureRef} className="sky-logo-wrap">
+            <div
+              ref={logoMeasureRef}
+              className="sky-logo-wrap"
+              style={{ pointerEvents: barMorph.phase === "closed" ? "auto" : "none" }}
+            >
               <button
                 ref={logoBtnRef}
                 type="button"
@@ -915,19 +932,25 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 aria-label={t("sky.title")}
                 title={t("sky.title")}
               >
-                <SoftBoundary fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
-                  <React.Suspense fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
-                    <LazyLogo3D
-                      paused={barMorph.phase !== "closed"}
-                      autoRotate={!reduce}
-                      autoRotateSpeed={7}
-                      glowIntensity={0.85}
-                      frostiness={0.245}
-                      thickness={1.28}
-                      enableZoom={false}
-                    />
-                  </React.Suspense>
-                </SoftBoundary>
+                {/* Oversized glow field (112×112 around the 56px icon): the
+                    bloom + atmosphere may spread past the icon instead of
+                    being cut at its box. */}
+                <span className="sky-logo-glow" aria-hidden="true">
+                  <SoftBoundary fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
+                    <React.Suspense fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
+                      <LazyLogo3D
+                        paused={barMorph.phase !== "closed"}
+                        autoRotate={!reduce}
+                        autoRotateSpeed={7}
+                        glowIntensity={0.85}
+                        frostiness={0.245}
+                        thickness={1.28}
+                        sculptureScale={0.5}
+                        enableZoom={false}
+                      />
+                    </React.Suspense>
+                  </SoftBoundary>
+                </span>
                 {status !== "idle" ? <span className="sky-logo-dot" data-status={status} aria-hidden="true" /> : null}
               </button>
             </div>
@@ -941,10 +964,18 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 filter: panelMorph.chipFilter,
                 scale: panelMorph.chipScale,
                 visibility: panelMorph.settled ? "hidden" : "visible",
-                pointerEvents: panelMorph.mounted ? "none" : "auto",
+                // Layer spans the stage — transparent parts must not block
+                // the navbar; the box below carries the interactivity.
+                pointerEvents: "none",
               }}
             >
-              <div ref={barBoxRef} className="sky-box sky-bar-box" data-mode={barMorph.settled ? "rest" : "morph"} data-sky-bar="">
+              <div
+                ref={barBoxRef}
+                className="sky-box sky-bar-box"
+                data-mode={barMorph.settled ? "rest" : "morph"}
+                data-sky-bar=""
+                style={{ pointerEvents: panelMorph.mounted ? "none" : "auto" }}
+              >
                 <div className="sky-clip">
                   <div ref={barSurfaceRef} className="sky-surface" aria-hidden="true">
                     <LiquidGlass
