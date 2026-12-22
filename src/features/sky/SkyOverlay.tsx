@@ -61,7 +61,7 @@ import { resolveTier, suggestedMeta } from "@/lib/registry";
 import { describeAction, type SkyAction } from "./types";
 import { useSkyStore } from "./store";
 import { SttError, startBlobStt, startWebStt, sttDestination, type SttSession } from "./stt";
-import { skyDesktop } from "./desktopBridge";
+import { isSkyDesktop, skyDesktop } from "./desktopBridge";
 import { prettyModelName, useProvidersStore, type ProviderDraft } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -97,8 +97,12 @@ const INSTANT = { duration: 0 } as const;
 const blurPx = (px: number) => (px < 0.05 ? "none" : `blur(${px.toFixed(2)}px)`);
 const BOX_RADIUS = 22;
 /** Slim bar, only a little larger than the credits pill/menu. */
-const BAR_WIDTH = 300;
-const PANEL_WIDTH = 340;
+const BAR_WIDTH = 270;
+const PANEL_WIDTH = 300;
+/** The icon's glow field: the 3D canvas renders this big so the bloom can
+ *  spread past the 56px icon (see `.sky-logo-glow`). */
+const GLOW_FIELD = 180;
+const ICON_SIZE = 56;
 
 /** DockGeo plus the stage width used to centre the shape while morphing. */
 type SkyGeo = DockGeo & { stageW: number };
@@ -311,6 +315,9 @@ interface QuickModel {
 
 // Exactly the chat composer's liquid-glass material (PromptComposer stage:
 // clear material, refraction 32, bezel 32) — same as the credits menu.
+/** The site's main liquid-glass table — copied from PromptComposer (chat box)
+ *  and CreditJellyGauge: identical numbers so the floating window carries the
+ *  exact same material as the site. */
 const GLASS_PROPS = {
   refraction: 32,
   bezel: 32,
@@ -932,10 +939,16 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                 aria-label={t("sky.title")}
                 title={t("sky.title")}
               >
-                {/* Oversized glow field (112×112 around the 56px icon): the
-                    bloom + atmosphere may spread past the icon instead of
-                    being cut at its box. */}
-                <span className="sky-logo-glow" aria-hidden="true">
+                {/* Oversized glow field: the bloom + atmosphere may spread
+                    past the icon instead of being cut at its box. The soft
+                    radial mask removes any visible frame edge (wide on the
+                    web; on desktop it hugs the icon so the glow dies before
+                    the overlay window edge). */}
+                <span
+                  className="sky-logo-glow"
+                  data-surface={isSkyDesktop() ? "desktop" : "web"}
+                  aria-hidden="true"
+                >
                   <SoftBoundary fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
                     <React.Suspense fallback={<img src="/brand/hx-glass-logo.png" alt="" className="sky-logo-img" />}>
                       <LazyLogo3D
@@ -945,7 +958,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                         glowIntensity={0.85}
                         frostiness={0.245}
                         thickness={1.28}
-                        sculptureScale={0.5}
+                        sculptureScale={ICON_SIZE / GLOW_FIELD}
                         enableZoom={false}
                       />
                     </React.Suspense>
@@ -978,10 +991,13 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
               >
                 <div className="sky-clip">
                   <div ref={barSurfaceRef} className="sky-surface" aria-hidden="true">
+                    {/* Glass material copied verbatim from the site's main
+                        liquid glass (PromptComposer chat box / CreditJellyGauge):
+                        material="clear" + the refraction/bezel table below. */}
                     <LiquidGlass
                       className="pointer-events-none absolute inset-0"
                       style={{ borderRadius: BOX_RADIUS }}
-                      material="regular"
+                      material="clear"
                       appearance={appearance}
                       {...GLASS_PROPS}
                     />
@@ -1051,10 +1067,11 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
             >
               <div className="sky-clip">
                 <div ref={panelSurfaceRef} className="sky-surface" aria-hidden="true">
+                  {/* Same chat-box glass material as the bar surface. */}
                   <LiquidGlass
                     className="pointer-events-none absolute inset-0"
                     style={{ borderRadius: BOX_RADIUS }}
-                    material="regular"
+                    material="clear"
                     appearance={appearance}
                     {...GLASS_PROPS}
                   />

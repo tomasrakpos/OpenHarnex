@@ -112,7 +112,7 @@
 
 .sky-stage {
   position: relative;
-  width: min(340px, 100%);
+  width: min(300px, 100%);
   pointer-events: none;
 }
 
@@ -161,12 +161,21 @@
   outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
-/* Oversized glow field around the icon (112×112): the 3D logo's bloom and
-   light diffusion render OUTSIDE the icon box instead of being cut at it. */
+/* Oversized glow field around the icon (180×180): the 3D logo's bloom and
+   light diffusion render OUTSIDE the icon box. The feathered radial mask
+   removes any visible frame edge — the glow simply fades into the page.
+   On the desktop overlay window the glow dies just before the window edge
+   (hugging the icon) so no cut line ever shows. */
 .sky-logo-glow {
   position: absolute;
-  inset: -28px;
+  inset: -62px;
   pointer-events: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000 30%, transparent 86%);
+  mask-image: radial-gradient(closest-side, #000 30%, transparent 86%);
+}
+.sky-logo-glow[data-surface="desktop"] {
+  -webkit-mask-image: radial-gradient(closest-side, #000 30%, transparent 40%);
+  mask-image: radial-gradient(closest-side, #000 30%, transparent 40%);
 }
 .sky-logo-img {
   width: 100%;
@@ -174,11 +183,15 @@
   object-fit: contain;
   pointer-events: none;
 }
+/* Static fallback (WebGL off): a soft circle hugging the icon — never a box. */
 .sky-logo-glow .sky-logo-img {
   position: absolute;
-  inset: 28px;
+  inset: 62px;
   width: 56px;
   height: 56px;
+  border-radius: 50%;
+  -webkit-mask-image: radial-gradient(closest-side, #000 62%, transparent 96%);
+  mask-image: radial-gradient(closest-side, #000 62%, transparent 96%);
 }
 .sky-logo-dot {
   position: absolute;
@@ -268,7 +281,7 @@
 }
 .sky-wave-wrap {
   flex: 1;
-  min-width: 70px;
+  min-width: 56px;
   height: 22px;
   display: flex;
   align-items: center;
@@ -316,11 +329,11 @@
 
 /* Quick-settings panel (the ⋯ menu) — same glass, morphs from the bar. */
 .sky-bar-box {
-  width: min(300px, 100%);
+  width: min(270px, 100%);
   margin-inline: auto;
 }
 .sky-panel-box {
-  width: min(340px, 100%);
+  width: min(300px, 100%);
   margin-inline: auto;
   z-index: 4;
 }
