@@ -89,7 +89,8 @@ IPC carries only screenshots, validated actions and status.
 - [ ] `npm run verify` green (typecheck + unit + DOM + build).
 - [ ] New SkyHarness unit tests green (schema, safety, masking, kill
       switch, change gate, limits, provider bridge with mocks).
-- [ ] `npm run desktop:build` produces `desktop/dist/main.cjs` + overlay.
+- [ ] `npm run dist:win` (or the CI workflow) produces
+      `SkyHarness-Setup-<version>.exe` + `SkyHarness-Portable-<version>.exe`.
 - [ ] CI `windows-build.yml` builds `SkyHarness-Setup-<version>.exe`,
       `SkyHarness-Portable-<version>.exe`, `SHA256SUMS.txt` as artifacts.
 - [ ] Web build unchanged: SkyHarness UI hidden in browsers
@@ -98,14 +99,19 @@ IPC carries only screenshots, validated actions and status.
       `SKYHARNESS_SECURITY.md`, `SKYHARNESS_TESTING.md`,
       `SKYHARNESS_MAPPING.md`.
 
-## 5. Execution status (this branch)
+## 5. Execution status
 
-- Phases 0–5 implemented in code (see diff: existing files +172/−1,
-  everything else new files). `npm run verify` equivalents all green
-  (typecheck, 1602 unit incl. 19 new SkyHarness tests, 83 DOM, build).
+- Phases 0–5 implemented in code (the sky feature + desktop shell are
+  additive; after the audit's P2 reverts, pre-existing UI/engine files
+  match `main` except reviewed additive touch-points).
+- Remediation branch (`arena/d1ea3966-openharnex`): audit fixes applied
+  (see `SKYHARNESS_AUDIT_REPORT.md`); `npm run verify` green
+  (typecheck, 1609 unit incl. 26 SkyHarness/auth regression tests,
+  83 DOM, build).
 - Phase 6: installer/helper binaries are produced by
-  `.github/workflows/windows-build.yml` on `windows-latest` (this sandbox
-  is Linux and cannot download the Electron binary or run `dotnet`);
-  artifacts + `SHA256SUMS.txt`, self-signed test signing fallback wired.
-  First CI run is the Windows compile/E2E evidence — see
-  `SKYHARNESS_TESTING.md` for the manual acceptance checklist.
+  `.github/workflows/windows-build.yml` on `windows-latest` (the audit
+  sandbox is Linux and cannot download the Electron binary or run
+  `dotnet`); artifacts + `SHA256SUMS.txt`, self-signed test signing
+  fallback wired; no tag/Release publishing (private project). CI run
+  evidence and the manual acceptance checklist live in
+  `SKYHARNESS_TESTING.md`.

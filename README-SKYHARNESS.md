@@ -79,8 +79,10 @@ dotnet publish desktop/helper/SkyHelper.csproj -c Release -r win-x64 --self-cont
 cd desktop; npm install; npm run dist   # -> desktop/release/SkyHarness-Setup-<ver>.exe + Portable
 ```
 
-Or push a `v*` tag: `.github/workflows/windows-build.yml` builds on
-`windows-latest` and publishes a GitHub Release with `SHA256SUMS.txt`.
+Or push this branch / run the workflow from the Actions tab:
+`.github/workflows/windows-build.yml` builds on `windows-latest` and the
+installers come down as a workflow artifact with `SHA256SUMS.txt`
+(**no** GitHub Release is published — this project stays private).
 
 ## Known limits
 
@@ -93,4 +95,6 @@ Or push a `v*` tag: `.github/workflows/windows-build.yml` builds on
   refuses to run instead of acting blind.
 
 See `docs/SKYHARNESS_ARCHITECTURE.md`, `docs/SKYHARNESS_SECURITY.md`,
-`docs/SKYHARNESS_TESTING.md`, `docs/SKYHARNESS_MAPPING.md`.
+`docs/SKYHARNESS_TESTING.md`, `docs/SKYHARNESS_MAPPING.md`, and the
+takeover audit: `docs/SKYHARNESS_AUDIT_PLAN.md`,
+`docs/SKYHARNESS_AUDIT_REPORT.md`, `docs/SKYHARNESS_ARTIFACT_INVENTORY.md`.

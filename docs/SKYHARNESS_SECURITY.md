@@ -34,9 +34,16 @@ allowlist individual apps; shell/terminal control is off by default.
 
 Esc pressed twice within 1 s — watched globally by the native helper
 (`WH_KEYBOARD_LL`) and in-window by the overlay — aborts the model call,
-drops queued steering, blacklists new actions in the helper, and stops
-the task. The overlay stop button does the same. Confirmation dialogs
-resolve to *deny* on stop.
+drops queued steering, latches the helper's stop flag (any queued
+type/key/scroll/drag is discarded), and stops the task. The overlay stop
+button and the in-app stop do exactly the same: they call
+`requestKillSwitch()` → `sky:request-kill-switch` IPC → helper `kill`
+command, which latches the same flag immediately (the renderer-side abort
+scheduling is the fast path; the helper latch is the last-ditch guard
+against input already queued at the native layer). The helper's `kill`
+is quiet on purpose — only the Esc×2 hook emits the `killSwitch` event —
+so there is no stop/echo loop. Confirmation dialogs resolve to *deny* on
+stop.
 
 ## Screenshots & privacy
 
@@ -59,6 +66,15 @@ preload exposes only the `skyDesktop` bridge; navigation locked to the
 `app://` protocol; external URLs go to the OS browser; single-instance;
 MCP binds `127.0.0.1` only with a ≥32-char bearer token and is off by
 default. No auto-update in v1.
+
+**MCP trust model (documented deviation).** `POST /act` on the local MCP
+surface is kind-whitelisted (the same action kinds the helper accepts,
+unknown kinds refused at the edge) but does **not** run the renderer's
+full safety gate — there is no confirmation UI on that path. The bearer
+token is an explicit local opt-in: treat `SKY_MCP_TOKEN` like a
+password. A remote web page cannot reach the endpoint (loopback bind, no
+CORS headers, `Authorization` required). If you need gate + approvals,
+drive the agent through the overlay UI instead.
 
 Desktop Google sign-in runs in a dedicated child window (no preload,
 sandboxed). Supabase is asked for `redirectTo: openharnex://auth/callback`

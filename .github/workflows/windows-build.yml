@@ -112,6 +112,16 @@ jobs:
           }
           $lines | Set-Content -Encoding ascii desktop/release/SHA256SUMS.txt
           Get-Content desktop/release/SHA256SUMS.txt
+          # Expose each hash as a run annotation + job summary so the
+          # checksums are recoverable from the run page / Checks API without
+          # downloading the artifact blobs.
+          foreach ($line in $lines) {
+            Write-Output "::notice title=SHA256SUMS::$line"
+          }
+          "## SHA256SUMS" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          $lines | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

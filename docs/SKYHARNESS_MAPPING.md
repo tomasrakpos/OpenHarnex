@@ -10,7 +10,7 @@ Freefall source code is copied. The phase-0 study notes live in
 | --- | --- |
 | Planner loop (stream lines → safety → executor) | Renderer agent loop (`agent.ts`): observe → one schema-validated JSON action → gate → act. JSON instead of a line grammar because OpenHarnex providers return text reliably parseable to JSON, and validation is stronger. |
 | Safety gate tiers (deny → confirm → decider risk → risky-name floor → fast path) | Same ordering in `safety.ts`, plus Windows-specific rules (destructive key combos, newline-typing, blocked apps). English/Farsi (+ ~10 languages) risky-word lists conceptually follow Freefall's multilingual approach, rewritten here. |
-| Change-only frame gate + heartbeat | `ChangeGate` thumbnail diff (96×60) with heartbeat; helper downscales JPEGs to ≤1600 px. |
+| Change-only frame gate + heartbeat | `ChangeGate` thumbnail diff (96×60) with heartbeat, wired into the agent loop: no planner call (and no image tokens) while the screen is static; helper downscales JPEGs to ≤1600 px. |
 | Double-Esc kill switch | Native `WH_KEYBOARD_LL` hook in SkyHelper + in-overlay listener; stops agent, blacklists helper input, resolves confirmations as deny. |
 | Single-actor lock | One agent instance/store flag; helper executes sequentially by construction. |
 | Egress allowlist | Stronger here: keys never leave the renderer; the only egress is the user's already-configured providers (`providerBridge.ts` reuses `streamChat`). |
