@@ -161,29 +161,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          setup=$(ls dist-release/SkyHarnex-Setup-*.exe | head -1)
-          version=$(basename "$setup" | sed -E 's/SkyHarnex-Setup-(.*)\.exe/\1/')
+          set -eu
+          setup=$(find dist-release -maxdepth 1 -name 'SkyHarnex-Setup-*.exe' | sort | head -n 1)
+          version=$(basename "$setup" .exe | sed "s/SkyHarnex-Setup-//")
           tag="v$version"
           echo "version=$version tag=$tag"
           ls -la dist-release
-          notes="SkyHarnex $version — direct downloads (also inside the workflow artifact).
-
-          | File | SHA-256 |
-          | --- | --- |
-          $(awk '{printf "| %s | %s |\n", $2, $1}' dist-release/SHA256SUMS.txt)
-
-          - Unzip is not needed: click a file above to download the .exe directly.
-          - The installers are code-signed with an internal test certificate (no commercial cert yet), so Windows SmartScreen may warn — choose **More info → Run anyway**.
-          - Verify downloads with \`SHA256SUMS.txt\` (same content as the run annotations)."
+          table=$(awk '{print "| " $2 " | " $1 " |"}' dist-release/SHA256SUMS.txt)
+          {
+            echo "SkyHarnex $version - direct downloads (also inside the workflow artifact)."
+            echo ""
+            echo "| File | SHA-256 |"
+            echo "| --- | --- |"
+            echo "$table"
+            echo ""
+            echo "- Click a file above to download the .exe directly - no unzip needed."
+            echo "- The installers use an internal test certificate for now, so Windows SmartScreen may warn - choose **More info > Run anyway**."
+            echo "- Verify downloads with the SHA256SUMS.txt asset (same content as the run annotations)."
+          } > notes.md
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist-release/* --clobber
-            gh release edit "$tag" --title "SkyHarnex $version" --notes "$notes" --latest
+            gh release upload "$tag" dist-release/SHA256SUMS.txt dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe --clobber
+            gh release edit "$tag" --title "SkyHarnex $version" --notes-file notes.md --latest
           else
-            gh release create "$tag" dist-release/* \
+            gh release create "$tag" dist-release/SHA256SUMS.txt dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe \
               --target "$GITHUB_SHA" \
               --title "SkyHarnex $version" \
-              --notes "$notes" \
+              --notes-file notes.md \
               --latest
           fi
           gh release view "$tag" --json url,assets --jq '{url, assets: [.assets[].name]}'
