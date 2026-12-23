@@ -105,16 +105,18 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-5f56f8ad0fba0ad7a5729081920cea55f9b9b2a208c0d6cc0896f5488e97d4d3  SkyHarnex-Setup-1.0.0-sky.10.exe
-8d11a4cbd27db4bc0b16e7c834e6b9594054a3a2195944f6278adc5ff059875d  SkyHarnex-Portable-1.0.0-sky.10.exe
+a6ca1644c2971170f4355ecdf614e1e91db4ba739b5c5c75ae2988d636b36386  SkyHarnex-Setup-1.0.0-sky.11.exe
+fdcb3affdf61f7e18ea395954ff06c1f146ecebb9ca1ea6ef3c94b3724b070dc  SkyHarnex-Portable-1.0.0-sky.11.exe
 ```
 
-Current build: run 51336402405 (commit a43afb6, sky.10 — root-cause fixes:
-missing `screen` import killed the overlay window entirely; dialog text
-blur on DPI-scaled Windows from lingering composited layers). Includes
-auto-updates (electron-updater on the GitHub Release feed — latest.yml +
-blockmap are release assets). Direct download links live on the release page
-`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.10` —
+Current build: run 51367105889 (commit 734e00b, sky.11 — the last two overlay
+root causes: the `sky:set-overlay-size` IPC handler was never registered so
+the window never grew past chip size and clipped its content; the overlay
+document painted the app's white body background). Includes auto-updates
+(electron-updater on the GitHub Release feed — latest.yml + blockmap are
+release assets, so updates are differential and in-app). Direct download
+links live on the release page
+`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.11` —
 the windows-build workflow now auto-publishes release assets after every
 successful build (owner decision, sky.8).
 
