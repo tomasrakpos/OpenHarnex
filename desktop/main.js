@@ -6,7 +6,7 @@
 // - the native helper client (C#), the optional loopback MCP server.
 // Updates (sky.9+): electron-updater against the GitHub Release feed —
 // background download, notification, install on quit or user click.
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Tray, Menu, Notification } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, shell, Tray, Menu, Notification } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { HelperClient } = require("./helperClient");
