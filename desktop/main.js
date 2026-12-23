@@ -134,14 +134,28 @@ function createMainWindow() {
   return mainWindow;
 }
 
+/** Overlay top-center anchor: always hug the top edge of the work area
+ * (fixed y). The window must never live in the middle of the screen —
+ * BrowserWindow defaults to center when no x/y is given. */
+function overlayTopCenter(width, height) {
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const x = Math.round(workArea.x + (workArea.width - width) / 2);
+  const y = workArea.y + 16;
+  return { x: Math.max(workArea.x, x), y };
+}
+
 function createOverlayWindow() {
   if (overlayWindow) return overlayWindow;
+  const chip = { width: 96, height: 86 };
+  const pos = overlayTopCenter(chip.width, chip.height);
   overlayWindow = new BrowserWindow(
     windowOptions({
       // Starts at the closed-logo size; the renderer resizes it per state
       // (chip / bar / panel) via sky:set-overlay-size.
-      width: 96,
-      height: 86,
+      width: chip.width,
+      height: chip.height,
+      x: pos.x,
+      y: pos.y,
       frame: false,
       transparent: true,
       resizable: false,
@@ -199,11 +213,12 @@ function setOverlaySize(size) {
   const bounds = win.getBounds();
   const workArea = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y }).workArea;
   let x = bounds.x;
+  let y = workArea ? workArea.y + 16 : bounds.y;
   if (workArea) {
     x = Math.round(workArea.x + (workArea.width - dims.width) / 2);
     x = Math.max(workArea.x, Math.min(x, workArea.x + Math.max(0, workArea.width - dims.width)));
   }
-  win.setBounds({ x, y: bounds.y, width: dims.width, height: dims.height });
+  win.setBounds({ x, y, width: dims.width, height: dims.height });
 }
 
 function createTray() {

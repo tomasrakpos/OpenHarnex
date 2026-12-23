@@ -187,11 +187,11 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
-          perms=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions' 2>/dev/null || echo unknown)
-          echo "::notice::token perms: $perms"
           ls -la dist-release
           setup=$(find dist-release -maxdepth 1 -name 'SkyHarnex-Setup-*.exe' | sort | head -n 1)
           version=$(basename "$setup" .exe | sed 's/SkyHarnex-Setup-//')
+          # Push runs carry no inputs: derive the tag from the version.
+          if [ -z "${TAG:-}" ]; then TAG="v$version"; fi
           echo "version=$version tag=$TAG"
           table=$(awk '{print "| " $2 " | " $1 " |"}' dist-release/SHA256SUMS.txt)
           {
