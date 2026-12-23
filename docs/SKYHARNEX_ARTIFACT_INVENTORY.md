@@ -58,6 +58,9 @@ Notes:
 
 ## 2. Current build — `SkyHarnex-Setup-1.0.0-sky.8.exe` (+ portable)
 
+Also published as GitHub Release assets (direct .exe download):
+`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.8` (final build: run 51328796661, commit b604c85).
+
 Produced by `.github/workflows/windows-build.yml` on `windows-latest`
 from branch `arena/d1ea3966-openharnex` (remediated tree, Supabase-connected,
 product name standardized to SkyHarnex). Workflow artifact
@@ -66,8 +69,8 @@ Actions run page) contains:
 
 | File | SHA-256 |
 | --- | --- |
-| `SkyHarnex-Setup-1.0.0-sky.8.exe` | `24f23466696c595fb2cb64bc1fd38be508d70ee0772aa340607af5adc153df89` |
-| `SkyHarnex-Portable-1.0.0-sky.8.exe` | `695dddf5e89006a726623a94625639938a15caea5cca3a9233a4dc2339f3d09b` |
+| `SkyHarnex-Setup-1.0.0-sky.8.exe` | `3a3f5c03a93773438a04fe0533b4581a41040b6a3c10d6e8659d927f96496061` |
+| `SkyHarnex-Portable-1.0.0-sky.8.exe` | `b7fb11b8b664f13142b35d5e283bfaf1b4777e9952162c0745d4a3827f74763c` |
 | `SHA256SUMS.txt` | the two lines above (also emitted as run annotations) |
 
 ### Previous rounds (the pre-rename zips carry the temporary name of that era)

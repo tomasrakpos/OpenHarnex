@@ -105,9 +105,15 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-24f23466696c595fb2cb64bc1fd38be508d70ee0772aa340607af5adc153df89  SkyHarnex-Setup-1.0.0-sky.8.exe
-695dddf5e89006a726623a94625639938a15caea5cca3a9233a4dc2339f3d09b  SkyHarnex-Portable-1.0.0-sky.8.exe
+3a3f5c03a93773438a04fe0533b4581a41040b6a3c10d6e8659d927f96496061  SkyHarnex-Setup-1.0.0-sky.8.exe
+b7fb11b8b664f13142b35d5e283bfaf1b4777e9952162c0745d4a3827f74763c  SkyHarnex-Portable-1.0.0-sky.8.exe
 ```
+
+Final build: run 51328796661 (commit b604c85, includes the top-center overlay
+window fix). Direct download links live on the release page
+`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.8` —
+the windows-build workflow now auto-publishes release assets after every
+successful build (owner decision, sky.8).
 
 **Restore point (owner request):** the sky.7 deliverable is preserved at
 commit `294c731` on this branch (code `47abc93` + its docs commit) —
