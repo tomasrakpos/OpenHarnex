@@ -15,6 +15,17 @@ ipcRenderer.on("sky:kill-switch", () => {
 
 const oauthListeners = new Set();
 
+const updateStatusListeners = new Set();
+ipcRenderer.on("sky:update-status", (_event, status) => {
+  for (const cb of updateStatusListeners) {
+    try {
+      cb(status);
+    } catch {
+      /* listener errors must not break the bridge */
+    }
+  }
+});
+
 const sttProgressListeners = new Set();
 ipcRenderer.on("sky:stt-download-progress", (_event, info) => {
   for (const cb of sttProgressListeners) {
@@ -50,6 +61,13 @@ contextBridge.exposeInMainWorld("skyDesktop", {
     return () => sttProgressListeners.delete(cb);
   },
   setOverlayVisible: (visible) => ipcRenderer.invoke("sky:set-overlay-visible", Boolean(visible)),
+  getUpdateStatus: () => ipcRenderer.invoke("sky:get-update-status"),
+  checkUpdates: () => ipcRenderer.invoke("sky:check-updates"),
+  installUpdate: () => ipcRenderer.invoke("sky:install-update"),
+  onUpdateStatus: (cb) => {
+    updateStatusListeners.add(cb);
+    return () => updateStatusListeners.delete(cb);
+  },
   setOverlaySize: (size) => ipcRenderer.invoke("sky:set-overlay-size", size),
   setOverlayClickThrough: (enabled) =>
     ipcRenderer.invoke("sky:set-overlay-clickthrough", Boolean(enabled)),

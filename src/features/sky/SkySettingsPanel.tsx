@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n";
 import { useProvidersStore } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
 import { isSkyDesktop, skyDesktop } from "./desktopBridge";
+import type { SkyUpdateStatus } from "./desktopBridge";
 import { clearSkyAudit, listSkyAudit } from "./db";
 import { useSkyStore } from "./store";
 import { sttDestination } from "./stt";
@@ -35,6 +36,8 @@ export function SkySettingsPanel() {
   const models = useProvidersStore((s) => s.models);
   const [audit, setAudit] = React.useState<SkyAuditEntry[]>([]);
   const [helperState, setHelperState] = React.useState<string>("");
+  const [upd, setUpd] = React.useState<SkyUpdateStatus>({ state: "idle" });
+  const [updBusy, setUpdBusy] = React.useState(false);
   void proxyUrl;
 
   React.useEffect(() => {
@@ -45,8 +48,49 @@ export function SkySettingsPanel() {
       void bridge.pingHelper().then((r) => {
         setHelperState(r.ok ? `helper v${r.version ?? "?"}` : `helper: ${r.detail ?? "unreachable"}`);
       }).catch(() => setHelperState("helper: unreachable"));
+      void bridge.getUpdateStatus?.().then((s) => setUpd(s)).catch(() => undefined);
+      return bridge.onUpdateStatus?.((s) => setUpd(s));
     }
+    return undefined;
   }, [load]);
+
+  const checkUpdates = React.useCallback(() => {
+    const bridge = skyDesktop();
+    if (!bridge?.checkUpdates) return;
+    setUpdBusy(true);
+    void bridge
+      .checkUpdates()
+      .then((s) => setUpd(s))
+      .catch(() => setUpd({ state: "error" }))
+      .finally(() => setUpdBusy(false));
+  }, []);
+
+  const installUpdate = React.useCallback(() => {
+    const bridge = skyDesktop();
+    if (!bridge?.installUpdate) return;
+    setUpdBusy(true);
+    void bridge
+      .installUpdate()
+      .then((ok) => {
+        if (!ok) setUpdBusy(false);
+      })
+      .catch(() => setUpdBusy(false));
+  }, []);
+
+  const updText =
+    upd.state === "checking"
+      ? t("sky.updates.checking")
+      : upd.state === "downloading"
+        ? `${t("sky.updates.downloading")}${typeof upd.percent === "number" ? ` ${upd.percent}%` : ""}`
+        : upd.state === "ready"
+          ? t("sky.updates.ready")
+          : upd.state === "uptodate"
+            ? t("sky.updates.uptodate")
+            : upd.state === "error"
+              ? `${t("sky.updates.error")}${upd.detail ? ` (${upd.detail})` : ""}`
+              : upd.state === "unsupported"
+                ? t("sky.updates.unsupported")
+                : t("sky.updates.idle");
 
   const enabledProviders = providers.filter((p) => p.enabled);
   const modelOptions = models.filter((m) => m.enabled && enabledProviders.some((p) => p.id === m.providerId));
@@ -311,6 +355,39 @@ export function SkySettingsPanel() {
           </>
         )}
       </section>
+
+      {isSkyDesktop() ? (
+        <section className="sky-card" data-testid="sky-updates-card">
+          <header className="sky-card-head">
+            <h3 className="text-[13px] font-semibold text-foreground">{t("sky.updates.title")}</h3>
+          </header>
+          <p className="sky-hint" data-testid="sky-update-state">
+            {upd.current ? `${t("sky.updates.version")} ${upd.current} — ` : ""}
+            {updText}
+            {upd.state === "ready" && upd.version ? ` (v${upd.version})` : ""}
+          </p>
+          <div className="sky-row">
+            <Button
+              type="button" size="sm" variant="secondary"
+              data-testid="sky-check-updates"
+              disabled={updBusy || upd.state === "checking" || upd.state === "downloading"}
+              onClick={checkUpdates}
+            >
+              {t("sky.updates.check")}
+            </Button>
+            {upd.state === "ready" ? (
+              <Button
+                type="button" size="sm"
+                data-testid="sky-install-update"
+                disabled={updBusy}
+                onClick={installUpdate}
+              >
+                {t("sky.updates.install")}
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       <section className="sky-card">
         <header className="sky-card-head">

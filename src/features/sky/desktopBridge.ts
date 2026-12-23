@@ -43,6 +43,15 @@ export interface SkyDesktopBridge {
   /** Show/hide the floating overlay window (no focus steal). */
   setOverlayVisible(visible: boolean): Promise<void>;
   /**
+   * In-app updater (desktop installed builds only). Status is pushed via
+   * onUpdateStatus; checkUpdates triggers a manual check; installUpdate
+   * restarts into the downloaded update. Optional for safety.
+   */
+  getUpdateStatus?(): Promise<SkyUpdateStatus>;
+  checkUpdates?(): Promise<SkyUpdateStatus>;
+  installUpdate?(): Promise<boolean>;
+  onUpdateStatus?(cb: (status: SkyUpdateStatus) => void): () => void;
+  /**
    * Resize the overlay window for its current state (logo chip / slim bar /
    * quick-settings panel), keeping it top-center. Optional for safety: the
    * renderer proceeds without it when absent.
@@ -72,6 +81,15 @@ declare global {
   }
 }
 
+/** Live state of the in-app updater (mirrors desktop/main.js). */
+export type SkyUpdateStatus = {
+  state: "idle" | "checking" | "downloading" | "ready" | "uptodate" | "error" | "unsupported";
+  version?: string | null;
+  percent?: number | null;
+  detail?: string | null;
+  current?: string;
+};
+
 const PREVIEW_OVERLAY_EVENT = "sky:preview-overlay";
 
 function createPreviewBridge(): SkyDesktopBridge {
@@ -89,6 +107,10 @@ function createPreviewBridge(): SkyDesktopBridge {
     setOverlayVisible: async (visible) => {
       window.dispatchEvent(new CustomEvent(PREVIEW_OVERLAY_EVENT, { detail: visible }));
     },
+    getUpdateStatus: async () => ({ state: "unsupported", detail: "preview" }),
+    checkUpdates: async () => ({ state: "unsupported", detail: "preview" }),
+    installUpdate: async () => false,
+    onUpdateStatus: () => () => undefined,
     setOverlaySize: async () => undefined,
     setOverlayClickThrough: async () => undefined,
     onKillSwitch: () => () => undefined,

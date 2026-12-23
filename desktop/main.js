@@ -415,6 +415,27 @@ function registerIpc() {
     setOverlaySize(typeof size === "string" ? size : "chip");
     return true;
   });
+  // In-app update surface (sky.12): the settings panel shows the live
+  // state and offers manual check / install-and-restart.
+  ipcMain.handle("sky:get-update-status", () => ({ ...updateState, current: app.getVersion() }));
+  ipcMain.handle("sky:check-updates", async () => {
+    if (!autoUpdaterRef) {
+      const detail = app.isPackaged ? "updater unavailable" : "dev build — updates run in the installed app";
+      setUpdateState({ state: "unsupported", detail });
+      return { ...updateState, current: app.getVersion() };
+    }
+    try {
+      await autoUpdaterRef.checkForUpdates();
+    } catch (err) {
+      setUpdateState({ state: "error", detail: String(err?.message ?? err) });
+    }
+    return { ...updateState, current: app.getVersion() };
+  });
+  ipcMain.handle("sky:install-update", () => {
+    if (!autoUpdaterRef || updateState.state !== "ready") return false;
+    setImmediate(() => autoUpdaterRef.quitAndInstall(false, true));
+    return true;
+  });
   // Click-through: transparent areas of the overlay window pass clicks to
   // the app beneath (navbar / credits menu); hover is forwarded so the
   // renderer can re-enable capture over the icon and the boxes.
@@ -501,20 +522,40 @@ function openOAuthWindow(url) {
 
 const gotLock = app.requestSingleInstanceLock();
 
-// ── In-app updates (sky.9) ─────────────────────────────────────────
+// ── In-app updates (sky.9, visible UI sky.12) ──────────────────────
 // Feed: the GitHub Release that windows-build.yml publishes (latest.yml +
 // installers + blockmap live there as assets). Flow: check 30s after
 // launch and every 4h → download in the background → notification →
 // install on quit (auto) or immediately (user click). Errors (offline,
-// private repo without a token, dev runs) stay silent and retry later.
+// private repo without a token, dev runs) stay visible in settings.
+let autoUpdaterRef = null;
+let updateState = { state: "idle", version: null, percent: null, detail: null };
+
+function broadcastUpdateStatus() {
+  for (const win of [mainWindow, overlayWindow]) {
+    try {
+      win?.webContents.send("sky:update-status", { ...updateState, current: app.getVersion() });
+    } catch {
+      /* window closing */
+    }
+  }
+}
+
+function setUpdateState(patch) {
+  updateState = { ...updateState, ...patch };
+  broadcastUpdateStatus();
+}
+
 function initAutoUpdates() {
   if (!app.isPackaged) return;
   let updater;
   try {
     ({ autoUpdater: updater } = require("electron-updater"));
   } catch {
-    return; // updater not bundled — skip silently
+    setUpdateState({ state: "error", detail: "updater module not bundled" });
+    return;
   }
+  autoUpdaterRef = updater;
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   // The installers are signed with an internal test certificate for now
@@ -522,7 +563,18 @@ function initAutoUpdates() {
   // reject every update. Integrity is still enforced by the SHA-512 in
   // latest.yml over HTTPS; re-enable once the app ships with a real cert.
   updater.verifyUpdateCodeSignature = false;
-  updater.on("update-downloaded", () => {
+  updater.on("checking-for-update", () => setUpdateState({ state: "checking", detail: null }));
+  updater.on("update-available", (info) =>
+    setUpdateState({ state: "downloading", version: info?.version ?? null, detail: null }),
+  );
+  updater.on("update-not-available", (info) =>
+    setUpdateState({ state: "uptodate", version: info?.version ?? null, detail: null }),
+  );
+  updater.on("download-progress", (p) =>
+    setUpdateState({ state: "downloading", percent: Math.round(p?.percent ?? 0) }),
+  );
+  updater.on("update-downloaded", (info) => {
+    setUpdateState({ state: "ready", version: info?.version ?? null, percent: 100, detail: null });
     const fa = String(app.getLocale() || "").toLowerCase().startsWith("fa");
     try {
       const n = new Notification({
@@ -537,9 +589,9 @@ function initAutoUpdates() {
       /* notification unavailable — autoInstallOnAppQuit still applies */
     }
   });
-  updater.on("error", () => {
-    /* stay quiet: offline / feed issues retry on the next interval */
-  });
+  updater.on("error", (err) =>
+    setUpdateState({ state: "error", detail: String(err?.message ?? err ?? "unknown") }),
+  );
   const check = () => updater.checkForUpdates().catch(() => undefined);
   setTimeout(check, 30_000);
   setInterval(check, 4 * 60 * 60 * 1000);
