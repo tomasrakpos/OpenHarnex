@@ -156,6 +156,8 @@ jobs:
           name: SkyHarnex-Windows-${{ github.run_number }}-${{ github.sha }}
           path: |
             desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/latest.yml
             desktop/release/SHA256SUMS.txt
           retention-days: 30
 
@@ -223,7 +225,7 @@ jobs:
           fi
           echo "::notice::release id=$rel_id"
           fail=0
-          for f in dist-release/SHA256SUMS.txt dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe; do
+          for f in dist-release/SHA256SUMS.txt dist-release/latest.yml dist-release/*.blockmap dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe; do
             [ -e "$f" ] || continue
             name=$(basename "$f")
             old=$(gh api "repos/$GITHUB_REPOSITORY/releases/$rel_id/assets" --jq "[.[] | select(.name==\"$name\")] | .[0].id // empty" 2>/dev/null || echo "")

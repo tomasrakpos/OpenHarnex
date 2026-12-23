@@ -4,8 +4,9 @@
 // in a sandboxed, context-isolated window. SkyHarnex adds only:
 // - this main process, the preload bridge, the floating overlay window,
 // - the native helper client (C#), the optional loopback MCP server.
-// No auto-update in v1 (attack surface kept minimal, deliberate).
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Tray, Menu } = require("electron");
+// Updates (sky.9+): electron-updater against the GitHub Release feed —
+// background download, notification, install on quit or user click.
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Tray, Menu, Notification } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { HelperClient } = require("./helperClient");
@@ -490,6 +491,50 @@ function openOAuthWindow(url) {
 }
 
 const gotLock = app.requestSingleInstanceLock();
+
+// ── In-app updates (sky.9) ─────────────────────────────────────────
+// Feed: the GitHub Release that windows-build.yml publishes (latest.yml +
+// installers + blockmap live there as assets). Flow: check 30s after
+// launch and every 4h → download in the background → notification →
+// install on quit (auto) or immediately (user click). Errors (offline,
+// private repo without a token, dev runs) stay silent and retry later.
+function initAutoUpdates() {
+  if (!app.isPackaged) return;
+  let updater;
+  try {
+    ({ autoUpdater: updater } = require("electron-updater"));
+  } catch {
+    return; // updater not bundled — skip silently
+  }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  // The installers are signed with an internal test certificate for now
+  // (no commercial cert yet), so Windows publisher verification would
+  // reject every update. Integrity is still enforced by the SHA-512 in
+  // latest.yml over HTTPS; re-enable once the app ships with a real cert.
+  updater.verifyUpdateCodeSignature = false;
+  updater.on("update-downloaded", () => {
+    const fa = String(app.getLocale() || "").toLowerCase().startsWith("fa");
+    try {
+      const n = new Notification({
+        title: fa ? "SkyHarnex — به‌روزرسانی آماده است" : "SkyHarnex — update ready",
+        body: fa
+          ? "نسخهٔ جدید دانلود شد. برای نصبِ همین حالا کلیک کنید، یا با بستن برنامه نصب می‌شود."
+          : "The new version is downloaded. Click to restart and install now — or it installs when you quit.",
+      });
+      n.on("click", () => updater.quitAndInstall(false, true));
+      n.show();
+    } catch {
+      /* notification unavailable — autoInstallOnAppQuit still applies */
+    }
+  });
+  updater.on("error", () => {
+    /* stay quiet: offline / feed issues retry on the next interval */
+  });
+  const check = () => updater.checkForUpdates().catch(() => undefined);
+  setTimeout(check, 30_000);
+  setInterval(check, 4 * 60 * 60 * 1000);
+}
 if (!gotLock) {
   app.quit();
 } else {
@@ -516,6 +561,7 @@ if (!gotLock) {
     registerIpc();
     createMainWindow();
     createTray();
+    initAutoUpdates();
     mcpServer = startMcpServer(helper, (msg) => {
       // Operational log only — never contains keys or screen content.
       console.log(`[sky] ${msg}`);

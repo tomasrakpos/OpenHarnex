@@ -1,15 +1,18 @@
 {
   "name": "openharnex-desktop",
   "private": true,
-  "version": "1.0.0-sky.8",
+  "version": "1.0.0-sky.9",
   "description": "OpenHarnex desktop shell (Electron) with SkyHarnex computer-use agent",
   "main": "main.js",
   "author": "OpenHarnex (private)",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis portable",
-    "dist:nsis": "electron-builder --win nsis",
+    "dist": "electron-builder --win nsis portable --publish never",
+    "dist:nsis": "electron-builder --win nsis --publish never",
     "pack": "electron-builder --dir"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^33.2.0",
@@ -80,6 +83,11 @@
     "portable": {
       "artifactName": "SkyHarnex-Portable-${version}.${ext}"
     },
-    "publish": null
+    "publish": {
+      "provider": "github",
+      "owner": "tomasrakpos",
+      "repo": "OpenHarnex",
+      "releaseType": "release"
+    }
   }
 }
