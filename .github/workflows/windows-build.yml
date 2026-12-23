@@ -140,53 +140,7 @@ jobs:
             desktop/release/SHA256SUMS.txt
           retention-days: 30
 
-  # Owner decision (sky.8): publish the installers as a GitHub Release so a
-  # single click downloads the .exe directly instead of an artifact zip.
-  # Re-runs of the same version clobber the assets instead of failing.
-  release:
-    needs: windows
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: SkyHarnex-Windows-${{ github.run_number }}-${{ github.sha }}
-          path: dist-release
-
-      - name: Publish GitHub Release (direct .exe download)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          setup=$(find dist-release -maxdepth 1 -name 'SkyHarnex-Setup-*.exe' | sort | head -n 1)
-          version=$(basename "$setup" .exe | sed "s/SkyHarnex-Setup-//")
-          tag="v$version"
-          echo "version=$version tag=$tag"
-          ls -la dist-release
-          table=$(awk '{print "| " $2 " | " $1 " |"}' dist-release/SHA256SUMS.txt)
-          {
-            echo "SkyHarnex $version - direct downloads (also inside the workflow artifact)."
-            echo ""
-            echo "| File | SHA-256 |"
-            echo "| --- | --- |"
-            echo "$table"
-            echo ""
-            echo "- Click a file above to download the .exe directly - no unzip needed."
-            echo "- The installers use an internal test certificate for now, so Windows SmartScreen may warn - choose **More info > Run anyway**."
-            echo "- Verify downloads with the SHA256SUMS.txt asset (same content as the run annotations)."
-          } > notes.md
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist-release/SHA256SUMS.txt dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe --clobber
-            gh release edit "$tag" --title "SkyHarnex $version" --notes-file notes.md --latest
-          else
-            gh release create "$tag" dist-release/SHA256SUMS.txt dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe \
-              --target "$GITHUB_SHA" \
-              --title "SkyHarnex $version" \
-              --notes-file notes.md \
-              --latest
-          fi
-          gh release view "$tag" --json url,assets --jq '{url, assets: [.assets[].name]}'
+  # Owner decision (sky.8): installers also go to a GitHub Release for
+  # direct .exe downloads. Publishing is done by the one-click workflow
+  # `release-asset-upload.yml` (Actions tab) so uploads can be diagnosed
+  # precisely; this build job stays artifact-only for now.
