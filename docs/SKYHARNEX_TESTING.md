@@ -105,13 +105,16 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-3a3f5c03a93773438a04fe0533b4581a41040b6a3c10d6e8659d927f96496061  SkyHarnex-Setup-1.0.0-sky.8.exe
-b7fb11b8b664f13142b35d5e283bfaf1b4777e9952162c0745d4a3827f74763c  SkyHarnex-Portable-1.0.0-sky.8.exe
+5f56f8ad0fba0ad7a5729081920cea55f9b9b2a208c0d6cc0896f5488e97d4d3  SkyHarnex-Setup-1.0.0-sky.10.exe
+8d11a4cbd27db4bc0b16e7c834e6b9594054a3a2195944f6278adc5ff059875d  SkyHarnex-Portable-1.0.0-sky.10.exe
 ```
 
-Final build: run 51328796661 (commit b604c85, includes the top-center overlay
-window fix). Direct download links live on the release page
-`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.8` —
+Current build: run 51336402405 (commit a43afb6, sky.10 — root-cause fixes:
+missing `screen` import killed the overlay window entirely; dialog text
+blur on DPI-scaled Windows from lingering composited layers). Includes
+auto-updates (electron-updater on the GitHub Release feed — latest.yml +
+blockmap are release assets). Direct download links live on the release page
+`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.10` —
 the windows-build workflow now auto-publishes release assets after every
 successful build (owner decision, sky.8).
 
