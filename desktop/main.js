@@ -406,6 +406,15 @@ function registerIpc() {
     }
   });
   ipcMain.handle("sky:set-overlay-visible", (_event, visible) => setOverlayVisible(Boolean(visible)));
+  // Registered since sky.11: without this handler the renderer's
+  // setOverlaySize() invoke always rejected ("No handler registered"),
+  // so the window never grew beyond the 96x86 chip and the bar/panel
+  // content was clipped. This is the root cause of "the floating window
+  // is inside a box that cuts it off".
+  ipcMain.handle("sky:set-overlay-size", (_event, size) => {
+    setOverlaySize(typeof size === "string" ? size : "chip");
+    return true;
+  });
   // Click-through: transparent areas of the overlay window pass clicks to
   // the app beneath (navbar / credits menu); hover is forwarded so the
   // renderer can re-enable capture over the icon and the boxes.

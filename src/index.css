@@ -273,6 +273,15 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  /* SkyHarnex overlay window (#sky-overlay route): the window itself is
+     transparent, so the page must paint nothing — only the 3D logo and
+     the liquid-glass bar float over the desktop. Kills the white box. */
+  html.sky-overlay-window,
+  html.sky-overlay-window body,
+  html.sky-overlay-window #root {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
   :lang(fa) {
     font-family: "Geist Pixel Digits", "Pixelify Sans Variable", "Vazirmatn Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   }

@@ -20,6 +20,13 @@ const isAdminRoute = /^\/admin(\/|$)/.test(window.location.pathname);
 
 /** SkyHarnex overlay window (Electron): a standalone floating bar, not the chat shell. */
 const isSkyOverlayRoute = window.location.hash === "#sky-overlay";
+if (isSkyOverlayRoute) {
+  // This window is a transparent floating surface: the app's own page
+  // background (white in light theme) must never paint, or the "floating"
+  // bar shows up as a solid white box. The class forces html/body/root
+  // fully transparent so only the 3D logo and the glass bar float.
+  document.documentElement.classList.add("sky-overlay-window");
+}
 
 async function render(): Promise<void> {
   // SkyHarnex overlay window (Electron): the frameless floating bar only —
