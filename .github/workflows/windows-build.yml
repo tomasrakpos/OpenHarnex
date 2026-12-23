@@ -165,7 +165,8 @@ jobs:
   # run, so no rebuild is needed. Every failure surfaces as a run
   # annotation with the exact HTTP error for easy diagnosis.
   release:
-    if: ${{ always() && inputs.release_only == true }}
+    needs: [windows]
+    if: ${{ always() && (needs.windows.result == 'success' || inputs.release_only == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -175,8 +176,8 @@ jobs:
       - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.source_artifact }}
-          run-id: ${{ inputs.source_run_id }}
+          name: ${{ (inputs.release_only == true && inputs.source_artifact) || format('SkyHarnex-Windows-{0}-{1}', github.run_number, github.sha) }}
+          run-id: ${{ (inputs.release_only == true && inputs.source_run_id) || github.run_id }}
           github-token: ${{ github.token }}
           path: dist-release
 
@@ -204,10 +205,21 @@ jobs:
             echo "- The installers use an internal test certificate for now, so Windows SmartScreen may warn - choose **More info > Run anyway**."
             echo "- Verify downloads with the SHA256SUMS.txt asset (same content as the run annotations)."
           } > notes.md
-          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name==\"$TAG\")] | .[0].id // empty")
+          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name==\"$TAG\")] | .[0].id // empty" 2>/dev/null || echo "")
           if [ -z "$rel_id" ]; then
-            echo "::error::release $TAG not found - create it first"
-            exit 1
+            echo "release $TAG missing - creating it"
+            cr=$(curl -sS -o /tmp/rel.json -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"SkyHarnex $version\",\"draft\":false,\"prerelease\":false,\"make_latest\":\"true\"}" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases" || echo curl-error)
+            msg=$(tr '\n' ' ' < /tmp/rel.json 2>/dev/null | head -c 300 || true)
+            echo "create release -> HTTP $cr $msg"
+            if [ "$cr" != "201" ]; then
+              echo "::error::create release $TAG failed: HTTP $cr $msg"
+              exit 1
+            fi
+            rel_id=$(jq -r .id /tmp/rel.json)
           fi
           echo "::notice::release id=$rel_id"
           fail=0
