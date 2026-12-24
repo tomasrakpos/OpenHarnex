@@ -159,6 +159,11 @@ function createOverlayWindow() {
       y: pos.y,
       frame: false,
       transparent: true,
+      // REQUIRED for transparent windows on Windows (Electron docs):
+      // without an explicit fully-transparent backgroundColor the
+      // default '#FFF' window surface fails layered compositing and the
+      // floating bar renders as a solid BLACK box instead of floating.
+      backgroundColor: "#00000000",
       resizable: false,
       movable: true,
       skipTaskbar: true,
@@ -172,14 +177,11 @@ function createOverlayWindow() {
     }),
   );
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
-  // Exclude the bar from screen captures (Windows: WDA_EXCLUDEFROMCAPTURE).
-  try {
-    overlayWindow.setContentProtection(true);
-  } catch {
-    /* older Electron/Windows: bar may appear in helper captures — the
-       renderer's change gate treats the bar region as UI chrome; the
-       helper also masks the top-center strip defensively. */
-  }
+  // setContentProtection (WDA_EXCLUDEFROMCAPTURE) is deliberately NOT
+  // called: on Windows it can break transparent-window compositing and
+  // the floating bar renders black (observed on Windows 11). The helper
+  // already masks the top-center strip defensively in captures, so the
+  // privacy goal is preserved without it.
   overlayWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   overlayWindow.on("closed", () => {
     overlayWindow = null;

@@ -1,7 +1,7 @@
 {
   "name": "openharnex-desktop",
   "private": true,
-  "version": "1.0.0-sky.12",
+  "version": "1.0.0-sky.13",
   "description": "OpenHarnex desktop shell (Electron) with SkyHarnex computer-use agent",
   "main": "main.js",
   "author": "OpenHarnex (private)",
