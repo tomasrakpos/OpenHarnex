@@ -105,18 +105,14 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-a6ca1644c2971170f4355ecdf614e1e91db4ba739b5c5c75ae2988d636b36386  SkyHarnex-Setup-1.0.0-sky.11.exe
-fdcb3affdf61f7e18ea395954ff06c1f146ecebb9ca1ea6ef3c94b3724b070dc  SkyHarnex-Portable-1.0.0-sky.11.exe
-```
+SHA256SUMS.txt asset (see release body / run annotations) — sky.13
 
-Current build: run 51367105889 (commit 734e00b, sky.11 — the last two overlay
-root causes: the `sky:set-overlay-size` IPC handler was never registered so
-the window never grew past chip size and clipped its content; the overlay
-document painted the app's white body background). Includes auto-updates
-(electron-updater on the GitHub Release feed — latest.yml + blockmap are
-release assets, so updates are differential and in-app). Direct download
-links live on the release page
-`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.11` —
+Current build: sky.13 (transparent overlay rendered as a black box on
+Windows 11 — fixed by backgroundColor '#00000000' + no setContentProtection;
+locked by tests/skyOverlayWindow.test.ts). In-app auto-updates CONFIRMED
+working on the user's machine (sky.10 -> sky.11/12 arrived with zero manual
+action). Direct download links live on the release page
+`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.13` —
 the windows-build workflow now auto-publishes release assets after every
 successful build (owner decision, sky.8).
 
