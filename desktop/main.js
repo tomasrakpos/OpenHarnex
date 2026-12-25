@@ -6,7 +6,7 @@
 // - the native helper client (C#), the optional loopback MCP server.
 // Updates (sky.9+): electron-updater against the GitHub Release feed —
 // background download, notification, install on quit or user click.
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, shell, Tray, Menu, Notification } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, shell, Tray, Menu, Notification, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { HelperClient } = require("./helperClient");
@@ -145,9 +145,42 @@ function overlayTopCenter(width, height) {
   return { x: Math.max(workArea.x, x), y };
 }
 
+/**
+ * Electron denies EVERY permission by default — including the microphone,
+ * which is why voice typing could never record a single sample (the STT
+ * layer then threw "No speech was heard. Hold push-to-talk…").
+ * Allow ONLY microphone access, and ONLY for our own app:// windows;
+ * everything else stays denied.
+ */
+function setupPermissionHandlers() {
+  const isOwnApp = (webContents) => {
+    try {
+      return Boolean(webContents?.getURL?.().startsWith("app://"));
+    } catch {
+      return false;
+    }
+  };
+  const isMicrophone = (permission) =>
+    permission === "media" || permission === "audioCapture";
+
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const permit = isOwnApp(webContents) && isMicrophone(permission);
+    console.log(
+      `[sky] permission request "${permission}" from ${isOwnApp(webContents) ? "own window" : "foreign window"} -> ${permit ? "ALLOWED" : "denied"}`,
+    );
+    callback(permit);
+  });
+  // Chromium's pre-flight check for getUserMedia({ audio: true }) arrives
+  // as "media" before the prompt path above; both must agree.
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+    if (!webContents) return false;
+    return isOwnApp(webContents) && isMicrophone(permission);
+  });
+}
+
 function createOverlayWindow() {
   if (overlayWindow) return overlayWindow;
-  const chip = { width: 96, height: 86 };
+  const chip = { width: 152, height: 152 };
   const pos = overlayTopCenter(chip.width, chip.height);
   overlayWindow = new BrowserWindow(
     windowOptions({
@@ -177,6 +210,10 @@ function createOverlayWindow() {
     }),
   );
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
+  // Note: no OS-level backdrop (acrylic/mica) — Windows draws it behind the
+  // whole rectangular window shape, which turned the logo-only surface into
+  // a visible rounded tile. Instead the desktop overlay renders the same
+  // material in its cheaper frost path (see SkyOverlay GLASS_PROPS_DESKTOP).
   // setContentProtection (WDA_EXCLUDEFROMCAPTURE) is deliberately NOT
   // called: on Windows it can break transparent-window compositing and
   // the floating bar renders black (observed on Windows 11). The helper
@@ -204,7 +241,10 @@ function setOverlayVisible(visible) {
  * panel). The window hugs its content so the transparent frame never blocks
  * more of the desktop than the visible UI. */
 const OVERLAY_SIZES = {
-  chip: { width: 96, height: 86 },
+  // The chip window is roomy on purpose: the 3D logo's coloured bloom is a
+  // ~130px soft ring and must have air around it instead of being clipped
+  // by a 96px window. The transparent pixels pass clicks straight through.
+  chip: { width: 152, height: 152 },
   bar: { width: 300, height: 72 },
   panel: { width: 338, height: 500 },
 };
@@ -613,6 +653,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     app.setAppUserModelId("com.openharnex.desktop");
     serveAppProtocol();
+    setupPermissionHandlers();
     helper = new HelperClient((evt) => {
       if (evt.event === "killSwitch") {
         for (const win of [overlayWindow, mainWindow]) {

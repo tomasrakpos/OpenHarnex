@@ -116,6 +116,20 @@
 .sky-root[data-surface="web"] {
   top: 104px;
 }
+/* Desktop: the overlay window itself is roomy and transparent (invisible
+   pixels pass clicks through), so centre the chip in it — the bloom gets
+   air around the gem instead of being clipped by a 96px box. */
+.sky-root[data-surface="desktop"] {
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sky-root[data-surface="desktop"] .sky-stage {
+  width: 100%;
+}
 
 .sky-stage {
   position: relative;
@@ -181,8 +195,11 @@
   mask-image: radial-gradient(closest-side, #000 26%, rgba(0, 0, 0, 0.72) 42%, rgba(0, 0, 0, 0.28) 64%, transparent 92%);
 }
 .sky-root[data-surface="desktop"] .sky-logo-glow {
-  -webkit-mask-image: radial-gradient(closest-side, #000 23%, rgba(0, 0, 0, 0.55) 30%, transparent 37%);
-  mask-image: radial-gradient(closest-side, #000 23%, rgba(0, 0, 0, 0.55) 30%, transparent 37%);
+  /* Desktop window is 152px (radius = 76px at closest-side): keep the
+     coloured bloom a soft, clearly-visible circular aura around the gem
+     instead of hugging it to nothing. */
+  -webkit-mask-image: radial-gradient(closest-side, #000 30%, rgba(0, 0, 0, 0.66) 50%, rgba(0, 0, 0, 0.2) 68%, transparent 88%);
+  mask-image: radial-gradient(closest-side, #000 30%, rgba(0, 0, 0, 0.66) 50%, rgba(0, 0, 0, 0.2) 68%, transparent 88%);
 }
 .sky-logo-img {
   width: 100%;

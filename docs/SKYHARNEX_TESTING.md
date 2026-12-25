@@ -105,14 +105,18 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-SHA256SUMS.txt asset (see release body / run annotations) — sky.13
+SHA256SUMS.txt asset (see release body / run annotations) — sky.14
 
-Current build: sky.13 (transparent overlay rendered as a black box on
-Windows 11 — fixed by backgroundColor '#00000000' + no setContentProtection;
-locked by tests/skyOverlayWindow.test.ts). In-app auto-updates CONFIRMED
-working on the user's machine (sky.10 -> sky.11/12 arrived with zero manual
+Current build: sky.14 (voice microphone permission fixed via
+setPermissionRequestHandler; overlay chip window enlarged to 152px so the
+coloured bloom no longer clips; desktop glass renders the SAME material in
+its frost path — Windows has no in-document backdrop for the refract path;
+DWM acrylic was evaluated and rejected: it paints a rounded tile across
+the whole window shape. Locked by tests/skyPermissions.test.ts +
+tests/skyOverlayWindow.test.ts). In-app auto-updates CONFIRMED working on
+the user's machine (sky.10 -> sky.11/12/13 arrived with zero manual
 action). Direct download links live on the release page
-`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.13` —
+`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.14` —
 the windows-build workflow now auto-publishes release assets after every
 successful build (owner decision, sky.8).
 

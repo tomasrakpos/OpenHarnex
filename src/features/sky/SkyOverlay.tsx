@@ -338,6 +338,16 @@ const GLASS_PROPS = {
   motion: "full",
   fluid: false,
 } as const;
+/**
+ * Desktop-only render of THE SAME material: inside a per-pixel transparent
+ * layered window there is no in-document backdrop, so Chromium's SVG refract
+ * path ("auto") refracts/blurs nothing and the clear material reads as empty
+ * — and it is the most expensive backdrop in the tree on every frame. The
+ * "frost" path is this material's own CSS render path (blur + saturate plus
+ * the material's overlay/bezel), identical numbers and props — the only
+ * render path that reads as glass on Windows. Not a new material.
+ */
+const GLASS_PROPS_DESKTOP = { ...GLASS_PROPS, mode: "frost" } as const;
 
 export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
   const t = useT();
@@ -632,7 +642,15 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
       return;
     }
     const s = useSkyStore.getState().settings;
-    const destination = sttDestination(s);
+    let destination = sttDestination(s);
+    // The "browser-service" STT backend (the shipped default) is Chromium's
+    // speech service, which does not exist inside the desktop shell — every
+    // attempt resolved to "No speech was heard. Hold push-to-talk…". On
+    // desktop, route voice to the built-in offline whisper instead (the
+    // model downloads once from the SkyHarnex settings → Voice section).
+    if (destination === "browser-service" && typeof window !== "undefined" && window.skyDesktop) {
+      destination = "device";
+    }
     const begin = (started: { session: SttSession; done: Promise<string> }) => {
       stopRef.current = started.session.stop;
       setListening(true);
@@ -1062,7 +1080,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                       style={{ borderRadius: BOX_RADIUS }}
                       material="clear"
                       appearance={appearance}
-                      {...GLASS_PROPS}
+                      {...(isSkyPreview() ? GLASS_PROPS : GLASS_PROPS_DESKTOP)}
                     />
                   </div>
                   <div ref={barContentRef} className="sky-content">
@@ -1138,7 +1156,7 @@ export function SkyOverlay({ standalone = true }: { standalone?: boolean }) {
                     style={{ borderRadius: BOX_RADIUS }}
                     material="clear"
                     appearance={appearance}
-                    {...GLASS_PROPS}
+                    {...(isSkyPreview() ? GLASS_PROPS : GLASS_PROPS_DESKTOP)}
                   />
                 </div>
                 <div
