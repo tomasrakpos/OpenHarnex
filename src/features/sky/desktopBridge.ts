@@ -86,7 +86,10 @@ export type SkyUpdateStatus = {
   state: "idle" | "checking" | "downloading" | "ready" | "uptodate" | "error" | "unsupported";
   version?: string | null;
   percent?: number | null;
+  /** One short, secret-free line — a code like `net:unreachable`, `http:403:github`, or a truncated first line. */
   detail?: string | null;
+  /** Full single-line message, capped; shown collapsed as technical details only. */
+  technical?: string | null;
   current?: string;
 };
 

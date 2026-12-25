@@ -1,7 +1,7 @@
 {
   "name": "openharnex",
   "private": true,
-  "version": "1.0.0-sky.14",
+  "version": "1.0.0-sky.15",
   "type": "module",
   "scripts": {
     "dev": "vite",

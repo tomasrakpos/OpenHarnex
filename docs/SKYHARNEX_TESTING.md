@@ -105,20 +105,21 @@ recovered from the run annotations; also inside the artifact's
 `SHA256SUMS.txt`):
 
 ```
-SHA256SUMS.txt asset (see release body / run annotations) — sky.14
+SHA256SUMS.txt asset (see release body / run annotations) — sky.15
 
-Current build: sky.14 (voice microphone permission fixed via
-setPermissionRequestHandler; overlay chip window enlarged to 152px so the
-coloured bloom no longer clips; desktop glass renders the SAME material in
-its frost path — Windows has no in-document backdrop for the refract path;
-DWM acrylic was evaluated and rejected: it paints a rounded tile across
-the whole window shape. Locked by tests/skyPermissions.test.ts +
-tests/skyOverlayWindow.test.ts). In-app auto-updates CONFIRMED working on
-the user's machine (sky.10 -> sky.11/12/13 arrived with zero manual
-action). Direct download links live on the release page
-`https://github.com/tomasrakpos/OpenHarnex/releases/tag/v1.0.0-sky.14` —
-the windows-build workflow now auto-publishes release assets after every
-successful build (owner decision, sky.8).
+Current build: sky.15 ("Check for updates" no longer renders the raw HTTP
+error dump in settings — the updater boils failures down to one
+secret-free line via summarizeUpdaterError(); GitHub rate-limit/abuse
+pages get a friendly Persian/English hint plus a manual-download link; the
+full payload is collapsed under "Technical details"; stale failure payloads
+are cleared on the next healthy state. NOTE: on the owner's network the
+in-app updater request is refused by GitHub (edge serves a text/plain
+abuse/rate-limit page), so in-app updates do not work there right now —
+the repo IS public and the endpoint responds 200 elsewhere; likely an
+IP/UA-level restriction on their egress. Manual downloads via the release
+page remain the reliable path; the link is built into the updates card).
+Locked by tests/skyUpdateError.test.ts and tests/skyOverlayWindow.test.ts.
+(sky.14 fixes folded in: mic permission handler, 152px chip, frost glass.)
 
 **Restore point (owner request):** the sky.7 deliverable is preserved at
 commit `294c731` on this branch (code `47abc93` + its docs commit) —

@@ -77,6 +77,17 @@ export function SkySettingsPanel() {
       .catch(() => setUpdBusy(false));
   }, []);
 
+  // Classify common failure modes into one friendly line; the raw HTTP dump
+  // lives in the collapsed "technical details" block instead of the message.
+  const updFriendlyError = React.useMemo(() => {
+    const d = `${upd.detail ?? ""} ${upd.technical ?? ""}`;
+    if (/net:unreachable|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|getaddrinfo/i.test(d))
+      return t("sky.updates.errorNet");
+    if (/http:(401|403|404|429)|rate.?limit|abuse|forbidden|github/i.test(d))
+      return t("sky.updates.errorGithub");
+    return t("sky.updates.error");
+  }, [upd.detail, upd.technical, t]);
+
   const updText =
     upd.state === "checking"
       ? t("sky.updates.checking")
@@ -87,7 +98,7 @@ export function SkySettingsPanel() {
           : upd.state === "uptodate"
             ? t("sky.updates.uptodate")
             : upd.state === "error"
-              ? `${t("sky.updates.error")}${upd.detail ? ` (${upd.detail})` : ""}`
+              ? updFriendlyError
               : upd.state === "unsupported"
                 ? t("sky.updates.unsupported")
                 : t("sky.updates.idle");
@@ -366,6 +377,25 @@ export function SkySettingsPanel() {
             {updText}
             {upd.state === "ready" && upd.version ? ` (v${upd.version})` : ""}
           </p>
+          {upd.state === "error" ? (
+            <a
+              className="sky-hint underline underline-offset-2"
+              data-testid="sky-update-manual"
+              href="https://github.com/tomasrakpos/OpenHarnex/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("sky.updates.manualLink")}
+            </a>
+          ) : null}
+          {upd.state === "error" && (upd.technical ?? upd.detail) ? (
+            <details className="sky-hint" data-testid="sky-update-technical">
+              <summary>{t("sky.updates.errorTechnical")}</summary>
+              <code dir="ltr" style={{ fontSize: 11, wordBreak: "break-word" }}>
+                {upd.technical ?? upd.detail}
+              </code>
+            </details>
+          ) : null}
           <div className="sky-row">
             <Button
               type="button" size="sm" variant="secondary"
@@ -373,7 +403,7 @@ export function SkySettingsPanel() {
               disabled={updBusy || upd.state === "checking" || upd.state === "downloading"}
               onClick={checkUpdates}
             >
-              {t("sky.updates.check")}
+              {updBusy ? t("sky.updates.checking") : t("sky.updates.check")}
             </Button>
             {upd.state === "ready" ? (
               <Button

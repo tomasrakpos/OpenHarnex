@@ -469,7 +469,7 @@ function registerIpc() {
     try {
       await autoUpdaterRef.checkForUpdates();
     } catch (err) {
-      setUpdateState({ state: "error", detail: String(err?.message ?? err) });
+      setUpdateState({ state: "error", ...summarizeUpdaterError(err) });
     }
     return { ...updateState, current: app.getVersion() };
   });
@@ -571,7 +571,29 @@ const gotLock = app.requestSingleInstanceLock();
 // install on quit (auto) or immediately (user click). Errors (offline,
 // private repo without a token, dev runs) stay visible in settings.
 let autoUpdaterRef = null;
-let updateState = { state: "idle", version: null, percent: null, detail: null };
+let updateState = { state: "idle", version: null, percent: null, detail: null, technical: null };
+
+/**
+ * Boil an updater failure down to one short, secret-free line for the UI.
+ * The raw message contains a full HTTP dump (headers, request ids, absolute
+ * paths, stack lines) hundreds of characters long; putting that in the
+ * settings panel made the card a wall of text. The full single-line text is
+ * kept separately on `technical` (capped) for the collapsed details view.
+ */
+function summarizeUpdaterError(err) {
+  const raw = String(err?.message ?? err ?? "unknown error");
+  const collapsed = raw.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  const technical = collapsed.slice(0, 600);
+  // GitHub's abuse/rate-limit pages arrive as text/plain with a 4xx and a
+  // huge CSP — that is the case the settings UI gets a friendly hint for.
+  const status = collapsed.match(/\b(4\d\d|5\d\d)\b/);
+  const githubHint = /rate.?limit|abuse|secondary limit|forbidden|nosniff.*default-src/i.test(collapsed);
+  const offline = /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|socket hang up|getaddrinfo/i.test(collapsed);
+  if (offline) return { detail: "net:unreachable", technical };
+  if (status && githubHint) return { detail: `http:${status[1]}:github`, technical };
+  if (status) return { detail: `http:${status[1]}`, technical };
+  return { detail: collapsed.slice(0, 160), technical };
+}
 
 function broadcastUpdateStatus() {
   for (const win of [mainWindow, overlayWindow]) {
@@ -584,7 +606,9 @@ function broadcastUpdateStatus() {
 }
 
 function setUpdateState(patch) {
-  updateState = { ...updateState, ...patch };
+  // Clear stale failure payloads as soon as a healthy state arrives.
+  const cleared = patch.state && patch.state !== "error" ? { detail: null, technical: null } : {};
+  updateState = { ...updateState, ...cleared, ...patch };
   broadcastUpdateStatus();
 }
 
@@ -631,9 +655,11 @@ function initAutoUpdates() {
       /* notification unavailable — autoInstallOnAppQuit still applies */
     }
   });
-  updater.on("error", (err) =>
-    setUpdateState({ state: "error", detail: String(err?.message ?? err ?? "unknown") }),
-  );
+  updater.on("error", (err) => {
+    const { detail, technical } = summarizeUpdaterError(err);
+    console.warn("[sky] updater error:", detail);
+    setUpdateState({ state: "error", detail, technical });
+  });
   const check = () => updater.checkForUpdates().catch(() => undefined);
   setTimeout(check, 30_000);
   setInterval(check, 4 * 60 * 60 * 1000);
