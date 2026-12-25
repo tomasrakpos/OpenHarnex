@@ -31,6 +31,12 @@ export interface Logo3DProps {
   glowSurge?: boolean;
   /** Pauses the WebGL render loop (e.g. once an opaque cover hides the canvas) */
   paused?: boolean;
+  /**
+   * Scale of the sculpture inside the canvas (default: 1). Use < 1 when the
+   * canvas is larger than the desired icon size so the bloom/glow has room to
+   * spread around the sculpture instead of being cut at the canvas edge.
+   */
+  sculptureScale?: number;
   className?: string;
 }
 
@@ -707,6 +713,7 @@ export const Logo3D: React.FC<Logo3DProps> = ({
   fullBleedAuthLayout = false,
   glowSurge = false,
   paused = false,
+  sculptureScale = 1,
   className = '',
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -789,12 +796,14 @@ export const Logo3D: React.FC<Logo3DProps> = ({
           distance={9}
         />
 
-        <GlassLogoSculpture
-          thickness={thickness}
-          frostiness={frostiness}
-          glowSurge={glowSurge}
-          backgroundColor={backgroundColor}
-        />
+        <group scale={sculptureScale}>
+          <GlassLogoSculpture
+            thickness={thickness}
+            frostiness={frostiness}
+            glowSurge={glowSurge}
+            backgroundColor={backgroundColor}
+          />
+        </group>
 
         <OrbitControls
           ref={controlsRef}

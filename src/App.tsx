@@ -10,6 +10,7 @@ import { HeaderBlur } from "@/features/layout/HeaderBlur";
 import { MobilePreviewPager } from "@/features/layout/MobilePreviewPager";
 import { TopBar } from "@/features/layout/TopBar";
 import { UnlockGate } from "@/features/settings/UnlockGate";
+import { SkyLauncher } from "@/features/sky/SkyLauncher";
 import { localizeError } from "@/lib/errors";
 import { isLowEndDevice } from "@/lib/device";
 import { parseChatIdFromPath } from "@/lib/urlRouter";
@@ -672,6 +673,7 @@ export default function App() {
           </React.Suspense>
           <UnlockGate />
           <StudioHost />
+          <SkyLauncher />
 
           <Toaster
             theme={settings.theme === "light" ? "light" : "dark"}

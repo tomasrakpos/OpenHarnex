@@ -1,0 +1,259 @@
+name: Windows desktop build (SkyHarnex)
+
+# Builds the OpenHarnex web app, the C# SkyHelper, and the Electron NSIS +
+# portable installers on a real Windows runner. Runs on pushes to the
+# SkyHarnex branch (and main) and on manual dispatch. Deliberately NO tag
+# trigger. As of sky.8 (owner decision) installers are ALSO published to a
+# GitHub Release for direct .exe downloads — done by the one-click
+# "release_only" dispatch below (it uploads the build artifact of a run to
+# the release; set it up in the Run-workflow panel with defaults filled).
+on:
+  push:
+    branches: [arena/d1ea3966-openharnex, main]
+  workflow_dispatch:
+    inputs:
+      release_only:
+        description: "Only upload installers to the GitHub Release (no rebuild)"
+        type: boolean
+        required: true
+        default: true
+      source_run_id:
+        description: "Run id that holds the build artifact to publish"
+        required: true
+        default: "51180257352"
+      source_artifact:
+        description: "Artifact name inside that run"
+        required: true
+        default: "SkyHarnex-Windows-22-1824677a245b153148a612b96f2084f1be0e2156"
+      release_tag:
+        description: "Release tag to upload into"
+        required: true
+        default: "v1.0.0-sky.8"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: ${{ inputs.release_only != true }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install (web)
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests (SkyHarnex, gating)
+        run: npx vitest run tests/skyHarnex.test.ts tests/i18nKeysExist.test.ts
+
+      # Full suite is authoritative on Linux (`npm run verify`); a few
+      # pre-existing tests are Windows-runner sensitive (CRLF/float/CSS
+      # text assertions in migration0016, dynamicBilling, aiLook) and fail
+      # only on windows-latest. Non-blocking here so installer artifacts
+      # are still produced; tracked in docs/SKYHARNEX_TESTING.md.
+      - name: Unit tests (full suite, non-blocking on Windows)
+        continue-on-error: true
+        run: npm test
+
+      - name: Build web app (dist/)
+        run: npm run build
+        env:
+          # Public client configuration (safe in the bundle by design — the
+          # anon/publishable key ships in every web client; RLS protects data).
+          # NEVER put a service_role / secret key here. If you prefer GitHub
+          # secrets, swap these for ${{ secrets.VITE_SUPABASE_* }} values.
+          VITE_SUPABASE_URL: https://ilejvqhezejsdftplpxr.supabase.co
+          VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlsZWp2cWhlemVqc2RmdHBscHhyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNzA0NDgsImV4cCI6MjExMDY0NjQ0OH0.37InzkZc8-ir-FoClBYBO7_Hx-CTmzGS9PsgKElbgiM
+
+      - name: Build native helper (SkyHelper.exe)
+        shell: pwsh
+        run: |
+          dotnet publish desktop/helper/SkyHelper.csproj -c Release -r win-x64 `
+            --self-contained true -p:PublishSingleFile=true `
+            -o desktop/helper-publish
+          if (-not (Test-Path desktop/helper-publish/SkyHelper.exe)) { throw "SkyHelper.exe missing" }
+
+      - name: Desktop smoke test (helper ping over JSON lines)
+        shell: pwsh
+        run: |
+          $inFile = "$env:TEMP\sky-in.txt"
+          $outFile = "$env:TEMP\sky-out.txt"
+          $errFile = "$env:TEMP\sky-err.txt"
+          [System.IO.File]::WriteAllText($inFile, "{`"id`":1,`"cmd`":`"ping`"}`n")
+          $proc = Start-Process -PassThru -NoNewWindow `
+            -RedirectStandardInput $inFile `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile `
+            -FilePath "desktop\helper-publish\SkyHelper.exe"
+          Start-Sleep -Seconds 5
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          $txt = ""
+          if (Test-Path $outFile) { $txt = Get-Content $outFile -Raw }
+          Write-Host "helper stdout: $txt"
+          if (Test-Path $errFile) { Write-Host "helper stderr: $(Get-Content $errFile -Raw)" }
+          if ($txt -notmatch '"ok":true' -or $txt -notmatch '"version"') {
+            throw "helper ping failed (see stdout above)"
+          }
+
+      - name: Install desktop shell deps
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build installers (NSIS + portable)
+        working-directory: desktop
+        run: npm run dist
+        env:
+          # Optional commercial signing: set these repo secrets to sign the
+          # shipped executables. Without them the installers are unsigned
+          # (SmartScreen will warn) — see docs/SKYHARNEX_SECURITY.md.
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: Self-signed test signature (when no commercial cert)
+        if: ${{ !env.WIN_CSC_LINK }}
+        shell: pwsh
+        run: pwsh -File scripts/sky/sign-selfsigned.ps1 -Path desktop/release -Recurse
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem desktop/release -Filter *.exe
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($f.Name)"
+          }
+          $lines | Set-Content -Encoding ascii desktop/release/SHA256SUMS.txt
+          Get-Content desktop/release/SHA256SUMS.txt
+          # Expose each hash as a run annotation + job summary so the
+          # checksums are recoverable from the run page / Checks API without
+          # downloading the artifact blobs.
+          foreach ($line in $lines) {
+            Write-Output "::notice title=SHA256SUMS::$line"
+          }
+          "## SHA256SUMS" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          $lines | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyHarnex-Windows-${{ github.run_number }}-${{ github.sha }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/latest.yml
+            desktop/release/SHA256SUMS.txt
+          retention-days: 30
+
+  # Owner decision (sky.8): publish installers to the GitHub Release so one
+  # click downloads the .exe directly (no zip). Runs only when dispatched
+  # with release_only=true — it uploads the artifact of a (previous) build
+  # run, so no rebuild is needed. Every failure surfaces as a run
+  # annotation with the exact HTTP error for easy diagnosis.
+  release:
+    needs: [windows]
+    if: ${{ always() && (needs.windows.result == 'success' || inputs.release_only == true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ (inputs.release_only == true && inputs.source_artifact) || format('SkyHarnex-Windows-{0}-{1}', github.run_number, github.sha) }}
+          run-id: ${{ (inputs.release_only == true && inputs.source_run_id) || github.run_id }}
+          github-token: ${{ github.token }}
+          path: dist-release
+
+      - name: Upload installers to the release (raw REST, annotated errors)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -eu
+          ls -la dist-release
+          setup=$(find dist-release -maxdepth 1 -name 'SkyHarnex-Setup-*.exe' | sort | head -n 1)
+          version=$(basename "$setup" .exe | sed 's/SkyHarnex-Setup-//')
+          # Push runs carry no inputs: derive the tag from the version.
+          if [ -z "${TAG:-}" ]; then TAG="v$version"; fi
+          echo "version=$version tag=$TAG"
+          table=$(awk '{print "| " $2 " | " $1 " |"}' dist-release/SHA256SUMS.txt)
+          {
+            echo "SkyHarnex $version - direct downloads (also inside the workflow artifact)."
+            echo ""
+            echo "| File | SHA-256 |"
+            echo "| --- | --- |"
+            echo "$table"
+            echo ""
+            echo "- Click a file above to download the .exe directly - no unzip needed."
+            echo "- The installers use an internal test certificate for now, so Windows SmartScreen may warn - choose **More info > Run anyway**."
+            echo "- Verify downloads with the SHA256SUMS.txt asset (same content as the run annotations)."
+          } > notes.md
+          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name==\"$TAG\")] | .[0].id // empty" 2>/dev/null || echo "")
+          if [ -z "$rel_id" ]; then
+            echo "release $TAG missing - creating it"
+            cr=$(curl -sS -o /tmp/rel.json -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"SkyHarnex $version\",\"draft\":false,\"prerelease\":false,\"make_latest\":\"true\"}" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases" || echo curl-error)
+            msg=$(tr '\n' ' ' < /tmp/rel.json 2>/dev/null | head -c 300 || true)
+            echo "create release -> HTTP $cr $msg"
+            if [ "$cr" != "201" ]; then
+              echo "::error::create release $TAG failed: HTTP $cr $msg"
+              exit 1
+            fi
+            rel_id=$(jq -r .id /tmp/rel.json)
+          fi
+          echo "::notice::release id=$rel_id"
+          fail=0
+          for f in dist-release/SHA256SUMS.txt dist-release/latest.yml dist-release/*.blockmap dist-release/SkyHarnex-Setup-*.exe dist-release/SkyHarnex-Portable-*.exe; do
+            [ -e "$f" ] || continue
+            name=$(basename "$f")
+            old=$(gh api "repos/$GITHUB_REPOSITORY/releases/$rel_id/assets" --jq "[.[] | select(.name==\"$name\")] | .[0].id // empty" 2>/dev/null || echo "")
+            if [ -n "$old" ]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$rel_id/assets/$old" >/dev/null 2>&1 && echo "replaced old asset $name" || true
+            fi
+            echo "uploading $name ($(stat -c%s "$f") bytes)..."
+            code=$(curl -sS -o /tmp/up.json -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rel_id/assets?name=$name" || echo curl-error)
+            msg=$(tr '\n' ' ' < /tmp/up.json 2>/dev/null | head -c 300 || true)
+            echo "upload $name -> HTTP $code $msg"
+            if [ "$code" != "201" ]; then
+              echo "::error::upload $name failed: HTTP $code $msg"
+              fail=1
+            fi
+          done
+          if [ "$fail" != "0" ]; then
+            echo "::error::one or more uploads failed - see messages above"
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$rel_id" \
+            -f name="SkyHarnex $version" \
+            -F body=@notes.md \
+            -f make_latest=true >/dev/null \
+            && echo "::notice::release notes updated" \
+            || echo "::warning::notes update failed (assets are uploaded)"
+          echo "::notice::final assets:"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$rel_id/assets" --jq '[.[].name]'

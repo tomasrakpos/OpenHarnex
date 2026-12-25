@@ -273,6 +273,15 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  /* SkyHarnex overlay window (#sky-overlay route): the window itself is
+     transparent, so the page must paint nothing — only the 3D logo and
+     the liquid-glass bar float over the desktop. Kills the white box. */
+  html.sky-overlay-window,
+  html.sky-overlay-window body,
+  html.sky-overlay-window #root {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
   :lang(fa) {
     font-family: "Geist Pixel Digits", "Pixelify Sans Variable", "Vazirmatn Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   }
@@ -1005,13 +1014,30 @@
   }
 }
 
+/* No `both` fill and no `will-change` on the open state: a lingering
+   promoted (composited) layer rasterizes dialog text at the wrong device
+   scale on DPI-scaled Windows displays, so every dialog looks blurry and
+   low-quality. The keyframes end at identity, so no fill is needed. */
 .dialog-rise[data-state="open"] {
-  animation: dialog-rise-desktop-in 300ms linear both;
-  will-change: scale, opacity;
+  animation: dialog-rise-desktop-in 300ms linear;
 }
 .dialog-rise[data-state="closed"] {
   animation: dialog-rise-desktop-out 180ms linear both;
-  will-change: scale, opacity;
+}
+
+/* Glass material for dialogs lives on a ::before layer so the text
+   itself is never inside a backdrop-filtered element (another source of
+   blurry text on scaled displays). Same visual result as the old inline
+   bg + backdrop-blur classes. */
+.dialog-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--surface-1) 88%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
 }
 @media (max-width: 639px) {
   .dialog-rise[data-state="open"] {

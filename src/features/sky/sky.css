@@ -1,0 +1,496 @@
+/* SkyHarnex styles — additive only, `sky-` prefixed, reuses OpenHarnex
+   theme tokens (var(--surface-1), --border, --foreground, …). No existing
+   class is overridden. */
+
+.sky-card {
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+}
+
+.sky-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sky-field {
+  display: grid;
+  gap: 6px;
+}
+
+.sky-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sky-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.sky-hint {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--faint, var(--muted-foreground));
+}
+
+.sky-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 11.5px;
+  line-height: 1.6;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+  padding: 10px 12px;
+  color: var(--muted-foreground);
+}
+
+.sky-select,
+.sky-textarea {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: var(--surface-1);
+  color: var(--foreground);
+  font-size: 12.5px;
+  padding: 8px 10px;
+  outline: none;
+}
+
+.sky-select:focus,
+.sky-textarea:focus {
+  border-color: var(--primary);
+}
+
+.sky-audit {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.sky-audit-row {
+  display: grid;
+  grid-template-columns: 74px 92px 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+}
+
+.sky-audit-time { color: var(--faint, var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.sky-audit-tool { color: var(--foreground); font-weight: 600; }
+.sky-audit-target { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sky-audit-result { color: var(--muted-foreground); }
+
+/* ---------------- Floating overlay bar ---------------- */
+/* Top-center fixed stage with three morphing states (logo / slim bar /
+   quick-settings panel) driven by Harnex Studio's dock motion. */
+
+.sky-root {
+  position: fixed;
+  inset-inline: 0;
+  top: 10px;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+/* In-app preview (browser review): hang below the site's own top-centre
+   cluster (navbar pill + credits pill at ~60–92px) so every navbar item and
+   the credits menu stay clickable. The desktop overlay window positions
+   itself and is click-through except over the icon/box. */
+.sky-root[data-surface="web"] {
+  top: 104px;
+}
+/* Desktop: the overlay window itself is roomy and transparent (invisible
+   pixels pass clicks through), so centre the chip in it — the bloom gets
+   air around the gem instead of being clipped by a 96px box. */
+.sky-root[data-surface="desktop"] {
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sky-root[data-surface="desktop"] .sky-stage {
+  width: 100%;
+}
+
+.sky-stage {
+  position: relative;
+  width: min(282px, 100%);
+  pointer-events: none;
+}
+
+.sky-bloom {
+  position: absolute;
+  inset: -40% -8% auto -8%;
+  height: 220%;
+  pointer-events: none;
+  background: radial-gradient(50% 60% at 50% 30%, color-mix(in oklab, var(--primary) 26%, transparent), transparent 70%);
+}
+
+/* Closed state: the 3D OpenHarnex logo (same Logo3D as the sign-in screen). */
+.sky-logo-layer {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  /* The layer spans the whole stage — never intercept clicks meant for the
+     navbar below; only the icon wrap is interactive. */
+  pointer-events: none;
+}
+.sky-stage[data-bar-mounted="true"] .sky-logo-layer {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+}
+.sky-logo-wrap {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  pointer-events: auto;
+}
+.sky-logo-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sky-logo-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+/* Oversized glow field around the icon (200×200): the 3D logo's bloom and
+   light diffusion render OUTSIDE the icon box. The feathered S-curve radial
+   mask removes any visible frame edge — the glow fades softly into the page
+   (wide on the web). On the desktop overlay window the glow hugs the icon
+   and dies softly before the window edge — a soft circle, never a box. */
+.sky-logo-glow {
+  position: absolute;
+  inset: -72px;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000 26%, rgba(0, 0, 0, 0.72) 42%, rgba(0, 0, 0, 0.28) 64%, transparent 92%);
+  mask-image: radial-gradient(closest-side, #000 26%, rgba(0, 0, 0, 0.72) 42%, rgba(0, 0, 0, 0.28) 64%, transparent 92%);
+}
+.sky-root[data-surface="desktop"] .sky-logo-glow {
+  /* Desktop window is 152px (radius = 76px at closest-side): keep the
+     coloured bloom a soft, clearly-visible circular aura around the gem
+     instead of hugging it to nothing. */
+  -webkit-mask-image: radial-gradient(closest-side, #000 30%, rgba(0, 0, 0, 0.66) 50%, rgba(0, 0, 0, 0.2) 68%, transparent 88%);
+  mask-image: radial-gradient(closest-side, #000 30%, rgba(0, 0, 0, 0.66) 50%, rgba(0, 0, 0, 0.2) 68%, transparent 88%);
+}
+.sky-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+/* Static fallback (WebGL off): a soft circle hugging the icon — never a box. */
+.sky-logo-glow .sky-logo-img {
+  position: absolute;
+  inset: 72px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  -webkit-mask-image: radial-gradient(closest-side, #000 55%, rgba(0, 0, 0, 0.4) 75%, transparent 96%);
+  mask-image: radial-gradient(closest-side, #000 55%, rgba(0, 0, 0, 0.4) 75%, transparent 96%);
+}
+.sky-logo-dot {
+  position: absolute;
+  inset-inline-end: 1px;
+  bottom: 1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid color-mix(in oklab, var(--surface-1) 85%, transparent);
+  background: var(--faint, #9ca3af);
+  pointer-events: none;
+}
+.sky-logo-dot[data-status="listening"] { background: #22c55e; animation: sky-pulse 1.2s ease-in-out infinite; }
+.sky-logo-dot[data-status="thinking"] { background: #f59e0b; animation: sky-pulse 1s ease-in-out infinite; }
+.sky-logo-dot[data-status="acting"] { background: var(--primary, #8b5cf6); }
+.sky-logo-dot[data-status="confirming"] { background: #ef4444; animation: sky-pulse .7s ease-in-out infinite; }
+.sky-logo-dot[data-status="error"],
+.sky-logo-dot[data-status="stopped"] { background: #ef4444; }
+
+@keyframes sky-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+/* Open bar: mic | divider | wave | divider | ⋯ (photo layout, glass style). */
+.sky-bar-layer {
+  position: relative;
+  z-index: 2;
+  /* Transparent parts of the layer must not block the navbar. */
+  pointer-events: none;
+}
+.sky-stage[data-panel-mounted="true"] .sky-bar-layer {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+}
+
+.sky-box {
+  pointer-events: auto;
+  border-radius: 22px;
+  -webkit-app-region: drag;
+}
+.sky-box[data-mode="morph"] {
+  position: absolute;
+}
+.sky-box button,
+.sky-box input {
+  -webkit-app-region: no-drag;
+}
+.sky-clip {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.sky-box[data-mode="morph"] .sky-clip {
+  height: 100%;
+}
+.sky-surface {
+  position: absolute;
+  inset: 0;
+}
+.sky-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 7px;
+  color: var(--foreground);
+  font-size: 12.5px;
+  will-change: transform, opacity;
+}
+.sky-box[data-mode="morph"] .sky-content {
+  position: absolute;
+  left: 50%;
+}
+.sky-boxrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+}
+.sky-divider {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+.sky-wave-wrap {
+  flex: 1;
+  min-width: 48px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.sky-dots-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  transition: background .15s;
+}
+.sky-dots-btn:hover { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.sky-dots-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sky-say {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sky-ghost-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.sky-ghost-btn:hover {
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+
+/* Quick-settings panel (the ⋯ menu) — same glass, morphs from the bar. */
+.sky-bar-box {
+  width: min(250px, 100%);
+  margin-inline: auto;
+}
+.sky-panel-box {
+  width: min(282px, 100%);
+  margin-inline: auto;
+  z-index: 4;
+}
+.sky-panel-content {
+  gap: 11px;
+  padding: 10px 12px;
+}
+.sky-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sky-panel-title {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.sky-panel-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  line-height: 1.3;
+}
+.sky-panel-note {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.sky-panel-list {
+  display: grid;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-inline-end: 2px;
+}
+.sky-panel-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+  cursor: pointer;
+}
+.sky-panel-model[data-selected="true"] {
+  border-color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+.sky-panel-model input[type="radio"] {
+  flex: none;
+  accent-color: var(--primary);
+}
+.sky-panel-model-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sky-panel-model-id {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 46%;
+}
+.sky-panel-error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #ef4444;
+}
+.sky-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.sky-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  border-radius: 8px;
+}
+.sky-link-btn:hover { color: var(--foreground); }
+
+.sky-bar-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+  color: var(--foreground);
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.sky-bar-btn:hover { background: color-mix(in oklab, var(--foreground) 11%, transparent); }
+.sky-bar-btn[data-active="true"] { background: var(--primary); color: var(--primary-foreground, #fff); border-color: var(--primary); }
+.sky-bar-btn[data-danger="true"] { color: #ef4444; }
+.sky-bar-btn:disabled { opacity: .45; cursor: default; }
+
+.sky-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, black 45%, transparent);
+  z-index: 95;
+}
+
+.sky-confirm-card {
+  width: min(420px, calc(100vw - 32px));
+  border-radius: 18px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: var(--surface-1);
+  color: var(--foreground);
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
+}

@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Network,
   Plus,
+  ScanEye,
   Server,
   Settings2,
   ShieldCheck,
@@ -39,6 +40,8 @@ import { useChatsStore } from "@/stores/chats";
 import { useProvidersStore } from "@/stores/providers";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
+import { SkySettingsPanel } from "@/features/sky/SkySettingsPanel";
+import { isSkyDesktop } from "@/features/sky/desktopBridge";
 import type { Settings } from "@/lib/types";
 
 /** Exact same frame material as ProviderWizard for visual consistency. */
@@ -405,6 +408,12 @@ export function SettingsDialog() {
                   <ShieldCheck />
                   <span>{isFa ? "امنیت و داده" : "Data"}</span>
                 </TabsTrigger>
+                {isSkyDesktop() ? (
+                  <TabsTrigger value="sky" className="flex-1 sm:flex-none">
+                    <ScanEye />
+                    <span>SkyHarnex</span>
+                  </TabsTrigger>
+                ) : null}
               </TabsList>
             </div>
 
@@ -771,6 +780,11 @@ export function SettingsDialog() {
                   </div>
                 </Section>
               </TabsContent>
+              {isSkyDesktop() ? (
+                <TabsContent value="sky" className="space-y-3">
+                  <SkySettingsPanel />
+                </TabsContent>
+              ) : null}
             </div>
           </Tabs>
 

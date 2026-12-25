@@ -44,11 +44,14 @@ const DialogContent = React.forwardRef<
         frame
           ? cn(
               menuFrameClass,
-              "fixed left-1/2 top-1/2 z-50 grid w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 p-5",
+              // Transform-free centering (inset + margin:auto): a persistent
+              // translate(-50%,-50%) keeps the dialog on its own composited
+              // layer, which rasterizes the text blurry on DPI-scaled Windows.
+              "fixed inset-0 z-50 grid m-auto h-fit w-[min(680px,calc(100vw-2rem))] p-5",
             )
           : variant === "corner"
-            ? "fixed left-1/2 top-1/2 z-50 grid w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-[22px] p-5 cm-surface"
-            : "fixed inset-x-0 bottom-0 z-50 grid w-full gap-4 rounded-t-[22px] border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-1)_88%,transparent)] p-5 shadow-lg backdrop-blur-xl backdrop-saturate-150 sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[88vh] sm:w-[min(680px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[20px] sm:p-6",
+            ? "fixed inset-0 z-50 grid m-auto h-fit w-[min(760px,calc(100vw-2rem))] rounded-[22px] p-5 cm-surface"
+            : "dialog-glass fixed inset-x-0 bottom-0 z-50 grid w-full gap-4 rounded-t-[22px] border border-[var(--border)] p-5 shadow-lg sm:inset-0 sm:m-auto sm:h-fit sm:max-h-[88vh] sm:w-[min(680px,calc(100vw-2rem))] sm:rounded-[20px] sm:p-6",
         frame ? "max-h-[92dvh] overflow-x-hidden overflow-y-auto" : "max-h-[92dvh] overflow-y-auto safe-bottom",
         "dialog-rise",
         className,

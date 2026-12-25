@@ -677,6 +677,55 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       }
       return;
     }
+    // Desktop (Electron): a full-window redirect to `app://…` can never
+    // return from Google. Instead, get the authorize URL without
+    // navigating, open it in the dedicated auth window provided by the
+    // preload bridge, and complete the (PKCE) exchange when the callback
+    // URL (`openharnex://auth/callback?code=…`) is forwarded back.
+    // Requires `openharnex://auth/callback` in Supabase → Authentication →
+    // URL Configuration → Redirect URLs. The web flow below is unchanged.
+    const bridge = typeof window !== "undefined" ? window.skyDesktop : undefined;
+    if (bridge?.openOAuth && bridge.onOAuthCallback) {
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: "openharnex://auth/callback", skipBrowserRedirect: true },
+      });
+      if (error) throw new Error(error.message);
+      if (!data?.url) throw new Error("Could not start Google sign-in.");
+      let unsubscribe: () => void = () => undefined;
+      unsubscribe = bridge.onOAuthCallback((callbackUrl) => {
+        unsubscribe();
+        void (async () => {
+          try {
+            const url = new URL(callbackUrl);
+            const hash = new URLSearchParams(url.hash.replace(/^#/, ""));
+            const oauthError =
+              url.searchParams.get("error") ?? hash.get("error") ?? url.searchParams.get("error_description");
+            if (oauthError) throw new Error(oauthError);
+            const code = url.searchParams.get("code");
+            const accessToken = hash.get("access_token") ?? url.searchParams.get("access_token");
+            const refreshToken = hash.get("refresh_token") ?? url.searchParams.get("refresh_token");
+            if (code) {
+              const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+              if (exchangeError) throw new Error(exchangeError.message);
+            } else if (accessToken && refreshToken) {
+              const { error: sessionError } = await supabase.auth.setSession({
+                access_token: accessToken,
+                refresh_token: refreshToken,
+              });
+              if (sessionError) throw new Error(sessionError.message);
+            } else {
+              throw new Error("Sign-in callback did not include a code or tokens.");
+            }
+            // onAuthStateChange picks the new session up from here.
+          } catch (err) {
+            set({ error: err instanceof Error ? err.message : "Google sign-in failed." });
+          }
+        })();
+      });
+      await bridge.openOAuth(data.url);
+      return;
+    }
     const redirectTo = `${window.location.origin}/`;
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",

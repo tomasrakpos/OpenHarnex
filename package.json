@@ -1,7 +1,7 @@
 {
   "name": "openharnex",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.0-sky.15",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,9 @@
     "test:dom": "vitest run --config vitest.dom.config.ts",
     "test:sql": "vitest run --config vitest.sql.config.ts",
     "db:test:reset": "node scripts/apply-migrations.mjs --reset",
-    "verify": "npm run typecheck && npm run test && npm run test:dom && npm run build"
+    "verify": "npm run typecheck && npm run test && npm run test:dom && npm run build",
+    "desktop:start": "npm --prefix desktop start",
+    "dist:win": "npm --prefix desktop run dist"
   },
   "dependencies": {
     "@fontsource-variable/geist-pixel": "^5.3.1",
